@@ -138,7 +138,7 @@ func _film() -> void:
 
 
 func _one(w: Walk, c: Orbit, turn: float, side: float, saved: int) -> int:
-	var t := -1.0 if "go" in args else -0.4
+	var t := -1.0 if "go" in args else -1.2 if "foe" in args else -0.4
 	var each := int(args.get("each", "3"))
 	var from := float(args.get("from", "0"))
 	var till := float(args.get("till", "1.2"))
