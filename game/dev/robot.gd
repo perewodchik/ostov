@@ -674,6 +674,8 @@ func _pair() -> void:
 ## Пробежка: шаг, бег, поворот, рывок, прыжок, остановка. run=check проверяет, run=папка снимает кадры.
 const PATH := [[0.6, 0, 0, 0, 0], [1.4, 0, 0.45, 0, 0], [1.6, 0, 1, 0, 0], [1.2, 0.8, 0.8, 0, 0], [1.6, 0, 1, 1, 0], [0.25, 0, 1, 1, 1], [1.6, 0, 1, 1, 0], [1.2, 0, 0, 0, 0]]
 
+const FILM := [[0.8, 0, 0, 0, 0], [1.3, 0, 0.45, 0, 0], [1.5, 0, 1, 0, 0], [1.7, 0, 1, 1, 0], [0.2, 0, 1, 1, 1], [1.7, 0, 1, 1, 0], [1.5, 0, 0, 0, 0]]
+
 func _run() -> void:
 	if args.run == "check":
 		get_tree().root.size = Vector2i(1600, 900)
@@ -686,6 +688,8 @@ func _run() -> void:
 	main.go(true)
 	var w: Walk = main.walk
 	var c: Orbit = main.camera
+	if "film" in args:
+		main.hud.visible = false # для ролика без надписей
 	if "side" in args:
 		c._idle = -99.0
 		c.yaw = float(args.side)
@@ -707,15 +711,19 @@ func _run() -> void:
 	var till := float(args.get("till", "99"))
 	var t := 0.0
 	var n := 0
-	var worst := {speed = 0.0, high = -9.0, low = 9.0, jump = 0.0, cam = 0.0}
+	var worst := {speed = 0.0, high = -9.0, low = 9.0, jump = 0.0, cam = 0.0, near = 99.0}
 	var was_cam := c.global_position
 	var was := w.position
-	for leg: Array in PATH:
+	for leg: Array in (FILM if "film" in args else PATH):
 		var left: float = leg[0]
 		while left > 0.0:
 			# путь задан от того места, куда камера смотрела на старте, чтобы её доводка его не меняла
 			var way := Vector2(leg[1], leg[2]).rotated(turn0 - PI - c.yaw) if "side" in args else Vector2(leg[1], leg[2])
 			w.puppet = Vector4(way.x, way.y, leg[3], leg[4])
+			if "film" in args:
+				# камера не спеша обходит зверя, на рывке оказывается сбоку
+				c.yaw = float(args.side) + float(args.film) * t
+				c._idle = -99.0
 			await get_tree().process_frame
 			var dt := get_process_delta_time()
 			left -= dt
@@ -726,6 +734,7 @@ func _run() -> void:
 			worst.low = minf(worst.low, up)
 			worst.jump = maxf(worst.jump, w.position.distance_to(was) / maxf(dt, 0.001))
 			worst.cam = maxf(worst.cam, c.global_position.distance_to(was_cam) / maxf(dt, 0.001))
+			worst.near = minf(worst.near, c.global_position.distance_to(w.position + Vector3(0, b.frame().z * 0.8, 0)))
 			was = w.position
 			was_cam = c.global_position
 			if shots and t >= from and t <= till:
@@ -747,9 +756,10 @@ func _run() -> void:
 		return
 	var pace := b.paces()
 	expect(worst.speed > pace.z * 0.9, "рывок разгоняется до полной: %.1f из %.1f м/с" % [worst.speed, pace.z])
-	expect(worst.high > 0.3, "прыгает на %.2f м" % worst.high)
+	expect(worst.high > 0.6 * pace.w * pace.w / 19.6, "прыгает на %.2f м" % worst.high)
 	expect(worst.low > -0.12, "не проваливается: ниже земли на %.2f м" % -worst.low)
 	expect(w.speed < 0.05 and not w.air, "останавливается")
+	expect(worst.near > 0.9, "камера не лезет в зверя: ближе всего %.1f м" % worst.near)
 	expect(worst.cam < worst.jump * 2.2 + 3.0, "камера не прыгает: быстрее всего %.1f м/с при скорости %.1f" % [worst.cam, worst.jump])
 	# в озеро и за край мира не уходит
 	for way: Array in [[-PI * 0.5, "в озеро"], [PI * 0.5, "в холмы"]]:

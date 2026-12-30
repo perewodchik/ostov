@@ -18,6 +18,8 @@ var _rush := 0.0
 var _kick := 0.0
 var _kick_v := 0.0
 var _tall := 1.0
+var _over := 0.0 # насколько приподнялась над препятствием
+var _arm := 6.2
 var _now := Vector3(0, 0.12, 6.2)
 var _look := Vector3.ZERO
 
@@ -127,17 +129,34 @@ func _process(dt: float) -> void:
 	else:
 		_kick = 0.0
 		_look = _look.lerp(target, 1.0 - exp(-dt * 5.0))
-	_place()
+	_place(dt)
 
 
-func _place() -> void:
-	var p := _look + Vector3(sin(_now.x) * cos(_now.y), sin(_now.y), cos(_now.x) * cos(_now.y)) * _now.z
-	# не даём камере нырнуть в песок и камни
-	if is_inside_tree():
-		var q := PhysicsRayQueryParameters3D.create(_look, p + (p - _look).normalized() * 0.25, 1)
-		var hit := get_world_3d().direct_space_state.intersect_ray(q)
-		if hit:
-			p = hit.position + (_look - p).normalized() * 0.3
+## Место камеры, если поднять её на `up` радиан, и сколько до неё свободно.
+func _free(up: float) -> Array:
+	var tilt := minf(_now.y + up, 1.35)
+	var arm := Vector3(sin(_now.x) * cos(tilt), sin(tilt), cos(_now.x) * cos(tilt))
+	if not is_inside_tree():
+		return [arm, _now.z]
+	var q := PhysicsRayQueryParameters3D.create(_look, _look + arm * (_now.z + 0.3), 1)
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	return [arm, _now.z if hit.is_empty() else maxf(_look.distance_to(hit.position) - 0.3, 0.1)]
+
+
+func _place(dt := 1.0) -> void:
+	var want := 0.0
+	if chase:
+		# камень заслонил зверя: камера поднимается над камнем, а не лезет зверю в спину
+		while want < 1.1 and _free(want)[1] < _now.z * 0.85:
+			want += 0.22
+		_over = lerpf(_over, want, 1.0 - exp(-dt * (7.0 if want > _over else 1.8)))
+	else:
+		_over = 0.0
+	var f := _free(_over)
+	# к зверю подъезжает быстро, отъезжает не спеша
+	var room: float = maxf(f[1], minf(_tall * 1.15, _now.z)) if chase else f[1]
+	_arm = lerpf(_arm, room, 1.0 - exp(-dt * (14.0 if room < _arm else 4.0))) if chase else room
+	var p: Vector3 = _look + f[0] * _arm
 	if chase:
 		p.y = maxf(p.y, maxf(Land.height(p.x, p.z) + 0.30, Land.water() + 0.25)) + _kick
 	look_at_from_position(p, _look + Vector3(0, _kick * 1.4, 0))

@@ -113,7 +113,7 @@ func _solid(arrays: Array, material: Material) -> Node3D:
 	return _body(mesh, mesh.create_trimesh_shape(), material)
 
 
-func _body(mesh: Mesh, form: Shape3D, material: Material) -> Node3D:
+func _body(mesh: Mesh, form: Shape3D, material: Material) -> StaticBody3D:
 	var body := StaticBody3D.new()
 	var look := MeshInstance3D.new()
 	look.mesh = mesh
@@ -139,6 +139,7 @@ func _stones() -> void:
 				mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, Land.rock(key, Vector3(1.3, 0.8, 1.0), 12))
 				made[key] = [mesh, mesh.create_convex_shape()]
 			var b := _body(made[key][0], made[key][1], m)
+			b.collision_layer = 4 # через такой зверь перешагивает: о нём знают только лапы
 			b.transform = Transform3D(Basis(Vector3.UP, s[2]).scaled(Vector3.ONE * (s[1].z as float)), s[0])
 		else:
 			var b := _solid(Land.rock(key, s[1], 72), m)

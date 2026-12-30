@@ -143,7 +143,7 @@ func at_home() -> void:
 ## Высота земли или камня под точкой. Выше чем на полметра лапа не шагнёт.
 func _ground(p: Vector3, near: float) -> float:
 	var land := Land.height(p.x, p.z)
-	var q := PhysicsRayQueryParameters3D.create(Vector3(p.x, near + 0.5, p.z), Vector3(p.x, minf(land, near) - 0.05, p.z), 1)
+	var q := PhysicsRayQueryParameters3D.create(Vector3(p.x, near + 0.5, p.z), Vector3(p.x, minf(land, near) - 0.05, p.z), 1 | 4)
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
 	return maxf(hit.position.y, land) if hit else clampf(land, near - 0.6, near + 0.5)
 
