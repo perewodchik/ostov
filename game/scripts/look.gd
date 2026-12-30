@@ -42,6 +42,7 @@ static func theme() -> Theme:
 	t.set_stylebox("normal", "Button", line(Color(INK, 0.05), Color(INK, 0.55)))
 	t.set_stylebox("hover", "Button", line(Color(OCHRE, 0.16), OCHRE, 2))
 	t.set_stylebox("pressed", "Button", line(Color(OCHRE, 0.32), OCHRE, 2))
+	t.set_stylebox("hover_pressed", "Button", line(Color(OCHRE, 0.38), OCHRE, 2))
 	t.set_stylebox("disabled", "Button", line(Color(INK, 0.02), Color(INK, 0.18)))
 	t.set_stylebox("focus", "Button", StyleBoxEmpty.new())
 	t.set_color("font_hover_color", "Button", INK)
@@ -72,6 +73,14 @@ static func _knob(c: Color) -> ImageTexture:
 			var d := Vector2(x - 8.5, y - 8.5).length()
 			img.set_pixel(x, y, Color(c, clampf(7.5 - d, 0.0, 1.0)))
 	return ImageTexture.create_from_image(img)
+
+
+static func press(text: String, act: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(act)
+	return b
 
 
 static func hand(text: String, size := 24, color := INK) -> Label:

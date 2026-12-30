@@ -1,10 +1,11 @@
 use creature::glam::{Vec2, Vec3};
 use creature::fur::{Fur, grow};
-use creature::plan::{Cover, Pattern, Pose, Pupil};
+use creature::plan::{Cover, End, Pattern, Pose, Pupil};
 use creature::{Creature, Genome, Mesh, Studio, mesh::cell_for, zoo};
 use creature::form::Hard;
 use godot::classes::mesh::ArrayType;
 use godot::prelude::*;
+use std::cell::{Cell, RefCell};
 use std::sync::Once;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
@@ -57,7 +58,7 @@ fn worker(jobs: Receiver<Job>, done: Sender<Built>) {
         let cell = cell_for(g.length(), draft);
         let c = Creature::new(g, *pose, cell);
         let mesh = Mesh::build(&c, cell, draft);
-        let fur = if g.hide.cover == Cover::Fur && !draft { grow(&mesh, g.hide.grain, TUFTS) } else { Fur::default() };
+        let fur = if g.hide.cover == Cover::Fur { grow(&mesh, g.hide.grain, if draft { TUFTS / 3 } else { TUFTS }) } else { Fur::default() };
         let eyes = c.eyes();
         Built { kilos: mesh.volume() * 1000.0, mesh, hard: c.hard, fur, eyes, draft, genome: g.clone() }
     };
@@ -92,6 +93,10 @@ struct Sculptor {
     done: Receiver<Built>,
     shown: Option<Built>,
     kilos: f32,
+    /// Последнее тело, отданное строителю.
+    sent: RefCell<Option<Genome>>,
+    /// Форма прежняя, поменялась только краска.
+    wet_paint: Cell<bool>,
 }
 
 #[godot_api]
@@ -101,20 +106,27 @@ impl IRefCounted for Sculptor {
         let (outbox, done) = channel();
         std::thread::Builder::new().name("тело".into()).spawn(move || worker(inbox, outbox)).expect("поток");
         let studio = Studio::default();
-        let s = Sculptor { studio, jobs, pose: Pose { head_turn: 0.30, tail_sway: 0.45, step: 0.09 }, done, shown: None, kilos: 0.0 };
+        let s = Sculptor { studio, jobs, pose: Pose { head_turn: 0.30, tail_sway: 0.45, step: 0.09 }, done, shown: None, kilos: 0.0, sent: RefCell::new(None), wet_paint: Cell::new(false) };
         s.rebuild();
         s
     }
 }
 
 impl Sculptor {
+    /// Перекрашенному телу новая сетка не нужна.
+    fn repaint_or_rebuild(&self) {
+        let same = self.sent.borrow().as_ref().is_some_and(|g| g.same_shape(self.studio.genome()));
+        if same { self.wet_paint.set(true) } else { self.rebuild() }
+    }
+
     fn rebuild(&self) {
+        *self.sent.borrow_mut() = Some(self.studio.genome().clone());
         let _ = self.jobs.send((self.studio.genome().clone(), self.pose));
     }
 
     fn after(&self, changed: bool) -> bool {
         if changed {
-            self.rebuild();
+            self.repaint_or_rebuild();
         }
         changed
     }
@@ -133,7 +145,7 @@ impl Sculptor {
         let Some(g) = Genome::from_bytes(bytes.as_slice()) else { return false };
         if &g != self.studio.genome() {
             self.studio.show(g);
-            self.rebuild();
+            self.repaint_or_rebuild();
         }
         true
     }
@@ -252,6 +264,125 @@ impl Sculptor {
         d
     }
 
+    /// Голова или пара конечностей под мышью: 0 голова, 1.. пары, -1 мимо или туловище ближе.
+    #[func]
+    fn part(&self, from: Vector3, dir: Vector3) -> i64 {
+        let c = Creature::new(self.studio.genome(), self.pose, 0.02);
+        let Some((i, t)) = c.pick(inn(from), inn(dir)) else { return -1 };
+        let torso = self.studio.hit(inn(from), inn(dir)).map_or(f32::MAX, |s| (s.pos - inn(from)).length());
+        if t < torso - 0.012 { i as i64 } else { -1 }
+    }
+
+    /// Ломаные для карандаша: голова (затылок, глаз, нос) или обе конечности пары.
+    #[func]
+    fn outline(&self, part: i64) -> VarArray {
+        let c = Creature::new(self.studio.genome(), self.pose, 0.02);
+        let mut a = VarArray::new();
+        if part == 0 {
+            let s = &c.skull;
+            let line = [s.o, s.o + s.f * s.l * 0.5 + s.u * s.l * 0.05, s.o + s.f * s.l];
+            a.push(&line.map(|p| out(c.posed(p, Vec3::Y, 0.0).0)).into_iter().collect::<PackedVector3Array>().to_variant());
+        }
+        for r in c.rigs.iter().skip((part.max(1) as usize - 1) * 2).take(if part > 0 { 2 } else { 0 }) {
+            a.push(&[r.hip, r.knee, r.ankle, r.ball].map(out).into_iter().collect::<PackedVector3Array>().to_variant());
+        }
+        a
+    }
+
+    #[func]
+    fn knob(&self, key: GString) -> f32 {
+        self.studio.genome().knob(&key.to_string()).unwrap_or(0.0)
+    }
+
+    #[func]
+    fn turn(&mut self, key: GString, v: f32) -> bool {
+        let k = key.to_string();
+        let c = self.studio.change(|g| g.with_knob(&k, v));
+        self.after(c)
+    }
+
+    /// Крутит ручку от того, какой она была в начале жеста.
+    #[func]
+    fn nudge(&mut self, key: GString, by: f32) -> bool {
+        let k = key.to_string();
+        let c = self.studio.change(|g| g.with_knob(&k, g.knob(&k).unwrap_or(0.0) + by));
+        self.after(c)
+    }
+
+    #[func]
+    fn choice(&self, key: GString) -> i64 {
+        self.studio.genome().choice(&key.to_string())
+    }
+
+    #[func]
+    fn choose(&mut self, key: GString, i: i64) -> bool {
+        let k = key.to_string();
+        let c = self.studio.change(|g| g.with_choice(&k, i));
+        self.after(c)
+    }
+
+    #[func]
+    fn color(&self, key: GString) -> Color {
+        let v = self.studio.genome().clone().paint(&key.to_string()).copied().unwrap_or_default();
+        Color::from_rgba8(v[0], v[1], v[2], 255)
+    }
+
+    #[func]
+    fn paint(&mut self, key: GString, to: Color) -> bool {
+        let k = key.to_string();
+        let c = self.studio.change(|g| {
+            let mut g = g.clone();
+            if let Some(v) = g.paint(&k) {
+                *v = [to.r8(), to.g8(), to.b8()];
+            }
+            g
+        });
+        self.after(c)
+    }
+
+    /// Готовые сочетания красок: по четыре цвета на каждое.
+    #[func]
+    fn palettes() -> PackedColorArray {
+        zoo::PALETTES.iter().flatten().map(|v| Color::from_rgba8(v[0], v[1], v[2], 255)).collect()
+    }
+
+    #[func]
+    fn palette(&mut self, i: i64) -> bool {
+        let c = self.studio.change(|g| g.with_palette(i.max(0) as usize));
+        self.after(c)
+    }
+
+    /// Чем кончается каждая пара: 0 лапа, 1 копыто, 2 кисть.
+    #[func]
+    fn limbs(&self) -> PackedInt32Array {
+        self.studio.genome().limbs.iter().map(|l| l.end as i32).collect()
+    }
+
+    #[func]
+    fn add_limb(&mut self, end: i64) -> bool {
+        let end = [End::Paw, End::Hoof, End::Hand][end.clamp(0, 2) as usize];
+        let c = self.studio.change(|g| g.with_limb(end));
+        self.after(c)
+    }
+
+    #[func]
+    fn drop_limb(&mut self, i: i64) -> bool {
+        let c = self.studio.change(|g| g.without_limb(i.max(0) as usize));
+        self.after(c)
+    }
+
+    /// Последняя пара ног: её не убрать и в руки не превратить.
+    #[func]
+    fn last_leg(&self, i: i64) -> bool {
+        self.studio.genome().last_leg(i.max(0) as usize)
+    }
+
+    /// Правда один раз после перекраски без новой сетки.
+    #[func]
+    fn repainted(&self) -> bool {
+        self.wet_paint.take()
+    }
+
     /// Готовый зверь, если рабочий поток закончил нового: кожа, твёрдое, шерсть и глаза.
     #[func]
     fn take_mesh(&mut self) -> VarDictionary {
@@ -355,7 +486,7 @@ impl Sculptor {
     /// Показана ли точная сетка нынешнего тела, а не черновик.
     #[func]
     fn settled(&self) -> bool {
-        self.shown.as_ref().is_some_and(|b| !b.draft && &b.genome == self.studio.genome())
+        self.shown.as_ref().is_some_and(|b| !b.draft && b.genome.same_shape(self.studio.genome()))
     }
 
     /// Длина и высота в метрах, масса в килограммах.

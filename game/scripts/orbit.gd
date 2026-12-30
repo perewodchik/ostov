@@ -6,6 +6,8 @@ var target := Vector3.ZERO
 var yaw := 0.0
 var pitch := 0.12
 var dist := 6.2
+## Сколько точек экрана слева занято бумагой: зверь стоит посередине того, что осталось.
+var covered := 0.0
 var _now := Vector3(0, 0.12, 6.2)
 var _look := Vector3.ZERO
 
@@ -34,12 +36,18 @@ func zoom(steps: float) -> void:
 func snap() -> void:
 	_now = Vector3(yaw, pitch, dist)
 	_look = target
+	h_offset = _aside()
 	_place()
+
+
+func _aside() -> float:
+	return -covered * tan(deg_to_rad(fov * 0.5)) * dist / maxf(get_viewport().get_visible_rect().size.y, 1.0) if is_inside_tree() else 0.0
 
 
 func _process(dt: float) -> void:
 	var k := 1.0 - exp(-dt * 14.0)
 	_now = _now.lerp(Vector3(yaw, pitch, dist), k)
+	h_offset = lerpf(h_offset, _aside(), k)
 	_look = _look.lerp(target, 1.0 - exp(-dt * 5.0))
 	_place()
 

@@ -1,29 +1,18 @@
 class_name Hud
 extends CanvasLayer
 
-signal surprise
-signal start_over
-signal undo
-signal redo
-signal tone_grab
-signal tone_changed(v: float)
-signal tone_release
 signal simple_changed(on: bool)
 
 var net: Net
 var editor := Editor.new()
 
-var _facts := Look.note("", 17)
-var _tone := HSlider.new()
-var _undo := Button.new()
-var _redo := Button.new()
+var bench := Bench.new()
 var _fps := Label.new()
 var _quality := Button.new()
 var _simple := false
 var _net_box := VBoxContainer.new()
 var _message := ""
 var _address := ""
-var _held := false
 
 
 func _init(n: Net) -> void:
@@ -38,43 +27,9 @@ func _ready() -> void:
 	add_child(root)
 	root.add_child(editor)
 
-	var left := _card(root, Control.PRESET_TOP_LEFT, 292)
-	left.add_child(Look.hand("Глина", 34))
-	left.add_child(_facts)
-	left.add_child(_gap(4))
-	left.add_child(Look.hand("Тело", 21, Look.PENCIL))
-	_tone.min_value = 0.0
-	_tone.max_value = 1.0
-	_tone.step = 0.01
-	_tone.custom_minimum_size = Vector2(0, 26)
-	_tone.focus_mode = Control.FOCUS_NONE
-	_tone.drag_started.connect(func() -> void:
-		_held = true
-		tone_grab.emit())
-	_tone.drag_ended.connect(func(_c: bool) -> void:
-		_held = false
-		tone_release.emit())
-	_tone.value_changed.connect(func(v: float) -> void: tone_changed.emit(v))
-	left.add_child(_tone)
-	var ends := HBoxContainer.new()
-	var dry := Look.note("сухое")
-	dry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var soft := Look.note("рыхлое")
-	soft.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	soft.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ends.add_child(dry)
-	ends.add_child(soft)
-	left.add_child(ends)
-	left.add_child(_gap(4))
-	left.add_child(_press("Удиви меня", func() -> void: surprise.emit()))
-	left.add_child(_press("Начать заново", func() -> void: start_over.emit()))
-	var row := HBoxContainer.new()
-	_undo = _press("Отменить", func() -> void: undo.emit())
-	_redo = _press("Вернуть", func() -> void: redo.emit())
-	for b: Button in [_undo, _redo]:
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(b)
-	left.add_child(row)
+	var left := _card(root, Control.PRESET_TOP_LEFT, 0)
+	left.add_child(bench)
+	editor.picked.connect(func(part: int) -> void: bench.open(1) if part == 0 else bench.open(2, part - 1))
 
 	var right := _card(root, Control.PRESET_TOP_RIGHT, 330)
 	right.add_child(Look.hand("Домашняя сеть", 28))
@@ -86,7 +41,7 @@ func _ready() -> void:
 	hints.add_theme_stylebox_override("panel", Look.paper(0.80, 9.0))
 	var words := HBoxContainer.new()
 	words.add_theme_constant_override("separation", 22)
-	for h: Array in [["Левая кнопка", "тянуть тело или позвонок"], ["Колесо", "толще, тоньше"], ["Shift + колесо", "сплющить"], ["Правая кнопка", "повернуть"], ["X", "скелет"], ["Ctrl+Z", "отменить"]]:
+	for h: Array in [["Левая кнопка", "тянуть тело, голову, ноги"], ["Колесо", "толще, тоньше"], ["Shift + колесо", "сплющить"], ["Правая кнопка", "повернуть"], ["X", "скелет"], ["Ctrl+Z", "отменить"]]:
 		var pair := HBoxContainer.new()
 		pair.add_theme_constant_override("separation", 6)
 		pair.add_child(Look.hand(h[0], 19))
@@ -106,7 +61,7 @@ func _ready() -> void:
 	_fps.add_theme_color_override("font_shadow_color", Color(Look.INK, 0.8))
 	_fps.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	corner.add_child(_fps)
-	_quality = _press("", func() -> void:
+	_quality = Look.press("", func() -> void:
 		_simple = not _simple
 		simple_changed.emit(_simple)
 		_name_quality())
@@ -127,12 +82,6 @@ func _ready() -> void:
 	refresh_net()
 
 
-func _gap(h: float) -> Control:
-	var c := Control.new()
-	c.custom_minimum_size = Vector2(0, h)
-	return c
-
-
 func _card(root: Control, where: Control.LayoutPreset, width: float) -> VBoxContainer:
 	var p := PanelContainer.new()
 	p.custom_minimum_size = Vector2(width, 0)
@@ -144,14 +93,6 @@ func _card(root: Control, where: Control.LayoutPreset, width: float) -> VBoxCont
 	box.add_theme_constant_override("separation", 7)
 	p.add_child(box)
 	return box
-
-
-func _press(text: String, act: Callable) -> Button:
-	var b := Button.new()
-	b.text = text
-	b.focus_mode = Control.FOCUS_NONE
-	b.pressed.connect(act)
-	return b
 
 
 func _name_quality() -> void:
@@ -176,12 +117,12 @@ func refresh_net() -> void:
 			for a: String in net.games:
 				var g: Dictionary = net.games[a]
 				_net_box.add_child(Look.note("%s, игроков: %d из 4" % [g.name, g.players], 16))
-				_net_box.add_child(_press("Войти", func() -> void: _say(net.join(a))))
+				_net_box.add_child(Look.press("Войти", func() -> void: _say(net.join(a))))
 			if net.games.is_empty():
 				_net_box.add_child(Look.note("Ищу игры в домашней сети. Пока никого."))
 			for a: String in net.strangers:
 				_net_box.add_child(Look.note("По адресу %s другая версия игры." % a))
-			_net_box.add_child(_press("Открыть игру для других", func() -> void: _say(net.host())))
+			_net_box.add_child(Look.press("Открыть игру для других", func() -> void: _say(net.host())))
 			var row := HBoxContainer.new()
 			var field := LineEdit.new()
 			field.placeholder_text = "или адрес: 192.168.1.20"
@@ -191,7 +132,7 @@ func refresh_net() -> void:
 			var go := func() -> void: _say(net.join(_address.strip_edges()))
 			field.text_submitted.connect(func(_t: String) -> void: go.call())
 			row.add_child(field)
-			row.add_child(_press("Войти", go))
+			row.add_child(Look.press("Войти", go))
 			_net_box.add_child(row)
 		Net.HOST:
 			_net_box.add_child(Look.note("Игра открыта. Игроков: %d из 4." % net.players(), 17))
@@ -200,31 +141,18 @@ func refresh_net() -> void:
 				_net_box.add_child(Look.note("Второй компьютер увидит её сам. Если нет, введи там адрес: " + " или ".join(mine)))
 			if net.players() == 1:
 				_net_box.add_child(Look.note("Windows может спросить про доступ к сети: разреши для частных сетей, иначе игру не найдут."))
-			_net_box.add_child(_press("Закрыть игру", func() -> void: _leave()))
+			_net_box.add_child(Look.press("Закрыть игру", func() -> void: _leave()))
 		Net.JOINING:
 			_net_box.add_child(Look.note("Вхожу…", 17))
-			_net_box.add_child(_press("Не ждать", func() -> void: _leave()))
+			_net_box.add_child(Look.press("Не ждать", func() -> void: _leave()))
 		Net.GUEST:
 			_net_box.add_child(Look.note("Вы в одной игре. Игроков: %d из 4." % net.players(), 17))
-			_net_box.add_child(_press("Выйти", func() -> void: _leave()))
+			_net_box.add_child(Look.press("Выйти", func() -> void: _leave()))
 
 
 func _leave() -> void:
 	_message = ""
 	net.leave("")
-
-
-func show_body(b: Sculptor) -> void:
-	var m := b.measures()
-	_facts.text = "%s м в длину, %s в высоту\n%d кг" % [_num(m.x), _num(m.y), roundi(m.z)]
-	if not _held:
-		_tone.set_value_no_signal(b.tone())
-	_undo.disabled = not b.can_undo()
-	_redo.disabled = not b.can_redo()
-
-
-func _num(v: float) -> String:
-	return ("%.1f" % v).replace(".", ",")
 
 
 func _process(_dt: float) -> void:

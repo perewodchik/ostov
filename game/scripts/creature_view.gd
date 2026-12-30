@@ -50,15 +50,20 @@ func _mesh(d: Dictionary, part: String, flags := 0) -> ArrayMesh:
 func _process(_dt: float) -> void:
 	var d := body.take_mesh()
 	if d.is_empty():
+		if body.repainted():
+			_paint()
 		return
 	_skin.mesh = _mesh(d, "skin", FORMAT)
 	_hard.mesh = _mesh(d, "hard")
-	# пока тянут, шерсть не пересаживается: прежняя прячется до точной сетки
 	_fur.mesh = _mesh(d, "fur", FORMAT & ~(7 << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT))
 	for i in 2:
 		_eyes[i].transform = d.eyes[i]
+	_paint()
+	changed.emit()
+
+
+func _paint() -> void:
 	var h := body.hide()
 	for part: String in _mats:
 		for key: String in h:
 			_mats[part].set_shader_parameter(key, h[key])
-	changed.emit()

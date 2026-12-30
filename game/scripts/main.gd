@@ -22,13 +22,8 @@ func _ready() -> void:
 		mine.body.show(FileAccess.get_file_as_bytes(SAVE))
 	hud.editor.view = mine
 	hud.editor.camera = camera
-	hud.surprise.connect(func() -> void: mine.body.surprise(randi()))
-	hud.start_over.connect(func() -> void: mine.body.start_over())
-	hud.undo.connect(func() -> void: mine.body.undo())
-	hud.redo.connect(func() -> void: mine.body.redo())
-	hud.tone_grab.connect(func() -> void: mine.body.grab())
-	hud.tone_changed.connect(func(v: float) -> void: mine.body.set_tone(v))
-	hud.tone_release.connect(func() -> void: mine.body.release())
+	hud.bench.body = mine.body
+	hud.bench.open(0)
 	hud.simple_changed.connect(shore.simple)
 	net.joined.connect(_take_place)
 	net.left.connect(func(_why: String) -> void: _take_place(0))
@@ -72,8 +67,8 @@ func _take_place(slot: int) -> void:
 
 
 func _process(_dt: float) -> void:
+	camera.covered = hud.bench.size.x + 40.0 if hud.visible else 0.0
 	net.offer(mine.body.bytes())
-	hud.show_body(mine.body)
 
 
 func _unhandled_key_input(e: InputEvent) -> void:

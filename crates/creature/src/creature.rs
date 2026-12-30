@@ -271,6 +271,47 @@ impl Creature {
         v
     }
 
+    /// За что взялась мышь, если не за туловище: 0 голова, 1 и дальше пары конечностей.
+    /// Вместе с расстоянием по лучу.
+    pub fn pick(&self, from: Vec3, dir: Vec3) -> Option<(usize, f32)> {
+        // голова повёрнута вместе с шеей, поэтому луч переносится к ней в покой
+        let b = &self.bend[0];
+        let q = Quat::from_rotation_y(-b.1);
+        let (hf, hd) = (q * (from - b.3) + b.2, q * dir);
+        let march = |f: &dyn Fn(Vec3) -> f32, o: Vec3, d: Vec3, c: Vec3, r: f32| -> Option<f32> {
+            let mid = (c - o).dot(d);
+            let miss = (c - o - d * mid).length();
+            if miss > r || mid < 0.0 {
+                return None;
+            }
+            let half = (r * r - miss * miss).sqrt();
+            let (mut t, end) = ((mid - half).max(0.0), mid + half);
+            for _ in 0..90 {
+                let v = f(o + d * t);
+                if v < 0.003 {
+                    return Some(t);
+                }
+                t += v * 0.8;
+                if t > end {
+                    return None;
+                }
+            }
+            None
+        };
+        let mut best = march(&|p| self.skull.dist(p), hf, hd, self.skull.centre, self.skull.reach).map(|t| (0, t));
+        for (i, r) in self.rigs.iter().enumerate() {
+            let all: Vec<u16> = (0..r.parts.len() as u16).collect();
+            let c = r.hip.lerp(r.ball, 0.5);
+            let reach = r.hip.distance(r.ball) * 0.5 + r.knee.distance(c).max(r.limb.foot * 1.6) * 0.6 + r.limb.thick;
+            if let Some(t) = march(&|p| r.dist(p, &all), from, dir, c, reach)
+                && best.is_none_or(|b| t < b.1)
+            {
+                best = Some((1 + i / 2, t));
+            }
+        }
+        best
+    }
+
     /// Глаза в позе: середина, радиус, взгляд, верх.
     pub fn eyes(&self) -> [(Vec3, f32, Vec3, Vec3); 2] {
         self.skull.eyes.map(|e| {

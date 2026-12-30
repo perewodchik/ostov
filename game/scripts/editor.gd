@@ -3,6 +3,8 @@ extends Control
 # Руки скульптора: мышь превращается в действия над телом, карандаш показывает, за что взялись.
 
 signal used
+## Взялись за голову (0) или за пару конечностей (1 и дальше).
+signal picked(part: int)
 
 const GRIP := 17.0
 
@@ -10,15 +12,17 @@ var view: CreatureView
 var camera: Orbit
 var skeleton := false
 
-enum { IDLE, NODE, SKIN, TURN }
+enum { IDLE, NODE, SKIN, TURN, LIMB }
 var _mode := IDLE
 var _node := -1
 var _spot := {}
+var _part := -1 # что под мышью, кроме туловища
 var _from := Vector3.ZERO # точка тела, за которую взялись, в координатах тела
 var _mouse := Vector2.ZERO
 var _wheel := 0.0
 var _wheel_at := 0.0
 var _wheel_flat := false
+var _wheel_part := -1
 var _wheel_quiet := 0.0
 var _seen := 0.0 # насколько проявились ручки
 
@@ -50,7 +54,7 @@ func _grip_at(at: Vector2) -> int:
 
 
 func busy() -> bool:
-	return _mode in [NODE, SKIN]
+	return _mode in [NODE, SKIN, LIMB]
 
 
 func _gui_input(e: InputEvent) -> void:
@@ -64,6 +68,7 @@ func _gui_input(e: InputEvent) -> void:
 			TURN: camera.turn(e.relative)
 			NODE: _drag_node()
 			SKIN: _drag_skin()
+			LIMB: _drag_limb()
 			_: _hover()
 
 
@@ -77,7 +82,22 @@ func _button(e: InputEventMouseButton) -> void:
 				_mode = NODE
 				_from = view.body.nodes()[_node]
 				_from_node = _node
+				_pull_by = Vector3.ZERO
 				view.body.grab()
+			elif _part == 0:
+				# голова едет вместе с первым позвонком
+				_mode = NODE
+				_from_node = 0
+				_from = view.body.nodes()[0]
+				_pull_by = _from - _on_plane(_from, Vector3.RIGHT)
+				view.body.grab()
+				picked.emit(0)
+			elif _part > 0:
+				_mode = LIMB
+				_from = _on_plane(Vector3.ZERO, Vector3.RIGHT)
+				_limb_at = _place_of(view.body.knob("limb%d.at" % (_part - 1)))
+				view.body.grab()
+				picked.emit(_part)
 			elif _spot:
 				_mode = SKIN
 				_from = _spot.pos
@@ -106,12 +126,17 @@ func _button(e: InputEventMouseButton) -> void:
 
 
 var _from_node := 0
+var _pull_by := Vector3.ZERO # от мыши до позвонка, если взялись за голову с краю
+var _limb_at := 0.0
 
 
 func _hover() -> void:
 	_node = _grip_at(_mouse)
 	var r := _ray(_mouse)
 	_spot = view.body.hit(r[0], r[1])
+	_part = -1 if _node >= 0 else view.body.part(r[0], r[1])
+	if _part >= 0:
+		_spot = {}
 
 
 ## Точка под мышью на плоскости через `p`.
@@ -127,12 +152,31 @@ func _drag_node() -> void:
 	var look := _ray(_mouse)[1] as Vector3
 	var to: Vector3
 	if absf(look.x) > 0.3:
-		to = _on_plane(_from, Vector3.RIGHT)
+		to = _on_plane(_from, Vector3.RIGHT) + _pull_by
 	else:
 		# смотрим вдоль тела: глубину мышью не показать, поэтому двигаем только вверх и вниз
 		to = _on_plane(_from, look)
 		to.z = _from.z
 	_node = view.body.drag(_from_node, to)
+
+
+## Доля ползунка «место» <-> место вдоль тела, м.
+func _place_of(v: float) -> float:
+	var nodes := view.body.nodes()
+	var at := lerpf(0.8, nodes.size() - 2.0, v)
+	return lerpf(nodes[int(at)].z, nodes[mini(int(at) + 1, nodes.size() - 1)].z, at - int(at))
+
+
+func _drag_limb() -> void:
+	if absf(_ray(_mouse)[1].x) < 0.25:
+		return
+	var z := _limb_at + _on_plane(Vector3.ZERO, Vector3.RIGHT).z - _from.z
+	var nodes := view.body.nodes()
+	for i in nodes.size() - 1:
+		if z <= nodes[i].z and z > nodes[i + 1].z:
+			var at := i + inverse_lerp(nodes[i].z, nodes[i + 1].z, z)
+			view.body.turn("limb%d.at" % (_part - 1), inverse_lerp(0.8, nodes.size() - 2.0, at))
+			return
 
 
 func _drag_skin() -> void:
@@ -152,10 +196,11 @@ func _roll(steps: float, flat: bool) -> void:
 		return
 	if _wheel_quiet <= 0.0:
 		_hover()
-		if _spot.is_empty() and _node < 0:
+		if _spot.is_empty() and _node < 0 and _part < 0:
 			camera.zoom(steps)
 			return
-		_wheel_at = float(_node) if _node >= 0 else float(_spot.node)
+		_wheel_part = _part
+		_wheel_at = float(_node) if _node >= 0 else float(_spot.node) if _spot else 0.0
 		_wheel = 0.0
 		view.body.grab()
 	elif flat != _wheel_flat:
@@ -165,7 +210,11 @@ func _roll(steps: float, flat: bool) -> void:
 	_wheel_flat = flat
 	_wheel_quiet = 0.45
 	_wheel = clampf(_wheel + steps, -30.0, 30.0)
-	if flat:
+	if _wheel_part == 0:
+		view.body.nudge("head.snout" if flat else "head.size", _wheel * 0.05)
+	elif _wheel_part > 0:
+		view.body.nudge("limb%d.%s" % [_wheel_part - 1, "foot" if flat else "thick"], _wheel * 0.05)
+	elif flat:
 		view.body.flatten(_wheel_at, _wheel)
 	else:
 		view.body.swell(_wheel_at, _wheel)
@@ -186,7 +235,7 @@ func _process(dt: float) -> void:
 			_wheel_quiet = 0.01
 			_end_wheel()
 	skeleton = Input.is_physical_key_pressed(KEY_X) and get_viewport().gui_get_focus_owner() is not LineEdit
-	var want := 1.0 if skeleton or busy() or _wheel_quiet > 0.0 or _spot or _node >= 0 else 0.0
+	var want := 1.0 if skeleton or busy() or _wheel_quiet > 0.0 or _spot or _node >= 0 or _part >= 0 else 0.0
 	_seen = move_toward(_seen, want, dt * 5.0)
 	queue_redraw()
 
@@ -205,6 +254,15 @@ func _draw() -> void:
 	if skeleton:
 		for i in nodes.size():
 			_ring(nodes, sections, i, Color(ink, ink.a * 0.7), 1.2)
+	if _part >= 0 and _mode != SKIN:
+		for l: PackedVector3Array in body.outline(_part):
+			var flat_line := PackedVector2Array()
+			for p in l:
+				flat_line.append(_screen(p))
+			_pencil(flat_line, Color(Look.OCHRE, _seen), 2.2)
+			for p in flat_line:
+				draw_circle(p, 5.0, Color(Look.INK, 0.5 * _seen), true, -1.0, true)
+				draw_circle(p, 3.5, Color(Look.OCHRE, _seen), true, -1.0, true)
 	var held := _node >= 0
 	if held:
 		_ring(nodes, sections, _node, Color(Look.OCHRE, _seen), 2.0)

@@ -8,6 +8,7 @@ pub mod flesh;
 pub mod form;
 pub mod fur;
 pub mod genome;
+pub mod knobs;
 pub mod limbs;
 pub mod mesh;
 pub mod plan;

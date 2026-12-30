@@ -37,6 +37,27 @@ func save(path: String) -> void:
 	print("кадр ", path)
 
 
+## Звери, собранные только ручками редактора: показать, что ими можно сделать.
+func _made(i: int) -> void:
+	var b: Sculptor = main.mine.body
+	b.preset([2, 1, 0][i % 3])
+	var knobs: Dictionary = [
+		{ "head.horn": 0.95, "head.horn_curl": 0.92, "head.ear": 0.25, "head.size": 0.62, "head.snout": 0.55, "hide.crest": 0.9, "hide.grain": 0.75, "limb0.thick": 0.75, "limb1.thick": 0.8, "limb0.foot": 0.55, "limb1.foot": 0.55, "body.tone": 0.7 },
+		{ "head.ear": 0.7, "head.ear_wide": 0.7, "head.gape": 0.15, "head.teeth": 0.55, "head.eye": 0.75, "hide.grain": 0.12, "hide.scale": 0.35, "hide.crest": 0.25 },
+		{ "head.ear": 0.0, "head.snout": 0.9, "head.gape": 0.8, "head.teeth": 0.9, "head.eye": 0.35, "head.horn": 0.35, "head.horn_curl": 0.2, "hide.crest": 0.8, "hide.gloss": 0.8, "limb0.claw": 0.95, "limb0.foot": 0.5 },
+	][i % 3]
+	b.choose("hide.cover", [2, 0, 1][i % 3])
+	b.choose("hide.pattern", [0, 2, 3][i % 3])
+	b.palette([6, 5, 4][i % 3])
+	if i % 3 == 0:
+		for k in 8:
+			b.pull(k, 1.0, 0.05, 0.05)
+	if i % 3 == 1:
+		b.add_limb(2)
+	for k: String in knobs:
+		b.turn(k, knobs[k])
+
+
 func _shots() -> void:
 	var c: Orbit = main.camera
 	c.set_process(false)
@@ -48,7 +69,9 @@ func _shots() -> void:
 		top = [1.2, 1.1, 6.0], close = [0.75, 0.12, 2.7], wide = [0.9, 0.09, 10.5], low = [1.25, -0.04, 5.0], belly = [1.9, 0.02, 3.2],
 	}
 	for seed_text: String in args.get("seeds", "0").split(","):
-		if seed_text.begins_with("p"):
+		if seed_text.begins_with("m"):
+			_made(int(seed_text.substr(1)))
+		elif seed_text.begins_with("p"):
 			main.mine.body.preset(int(seed_text.substr(1)))
 		elif int(seed_text) > 0:
 			main.mine.body.surprise(int(seed_text))
@@ -57,6 +80,8 @@ func _shots() -> void:
 		for tone: String in args.get("tones", "-").split(","):
 			if tone != "-":
 				main.mine.body.set_tone(float(tone))
+			if "tab" in args:
+				main.hud.bench.open(int(args.tab))
 			await settle(main.mine)
 			var box: AABB = main.mine._skin.get_aabb()
 			var eye: Vector3 = main.mine._eyes[0].position
@@ -113,6 +138,7 @@ func wheel(at: Vector2, steps: int, shift := false) -> void:
 	await frames(1)
 	for i in absi(steps):
 		mouse("down", at, MOUSE_BUTTON_WHEEL_UP if steps > 0 else MOUSE_BUTTON_WHEEL_DOWN, Vector2.ZERO, shift)
+		mouse("up", at, MOUSE_BUTTON_WHEEL_UP if steps > 0 else MOUSE_BUTTON_WHEEL_DOWN, Vector2.ZERO, shift)
 		await frames(1)
 	await get_tree().create_timer(0.6).timeout
 
@@ -144,8 +170,15 @@ func _hands() -> void:
 	var top := func(n: PackedVector3Array, s: PackedVector3Array, i: int) -> float: return n[i].y + s[i].z + s[i].y
 	expect(top.call(b.nodes(), b.sections(), 5) > top.call(n0, s0, 5) + 0.08, "спину можно вытянуть вверх")
 	b.undo()
-	await stroke(on_body(5, -0.8), Vector2(0, 50))
-	expect(b.nodes()[5].y + b.sections()[5].z - b.sections()[5].y < n0[5].y + s0[5].z - s0[5].y - 0.06, "живот можно оттянуть вниз")
+	# сбоку живот виден между ногами
+	main.camera.yaw = PI * 0.5
+	main.camera.snap()
+	await frames(2)
+	await stroke(on_body(4, -0.7), Vector2(0, 60))
+	expect(b.nodes()[4].y + b.sections()[4].z - b.sections()[4].y < n0[4].y + s0[4].z - s0[4].y - 0.05, "живот можно оттянуть вниз")
+	main.camera.yaw = 1.02
+	main.camera.snap()
+	await frames(2)
 	b.undo()
 	await wheel(on_body(5, 0.45), 4)
 	expect(b.sections()[5].x > s0[5].x * 1.25, "колесо утолщает")
@@ -160,15 +193,76 @@ func _hands() -> void:
 	var y0: float = main.camera.yaw
 	await stroke(get_viewport().get_visible_rect().size * Vector2(0.45, 0.12), Vector2(80, 0))
 	expect(absf(main.camera.yaw - y0) > 0.2 and b.nodes() == n0, "тянуть пустоту: поворот вида")
-	main.camera.dist = d0
+	main.camera.dist = 9.0 # окно робота квадратное, хвосту нужно место
 	main.camera.yaw = y0
 	main.camera.snap()
 	await frames(2)
 	var count := b.nodes().size()
 	await stroke(on_body(count - 1), Vector2(130, 10))
 	expect(b.nodes().size() > count, "хвост вытягивается, появляются позвонки: %d -> %d" % [count, b.nodes().size()])
+	await _parts(b)
 	print("ИТОГ: ", "всё верно" if bad == 0 else "ошибок %d" % bad)
 	get_tree().quit(bad)
+
+
+## Голова, ноги, краски: мышью по зверю и ползунками.
+func _parts(b: Sculptor) -> void:
+	b.start_over()
+	main.camera.dist = 6.2
+	main.camera.snap()
+	await settle(main.mine)
+	var bench: Bench = main.hud.bench
+	var ed: Editor = main.hud.editor
+	var head: Vector2 = ed._screen(main.mine._eyes[1].position)
+	var y0 := b.nodes()[0].y
+	await stroke(head, Vector2(0, -50))
+	expect(b.nodes()[0].y > y0 + 0.08, "голову можно тянуть мышью")
+	expect(bench.tab == 1, "щелчок по голове открывает её вкладку")
+	b.undo()
+	var size := b.knob("head.size")
+	await wheel(head, 3)
+	expect(b.knob("head.size") > size + 0.1, "колесо над головой увеличивает голову")
+	b.undo()
+	expect(is_equal_approx(b.knob("head.size"), size), "и отменяется одним шагом")
+	var shin: PackedVector3Array = b.outline(2)[1]
+	var leg := ed._screen(shin[1].lerp(shin[2], 0.5))
+	var at := b.knob("limb1.at")
+	await stroke(leg, Vector2(45, 0))
+	expect(bench.tab == 2 and bench.limb == 1, "щелчок по ноге открывает её пару")
+	expect(absf(b.knob("limb1.at") - at) > 0.02, "ногу можно передвинуть вдоль тела")
+	b.undo()
+	# ползунок настоящей мышью
+	bench.open(1)
+	await frames(3)
+	var s: HSlider = bench._rows.find_child("head_ear", true, false)
+	bench._scroll.ensure_control_visible(s)
+	await frames(2)
+	var r := s.get_global_rect()
+	mouse("move", r.get_center())
+	await frames(1)
+	await stroke(r.position + r.size * Vector2(0.02, 0.5), Vector2(r.size.x * 0.7, 0))
+	expect(b.knob("head.ear") > 0.6, "ползунок ушей отращивает уши: %.2f" % b.knob("head.ear"))
+	b.undo()
+	expect(b.knob("head.ear") < 0.01, "ползунок отменяется одним шагом")
+	expect(b.add_limb(2) and b.limbs().size() == 3, "можно добавить руки")
+	await frames(2)
+	expect(b.choose("hide.cover", 2), "чешую можно сменить на шерсть")
+	await settle(main.mine)
+	expect(main.mine._fur.mesh != null, "и шерсть вырастает")
+	var skin: Mesh = main.mine._skin.mesh
+	b.palette(4)
+	await frames(4)
+	expect(main.mine._skin.mesh == skin and main.mine._mats.fur.get_shader_parameter("back").is_equal_approx(b.color("hide.back")), "краски меняются сразу, без новой сетки")
+	for i in 6:
+		b.drop_limb(i % 2)
+	expect(b.limbs().size() == 1, "последнюю пару ног убрать нельзя")
+	await settle(main.mine)
+	expect(Genome_same(b), "описание переживает пересылку")
+
+
+func Genome_same(b: Sculptor) -> bool:
+	var other := Sculptor.new()
+	return other.show(b.bytes()) and other.bytes() == b.bytes()
 
 
 func _key(k: Key, ctrl := false) -> InputEventKey:
@@ -184,6 +278,11 @@ func _pair() -> void:
 	var hosting := "host" in args
 	var name_ := "хозяин" if hosting else "гость"
 	main.mine.body.surprise(11 if hosting else 12)
+	# и то, что меняют ползунками, тоже должно дойти
+	main.mine.body.add_limb(2 if hosting else 0)
+	main.mine.body.turn("head.horn", 0.7)
+	main.mine.body.choose("hide.cover", 1 if hosting else 2)
+	main.mine.body.palette(5 if hosting else 6)
 	var came := [0]
 	net.body_came.connect(func(_s: int, _b: PackedByteArray) -> void: came[0] += 1)
 	net.left.connect(func(why: String) -> void: print(name_, ": отключился. ", why))
