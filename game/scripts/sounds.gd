@@ -29,6 +29,7 @@ var _bank := {}
 var _last := {}
 var _near: Array[AudioStreamPlayer3D] = []
 var _flat: Array[AudioStreamPlayer] = []
+var _clock := 0.0 # своё время: в записи ролика кадр длиннее секундомера
 var _turn := 0
 var _turn_flat := 0
 var _beasts := {} # CreatureView -> что о нём помним
@@ -109,21 +110,28 @@ func _ready() -> void:
 
 ## Удар и физика приходят со своими сигналами. Пока их нет в игре, звук просто ждёт.
 func _later() -> void:
-	var strikes: Variant = main.get("strikes")
-	if strikes and strikes.has_signal("swung"):
-		strikes.swung.connect(func(view: CreatureView, at: Vector3, power: float, how: int) -> void: swing(view, at, power, how))
-	if strikes and strikes.has_signal("landed"):
-		strikes.landed.connect(func(view: CreatureView, at: Vector3, _way: Vector3, power: float, what: int) -> void:
-			hit(at, ["body", "stone", "wood", "grass", "ground", "water"][clampi(what, 0, 5)], power)
-			if what == 0 and power > 0.12:
-				_hurt(view, at))
+	if main.get("strikes"):
+		hear_strikes(main.get("strikes"))
 	called.connect(main.net.cry)
 	main.net.cry_came.connect(func(slot: int, what: int) -> void: cry(main.views.get(slot), what))
 	var walk: Walk = main.walk
 	walk.landed.connect(func(speed: float) -> void: _touch_down(main.mine, speed))
 	if walk.has_signal("bumped"):
 		walk.connect("bumped", func(at: Vector3, speed: float, what: int) -> void:
-			hit(at, ["stone", "wood", "body"][clampi(what, 0, 2)], clampf(speed / 14.0, 0.05, 0.6)))
+			hit(at, ["stone", "wood", "body"][clampi(what, 0, 2)], clampf(speed / 14.0, 0.05, 0.6))
+			if speed > 6.5:
+				_cry(main.mine, OOF))
+
+
+## Кто объявляет удары: сигналы `swung` и `landed`, см. docs/07-strike.md.
+func hear_strikes(from: Object) -> void:
+	if from.has_signal("swung"):
+		from.connect("swung", swing)
+	if from.has_signal("landed"):
+		from.connect("landed", func(view: CreatureView, at: Vector3, _way: Vector3, power: float, what: int) -> void:
+			hit(at, ["body", "stone", "wood", "grass", "ground", "water"][clampi(what, 0, 5)], power)
+			if what == 0 and power > 0.12:
+				_hurt(view, at))
 
 
 # --- громкость
@@ -192,7 +200,7 @@ func _pick(what: String) -> AudioStream:
 
 ## Не чаще, чем раз в `gap` секунд.
 func _may(what: String, gap: float) -> bool:
-	var now := Time.get_ticks_msec() / 1000.0
+	var now := _clock
 	if now < _quiet.get(what, -1.0):
 		return false
 	_quiet[what] = now + gap
@@ -270,7 +278,7 @@ static func under(at: Vector3) -> String:
 func _step(view: CreatureView, at: Vector3, kind: int, force: float) -> void:
 	var b := _beast(view)
 	var on := under(at)
-	var now := Time.get_ticks_msec() / 1000.0
+	var now := _clock
 	# шесть лап разом не должны греметь вшестеро
 	var crowd := -2.5 * log(maxf(b.legs / 4.0, 0.5)) / log(2.0) - (5.0 if now - b.step < 0.035 else 0.0)
 	b.step = now
@@ -600,6 +608,7 @@ var _walking := false
 var _friends := 1
 
 func _process(dt: float) -> void:
+	_clock += dt
 	_shore(dt)
 	var walk: Walk = main.walk
 	for v: CreatureView in main.views.values():

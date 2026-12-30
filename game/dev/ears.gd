@@ -11,6 +11,12 @@ var _marks := []
 var _t0 := 0
 
 
+## Удар, каким его объявляет игра.
+class Fake:
+	signal swung(view: CreatureView, at: Vector3, power: float, how: int)
+	signal landed(view: CreatureView, at: Vector3, way: Vector3, power: float, what: int)
+
+
 func _ready() -> void:
 	get_tree().root.size = Vector2i(1600, 900)
 	seed(7)
@@ -20,6 +26,9 @@ func _ready() -> void:
 	await robot.settle(main.mine)
 	await _voice()
 	var part: String = args.get("part", "all")
+	if part == "film":
+		await _film()
+		return
 	if part not in ["all", "desk", "shore"]:
 		await _pair(part)
 		return
@@ -117,11 +126,52 @@ func _shore() -> void:
 		await get_tree().process_frame
 	w.puppet = Vector4.ZERO
 	mark("удары")
+	var fake := Fake.new()
+	main.sounds.hear_strikes(fake)
+	for what in 6:
+		fake.swung.emit(main.mine, w.position + Vector3.UP, 0.5, 0)
+		await secs(0.15)
+		fake.landed.emit(main.mine, w.position + Vector3.UP, Vector3.FORWARD, 0.5, what)
+		await secs(0.35)
 	for what: String in ["body", "stone", "wood", "ground", "water", "grass"]:
 		main.sounds.swing(main.mine, w.position, 0.7)
 		await secs(0.18)
 		Sounds.hit(w.position + Vector3(0, 0.6, 0.8), what, 0.8)
 		await secs(0.75)
+
+
+## Ролик со звуком: godot --write-movie /tmp/к.avi --fixed-fps 30 ... -- ears=/dev/null part=film
+func _film() -> void:
+	main.hud.visible = false
+	main.go(true)
+	var w: Walk = main.walk
+	var points := [[Vector2(1.5, 7.0), 0.45, 0.0], [Vector2(6.0, 12.0), 1.0, 0.0], [Vector2(2.0, 17.0), 1.0, 1.0], [Vector2(-13.0, 15.0), 1.0, 1.0]]
+	var t := 0.0
+	var leap := 0.0
+	var roared := false
+	while t < float(args.get("long", "17")):
+		var dt := get_process_delta_time()
+		t += dt
+		leap -= dt
+		var p := Vector2(w.position.x, w.position.z)
+		var goal: Array = points[0]
+		if points.size() > 1 and p.distance_to(goal[0]) < 1.6:
+			points.pop_front()
+			leap = 0.12 if points.size() <= 2 else leap
+			print("кадр ", snappedf(t, 0.1), " место ", p)
+		var deep: bool = Land.height(p.x, p.y) < Land.water() - 0.30
+		if deep and points.size() == 1 and not roared:
+			roared = true
+			print("кадр ", snappedf(t, 0.1), " в воде, рычит")
+			Sounds.cry.call_deferred(main.mine, Sounds.ROAR)
+		var way: Vector2 = (goal[0] - p).normalized()
+		var a := atan2(way.x, way.y)
+		main.camera.yaw = lerp_angle(main.camera.yaw, w.yaw + PI + 0.55, 1.0 - exp(-dt * 1.4))
+		var turn: float = main.camera.yaw + PI - a
+		w.puppet = Vector4.ZERO if roared else Vector4(sin(turn) * goal[1], cos(turn) * goal[1], goal[2], float(leap > 0.0))
+		await get_tree().process_frame
+	print("кадр сыграно ", main.sounds.played)
+	get_tree().quit()
 
 
 ## Две копии: хозяин бегает, прыгает и рычит, гость стоит и слушает.

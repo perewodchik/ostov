@@ -56,6 +56,11 @@ func _ready() -> void:
 		fx.main = main
 		fx.args = args
 		add_child(fx)
+	elif "bumps" in args:
+		var n: Node = load("res://dev/bumps.gd").new()
+		n.main = main
+		n.args = args
+		add_child(n)
 	elif "ears" in args:
 		var n: Node = load("res://dev/ears.gd").new()
 		n.main = main

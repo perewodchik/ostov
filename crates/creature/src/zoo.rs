@@ -152,6 +152,46 @@ pub fn strider() -> Genome {
     all()[2].clone()
 }
 
+/// Нелепые тела, на которых проверяют равновесие: безногий, на одной паре ног у хвоста, на спичках, с одной тяжёлой
+/// лапой, с огромной головой на двух ногах, коротконогая бочка.
+pub fn freaks() -> Vec<Genome> {
+    let legs = |g: &Genome| -> Vec<usize> { (0..g.pieces.len()).filter(|i| g.pieces[*i].is_leg()).collect() };
+    let mut none = hunter();
+    none.pieces.retain(|p| p.limb.is_none());
+    let mut hind = hunter();
+    let first = legs(&hind)[0];
+    hind.pieces.remove(first);
+    let mut sticks = hunter();
+    for n in &mut sticks.nodes {
+        (n.half_w, n.half_h) = (n.half_w * 1.7, n.half_h * 1.6);
+    }
+    for i in legs(&sticks) {
+        if let Some(l) = &mut sticks.pieces[i].limb {
+            (l.thick, l.thin) = (l.thick * 0.35, l.thin * 0.45);
+        }
+    }
+    let mut lame = hunter();
+    put(&mut lame, 31, 0, 3.0, Vec3::new(0.95, 0.25, 0.0), 1.0, |p| {
+        p.twin = false;
+        p.limb = Some(Limb { stand: false, end: End::Hand, thick: 0.24, thin: 0.12, reach: Vec3::new(0.75, 0.05, 0.15), straight: 0.9, upper: 0.5, bend: PI - 0.45, toes: 4, foot: 0.22, claw: 0.16, ..LEG });
+    });
+    let mut head = fluff();
+    head.pieces.iter_mut().filter(|p| p.look == 8).for_each(|p| p.size *= 2.2);
+    for n in &mut head.nodes[..3] {
+        (n.half_w, n.half_h) = (n.half_w * 2.4, n.half_h * 2.4);
+    }
+    let mut barrel = hunter();
+    for n in &mut barrel.nodes {
+        (n.half_w, n.half_h) = (n.half_w * 1.9, n.half_h * 1.7);
+    }
+    for i in legs(&barrel) {
+        barrel.pieces[i].size *= 0.75;
+    }
+    let mut all = vec![none, hind, sticks, lame, head, barrel];
+    all.iter_mut().for_each(|g| g.fix(5));
+    all
+}
+
 /// Комочек, на котором снимают картинки частей.
 pub fn blob() -> Genome {
     let mut g = bare(

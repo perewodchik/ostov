@@ -31,6 +31,11 @@ func _ready() -> void:
 	hud.editor.camera = camera
 	walk.view = mine
 	walk.camera = camera
+	walk.others = func() -> Array[Hull]:
+		var all: Array[Hull] = []
+		for f: FarWalk in far.values():
+			all.append(f.hull)
+		return all
 	add_child(walk)
 	hud.walk_wanted.connect(go)
 	meter.still = not OS.get_cmdline_user_args().is_empty()
@@ -57,11 +62,26 @@ func _ready() -> void:
 			_forget(slot))
 	_take_place(0)
 	camera.snap()
+	_kick_up()
 	if "--" in OS.get_cmdline_args() or OS.get_cmdline_user_args():
 		var robot: Node = load("res://dev/robot.gd").new() if ResourceLoader.exists("res://dev/robot.gd") else null
 		if robot:
 			robot.main = self
 			add_child(robot)
+
+
+## Пыль и вода от ударов и столкновений. Удар лежит в своей ветке, поэтому его может ещё не быть.
+func _kick_up() -> void:
+	walk.bumped.connect(func(at: Vector3, speed: float, what: int) -> void:
+		if what == 0:
+			shore.traces.hit(at, Vector3.ZERO, clampf(speed / 9.0, 0.0, 1.0), 2))
+	var strikes: Variant = get("strikes")
+	if strikes is Object and strikes.has_signal("landed"):
+		strikes.landed.connect(func(_who: Variant, at: Vector3, way: Vector3, power: float, what: int) -> void:
+			# порядок из docs/07-strike.md: тело, камень, дерево, куст, песок, вода
+			var sort: int = {1: 2, 4: 0, 5: 1}.get(what, -1)
+			if sort >= 0:
+				shore.traces.hit(at, way, power, sort))
 
 
 func _view(slot: int) -> CreatureView:

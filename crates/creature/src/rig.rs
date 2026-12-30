@@ -3,7 +3,7 @@ use crate::creature::Body;
 use crate::form::smooth;
 use crate::limbs::Rig;
 use crate::{Creature, Genome};
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 
 /// Позвонки, голова и по четыре кости на конечность. Номера постоянные.
 pub const SPINE: usize = 16;
@@ -108,6 +108,8 @@ pub struct RestLimb {
     pub ankle: Vec3,
     pub ball: Vec3,
     pub toe: Vec3,
+    /// Толщина мышц у тела: из неё сила ноги.
+    pub thick: f32,
     pub end: crate::plan::End,
 }
 
@@ -140,6 +142,12 @@ pub struct Rest {
     pub half_w: f32,
     pub half_h: f32,
     pub kilos: f32,
+    /// Центр тяжести в покое.
+    pub heart: Vec3,
+    /// Докуда вперёд достаёт морда.
+    pub nose: f32,
+    /// Полуширина и полувысота у каждого позвонка.
+    pub girth: Vec<Vec2>,
 }
 
 impl Rest {
@@ -163,6 +171,7 @@ impl Rest {
                     ankle: f(r.ankle),
                     ball: f(r.ball),
                     toe: f(r.toe),
+                    thick: r.limb.thick,
                     end: r.limb.end,
                 })
             })
@@ -184,6 +193,9 @@ impl Rest {
             half_w: core.iter().map(|n| n.half_w).fold(0.0, f32::max),
             half_h: core.iter().map(|n| n.half_h).fold(0.0, f32::max),
             kilos: 0.0,
+            heart: Vec3::ZERO,
+            nose: g.nodes[0].at.x + 0.6 * g.nodes[0].half_w,
+            girth: g.nodes.iter().map(|n| Vec2::new(n.half_w, n.half_h)).collect(),
         }
     }
 }
