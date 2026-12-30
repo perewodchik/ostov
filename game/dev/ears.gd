@@ -12,8 +12,11 @@ var _t0 := 0
 
 
 func _ready() -> void:
-	get_tree().root.size = Vector2i(1600, 900)
 	seed(7)
+	if args.get("part", "") != "film":
+		get_tree().root.size = Vector2i(1600, 900)
+	else:
+		RenderingServer.render_loop_enabled = false # рисовать начнём, когда зверь готов
 	AudioServer.add_bus_effect(0, _rec)
 	var b: Sculptor = main.mine.body
 	b.preset(int(String(args.get("who", "p0")).substr(1)))
@@ -58,7 +61,10 @@ func secs(s: float) -> void:
 ## Ждёт, пока у зверя появятся все голоса.
 func _voice() -> void:
 	var from := Time.get_ticks_msec()
-	while Time.get_ticks_msec() - from < 6000:
+	# в медленной съёмке кадров за это время мало, поэтому ждём и по ним
+	var seen := 0
+	while Time.get_ticks_msec() - from < 6000 or seen < 300:
+		seen += 1
 		await get_tree().process_frame
 		var b: Dictionary = main.sounds._beast(main.mine)
 		if b.get("fresh", 0) and b.cries.all(func(l: Array) -> bool: return l.size() >= 3):
@@ -219,7 +225,7 @@ func _crawl() -> void:
 ## Ролик со звуком: подбежал к соседу, ударил трижды, зарычал, потом вода, прыжок и удар по воде.
 ##   godot --write-movie /tmp/к.avi --fixed-fps 30 --resolution 1280x720 -- ears=/dev/null part=film [scene=0,1] [who=p0] [foe=p1]
 func _film() -> void:
-	RenderingServer.render_loop_enabled = "dry" not in args
+	RenderingServer.render_loop_enabled = "dry" not in args and "peek" not in args
 	var f: Node = load("res://dev/fists.gd").new()
 	f.main = main
 	f.args = {fists = "none"}
@@ -229,11 +235,14 @@ func _film() -> void:
 	main.hud.visible = false
 	main.shore.grade(int(args.get("grade", "2")))
 	f.watch_pushes()
+	var peeked := 0
+	if "peek" in args:
+		get_viewport().use_taa = false
 	var w: Walk = main.walk
 	var c: Orbit = main.camera
 	for scene: String in args.get("scene", "0,1").split(","):
 		var turn := PI
-		var from: Vector2 = [Vector2(-4.4, 12.0), Vector2(-10.6, 16.0)][int(scene)]
+		var from: Vector2 = [Vector2(-4.4, 9.2), Vector2(-11.5, 16.0)][int(scene)]
 		w.start(Vector3(from.x, maxf(Land.height(from.x, from.y), Land.water() - 0.4), from.y), turn)
 		c.start_chase(main.mine.body.frame(), turn)
 		if scene == "0":
@@ -246,10 +255,10 @@ func _film() -> void:
 		var stop := 99.0
 		var roar: float = [99.0, 6.1][int(scene)]
 		var till: float = [99.0, 7.8][int(scene)]
-		var t := 0.0
+		var t := -0.25 # постоял, камера встала: это вырежет монтаж
 		var first := true
 		while t < till:
-			var side: float = turn + PI + ([1.15, 0.85][int(scene)] as float)
+			var side: float = wrapf(turn + PI + ([1.15, 0.85][int(scene)] as float), -PI, PI)
 			var way := Vector2.ZERO
 			var dash := 0.0
 			if t < stop:
@@ -279,15 +288,26 @@ func _film() -> void:
 				roar = 99.0
 				Sounds.cry(main.mine, Sounds.ROAR)
 			c.yaw = side
-			c.pitch = 0.07
-			c.dist = [5.6, 4.6][int(scene)]
+			c.pitch = [0.07, 0.13][int(scene)]
+			c.dist = [4.5, 3.9][int(scene)]
 			c._idle = -99.0
-			if first:
-				first = false
+			if t < 0.0:
+				w.puppet = Vector4.ZERO
 				c.snap()
+			elif first:
+				first = false
+				print("кадр сцена ", scene, " с кадра ", Engine.get_process_frames())
 			await get_tree().process_frame
 			t += get_process_delta_time()
-		print("кадр сцена ", scene, " длилась ", snappedf(t, 0.1), " место ", w.position.snapped(Vector3.ONE * 0.1), " ", main.sounds.played)
+			if "peek" in args:
+				# только каждый двенадцатый кадр: посмотреть, как стоит камера
+				peeked += 1
+				if peeked % 12 == 0:
+					RenderingServer.render_loop_enabled = true
+					await RenderingServer.frame_post_draw
+					get_viewport().get_texture().get_image().save_jpg("%s/%03d.jpg" % [args.peek, peeked / 12], 0.9)
+					RenderingServer.render_loop_enabled = false
+		print("кадр сцена ", scene, " до кадра ", Engine.get_process_frames(), " место ", w.position.snapped(Vector3.ONE * 0.1), " ", main.sounds.played)
 		main.sounds.played.clear()
 	get_tree().quit()
 

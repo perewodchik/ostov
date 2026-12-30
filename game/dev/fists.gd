@@ -17,7 +17,9 @@ func _ready() -> void:
 	main.strikes.landed.connect(func(v: CreatureView, at: Vector3, way: Vector3, power: float, what: int) -> void:
 		hits.append([what, at, power, v])
 		print(">> попал: ", ["зверь", "камень", "ствол", "куст", "песок", "вода"][what], " ", at.snapped(Vector3.ONE * 0.01), " сила ", snappedf(power, 0.01)))
-	if args.fists == "odds":
+	if args.fists == "none":
+		return # берут только готовых соседей: см. ears.gd
+	elif args.fists == "odds":
 		_odds()
 	elif args.fists == "check":
 		_check()
