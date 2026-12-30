@@ -1,5 +1,5 @@
 extends SceneTree
-# Куда уходит время, пока тянешь часть: tools/time.sh [fluff|scales|long]
+# Куда уходит время, пока тянешь часть: tools/time.sh [fluff|scales|long|clay|crab|bulk|bird|toad|snake]
 # Считает главный поток по этапам на каждый кадр и время, за которое картинка догоняет руку.
 
 func _initialize() -> void:
@@ -7,7 +7,7 @@ func _initialize() -> void:
 	root.add_child(v)
 	var b := v.body
 	var which: String = OS.get_cmdline_user_args()[0] if OS.get_cmdline_user_args() else "fluff"
-	b.preset(["fluff", "scales", "long"].find(which))
+	b.preset(["fluff", "scales", "long", "clay", "crab", "bulk", "bird", "toad", "snake"].find(which))
 	while not b.settled(): await process_frame
 	for i in 5: await process_frame
 	for job: String in ["глаз по голове", "нога по телу", "сустав", "позвонок"]:
