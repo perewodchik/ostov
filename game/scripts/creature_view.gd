@@ -6,6 +6,10 @@ extends Node3D
 signal changed
 ## Лапа встала на землю: место в мире, поворот, радиус, вид отпечатка, сила, куда бежит.
 signal stepped(at: Vector3, yaw: float, r: float, kind: int, force: float, way: Vector3)
+## Лапа оторвалась от земли: место, радиус, сила, куда бежит.
+signal lifted(at: Vector3, r: float, force: float, way: Vector3)
+## Приземлился: место, скорость падения, толщина тела, куда бежит.
+signal fell(at: Vector3, speed: float, r: float, way: Vector3)
 
 enum { SKIN, HARD, FUR }
 
@@ -187,6 +191,8 @@ func stride(dt: float, at: Vector3, yaw: float, vel: Vector3, air: bool) -> void
 	_fall = maxf(_fall * 0.9, -vel.y) if air else _fall
 	_shade(air)
 	if not air:
+		if _fall > 1.5:
+			fell.emit(at, _fall, body.frame().x, _way)
 		_fall = 0.0
 
 
@@ -235,6 +241,8 @@ func _shade(air: bool) -> void:
 			_up.append(0)
 		if _walks and _up[i] and not air and lift < 0.02:
 			stepped.emit(global_transform * p, rotation.y + s[i * 7 + 3], s[i * 7 + 4], int(s[i * 7 + 6]), clampf(_brisk + _fall * 0.14, 0.08, 1.0), _way)
+		elif _walks and not _up[i] and (air or lift > 0.03):
+			lifted.emit(global_transform * p, s[i * 7 + 4], _brisk, _way)
 		_up[i] = int(air or lift > 0.03 or (_up[i] and lift >= 0.02))
 		var wide := r * (2.5 + lift * 5.0)
 		d.size = Vector3(wide, 0.35, wide * 1.35)

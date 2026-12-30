@@ -81,7 +81,7 @@ func _process(dt: float) -> void:
 		_events.clear()
 		view.at_home()
 	else:
-		view.stride(minf(dt, 0.05), s.at, s.yaw, s.vel, s.how == 2)
+		view.stride(minf(dt, 0.05), s.at + hull.calm(dt), s.yaw, s.vel, s.how == 2)
 	hull.at = view.position
 	hull.yaw = view.rotation.y
 	hull.vel = Vector3.ZERO if home else s.vel

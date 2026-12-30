@@ -19,6 +19,12 @@ var yaw := 0.0
 var vel := Vector3.ZERO
 ## Стоит на столе редактора: его не сдвинуть.
 var fixed := false
+## Сдвиг соседа на моём экране: он узнает о толчке через полсети, а расступиться должен сейчас.
+var nudge := Vector3.ZERO
+## Не делать шаг, после которого тело окажется в твёрдом. Кто застрял, тому можно протиснуться.
+var firm := true
+## Застрявший втягивает бока: 1 обычный, 0,75 протискивается.
+var slim := 1.0
 ## Во что упёрся за последний кадр: место, куда отталкивает, скорость удара, что это.
 var hits: Array[Dictionary] = []
 
@@ -47,7 +53,7 @@ func shape(body: Sculptor) -> void:
 		bones.append([a, b, c[i + 6]])
 
 
-## Куда зверь на самом деле уйдёт за кадр, если хочет пройти `way` и повернуться на `spin`. Отдаёт путь и поворот.
+## Куда зверь на самом деле уйдёт за кадр, если хочет пройти `way` и повернуться на `spin`. Отдаёт путь, поворот и есть ли рядом твёрдое.
 func slide(space: PhysicsDirectSpaceState3D, way: Vector3, spin: float, dt: float, others: Array[Hull]) -> Array:
 	hits.clear()
 	var flat := Vector3(way.x, 0, way.z)
@@ -60,7 +66,7 @@ func slide(space: PhysicsDirectSpaceState3D, way: Vector3, spin: float, dt: floa
 		if o.bones and Vector2(o.at.x - at.x, o.at.z - at.z).length() < reach + o.reach + flat.length() + 0.1:
 			near.append(o)
 	if not solid and near.is_empty():
-		return [way, spin]
+		return [way, spin, false]
 	# за один шажок тело не проходит больше трети своей толщины: так ничего не проскочит насквозь
 	var thin := 1.0
 	for b: Array in bones:
@@ -82,7 +88,7 @@ func slide(space: PhysicsDirectSpaceState3D, way: Vector3, spin: float, dt: floa
 				var a := at + gone + turn * (b[0] as Vector3)
 				var z := at + gone + turn * (b[1] as Vector3)
 				if solid:
-					var c := _touch(space, a, z, b[2])
+					var c := _touch(space, a, z, b[2] * slim)
 					if c:
 						free = false
 						var r := (c.point as Vector3) - at - gone
@@ -100,9 +106,21 @@ func slide(space: PhysicsDirectSpaceState3D, way: Vector3, spin: float, dt: floa
 	# выталкивает живо, но не выстреливает
 	var back := Vector3(gone.x - flat.x, 0, gone.z - flat.z)
 	gone = Vector3(flat.x, gone.y, flat.z) + back.limit_length(sweep + 3.0 * dt)
+	# зажало с двух сторон, и вытолкнуть некуда: этот шаг не делаем вовсе
+	if solid and firm and gone != flat + up:
+		var left := _depth(space, gone, turned)
+		if left > 0.02 and left > _depth(space, Vector3.ZERO, 0.0) + 0.004:
+			gone = up
+			turned = 0.0
+			if spin != 0.0:
+				# может, мешает только разворот: тогда шагнёт не поворачиваясь
+				var plain := slide(space, way, 0.0, dt, [])
+				gone = plain[0]
+				turned = plain[1]
 	for o in near:
 		gone += _shoulder(o, gone, turned, way, dt)
-	return [gone, turned]
+		_make_room(o, gone, turned, dt)
+	return [gone, turned, solid]
 
 
 ## Насколько капсула сидит в твёрдом и куда её вытолкнуть, только вбок.
@@ -134,17 +152,52 @@ func _touch(space: PhysicsDirectSpaceState3D, a: Vector3, b: Vector3, r: float) 
 	return {point = p, normal = n, deep = minf(deep, r), tree = (instance_from_id(c.collider_id) as CollisionObject3D).collision_layer & TREE != 0}
 
 
-## Плечом в другого зверя. У себя на экране каждый двигает только себя: тяжёлый почти не замечает лёгкого,
-## а лёгкий едет вместе с ним. Сосед на экране опаздывает, поэтому чуть зайти друг в друга можно, а глубоко нельзя.
-func _shoulder(o: Hull, gone: Vector3, turned: float, way: Vector3, dt: float) -> Vector3:
+## Насколько тело внутри твёрдого, если сдвинуть его на `gone` и повернуть.
+func _depth(space: PhysicsDirectSpaceState3D, gone: Vector3, turned: float) -> float:
+	var turn := Basis(Vector3.UP, yaw + turned)
+	var most := 0.0
+	for b: Array in bones:
+		var c := _touch(space, at + gone + turn * (b[0] as Vector3), at + gone + turn * (b[1] as Vector3), b[2] * slim)
+		if c:
+			most = maxf(most, c.deep)
+	return most
+
+
+## Уже после шага: стоит ли тело чисто на новом месте. Земля могла его поднять, а изогнутый ствол выше толще.
+func settle(space: PhysicsDirectSpaceState3D, dt: float) -> Array:
+	var kept := hits
+	hits = []
+	var go := slide(space, Vector3.ZERO, 0.0, dt, [])
+	hits = kept
+	return go
+
+
+## Чего не хватило, чтобы не заходить друг в друга, тем отодвигается сосед, но не дальше чем на полметра.
+func _make_room(o: Hull, gone: Vector3, turned: float, dt: float) -> void:
+	if o.fixed:
+		return
+	var c := _clash(o, gone, turned)
+	if c and c.deep > 0.01:
+		o.nudge = (o.nudge - c.normal * minf((c.deep - 0.01) * 0.7, 5.0 * dt)).limit_length(0.6)
+
+
+## Настоящее место соседа догоняет показанное, и сдвиг тает.
+func calm(dt: float) -> Vector3:
+	nudge *= exp(-dt * 3.0)
+	return nudge
+
+
+## Самое глубокое место, где двое заходят друг в друга.
+func _clash(o: Hull, gone: Vector3, turned: float) -> Dictionary:
 	var turn := Basis(Vector3.UP, yaw + turned)
 	var its := Basis(Vector3.UP, o.yaw)
 	var deep := 0.0
 	var n := Vector3.ZERO
 	var spot := Vector3.ZERO
+	var there := o.at
 	for b: Array in bones:
 		for c: Array in o.bones:
-			var p := Geometry3D.get_closest_points_between_segments(at + gone + turn * b[0], at + gone + turn * b[1], o.at + its * c[0], o.at + its * c[1])
+			var p := Geometry3D.get_closest_points_between_segments(at + gone + turn * b[0], at + gone + turn * b[1], there + its * c[0], there + its * c[1])
 			var off := p[0] - p[1]
 			var d: float = b[2] + c[2] - off.length()
 			if d > deep:
@@ -152,14 +205,24 @@ func _shoulder(o: Hull, gone: Vector3, turned: float, way: Vector3, dt: float) -
 				n = Vector3(off.x, 0, off.z)
 				spot = (p[0] + p[1]) * 0.5
 	if deep <= 0.0:
-		return Vector3.ZERO
+		return {}
 	if n.length() < 0.02:
 		n = Vector3(at.x - o.at.x, 0, at.z - o.at.z) if at.distance_to(o.at) > 0.02 else Vector3(1, 0, 0)
-	n = n.normalized()
+	return {deep = deep, normal = n.normalized(), at = spot}
+
+
+## Плечом в другого зверя. У себя на экране каждый двигает только себя: тяжёлый почти не замечает лёгкого,
+## а лёгкий едет вместе с ним. Сосед на экране опаздывает, поэтому чуть зайти друг в друга можно, а глубоко нельзя.
+func _shoulder(o: Hull, gone: Vector3, turned: float, way: Vector3, dt: float) -> Vector3:
+	var c := _clash(o, gone, turned)
+	if c.is_empty():
+		return Vector3.ZERO
+	var deep: float = c.deep
+	var n: Vector3 = c.normal
 	var mine := way.dot(n) / maxf(dt, 0.001)
 	var theirs := 0.0 if o.fixed else o.vel.dot(n)
 	var share := 1.0 if o.fixed else o.kilos / (kilos + o.kilos)
-	hits.append({at = spot, normal = n, speed = maxf(theirs - mine, 0.0), what = 2})
+	hits.append({at = c.at, normal = n, speed = maxf(theirs - mine, 0.0), what = 2})
 	var together := lerpf(mine, theirs, share)
 	# разойтись: чем глубже, тем живее
 	var want := maxf(mine, together + minf(deep * 9.0, 2.4) * share)

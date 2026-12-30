@@ -53,7 +53,13 @@ impl Leafy {
     /// Вайя: стержень и два ряда листочков.
     fn frond(&mut self, root: Vec3, dir: Vec3, len: f32, droop: f32, seed: i32, pairs: usize) {
         let side = dir.cross(Vec3::Y).normalize_or(Vec3::X);
-        let pairs = if self.rough { pairs.div_ceil(3) } else { pairs };
+        let pairs = if self.rough { (pairs * 2).div_ceil(3) } else { pairs };
+        if self.rough {
+            // вдали листочки сливаются, но стержень держит их вместе: без него видны отдельные треугольники
+            let from = self.uv.len();
+            self.blade(root, dir, side, len * 0.95, len * 0.055, droop, 7, 0.0);
+            self.uv[from..].iter_mut().for_each(|u| u[0] = 0.35 + 0.35 * u[0]);
+        }
         let (mut p, mut d) = (root, dir.normalize());
         for i in 0..pairs {
             let t = (i as f32 + 0.5) / pairs as f32;
@@ -67,7 +73,7 @@ impl Leafy {
             for s in [-1.0f32, 1.0] {
                 let j = hash(seed, i as i32, s as i32, 3) - 0.5;
                 let out = (side * s + d * (0.42 + 0.35 * t) + up * (0.22 + 0.3 * j)).normalize();
-                let width = len / pairs as f32 * if self.rough { 1.6 } else { 1.05 };
+                let width = len / pairs as f32 * if self.rough { 1.75 } else { 1.05 };
                 let flat = (d - out * d.dot(out)).normalize();
                 let from = self.uv.len();
                 self.blade(p, out, flat, l * (0.92 + 0.3 * j), width, 0.55, 2, 0.0);
@@ -214,8 +220,8 @@ impl Leafy {
         for u in &mut self.uv[from..] {
             u[0] = 0.55 + 0.35 * u[0];
         }
-        let pairs = if self.rough { 13 } else { 30 };
-        let wide = if self.rough { 0.20 } else { 0.052 };
+        let pairs = if self.rough { 17 } else { 30 };
+        let wide = if self.rough { 0.13 } else { 0.052 };
         let (mut p, mut d) = (root, dir.normalize());
         for i in 0..pairs {
             let t = (i as f32 + 0.5) / pairs as f32;

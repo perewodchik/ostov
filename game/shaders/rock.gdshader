@@ -3,9 +3,9 @@ render_mode diffuse_burley, specular_schlick_ggx;
 #include "noise.gdshaderinc"
 uniform float water = -0.32;
 uniform vec3 stone : source_color = vec3(0.27, 0.29, 0.32);
-uniform vec3 pale : source_color = vec3(0.60, 0.59, 0.56);
+uniform vec3 pale : source_color = vec3(0.47, 0.455, 0.43);
 uniform vec3 moss : source_color = vec3(0.16, 0.27, 0.07);
-uniform vec3 lichen : source_color = vec3(0.72, 0.60, 0.26);
+uniform vec3 lichen : source_color = vec3(0.60, 0.52, 0.27);
 // во сколько раз мельче рисунок: для камня у самой камеры
 uniform float fine = 1.0;
 varying vec3 world;
@@ -32,7 +32,7 @@ void fragment() {
 	c *= 1.0 - 0.6 * split;
 	c = mix(c, c * vec3(1.18, 0.98, 0.80), smoothstep(0.55, 0.8, vnoise(p * 2.7 + 9.0)) * 0.6);
 	float spots = smoothstep(0.60, 0.70, fbm(p * 5.2 + 13.0)) * smoothstep(-0.2, 0.4, m.y);
-	c = mix(c, mix(lichen, vec3(0.78, 0.80, 0.72), step(0.5, vnoise(p * 1.3))) * (0.7 + 0.5 * d.w), spots * 0.65);
+	c = mix(c, mix(lichen, vec3(0.50, 0.53, 0.47), step(0.5, vnoise(p * 1.3))) * (0.7 + 0.5 * d.w), spots * 0.65);
 	float green = smoothstep(0.25, 0.75, m.y + (fbm(p * 3.0) - 0.5) * 1.3) * smoothstep(0.42, 0.60, fbm(p * 1.1 + 4.0));
 	c = mix(c, moss * (0.55 + 1.0 * c1.w), green * 0.88);
 	float wet = smoothstep(0.24, 0.05, world.y - water + (b.w - 0.5) * 0.14);

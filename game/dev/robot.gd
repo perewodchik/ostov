@@ -51,6 +51,11 @@ func _ready() -> void:
 		_run()
 	elif "reach" in args:
 		_reach()
+	elif "effects" in args:
+		var fx: Node = load("res://dev/effects.gd").new()
+		fx.main = main
+		fx.args = args
+		add_child(fx)
 	elif "bumps" in args:
 		var n: Node = load("res://dev/bumps.gd").new()
 		n.main = main

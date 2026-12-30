@@ -245,7 +245,6 @@ func _things(v: CreatureView, e: Dictionary, limb: int, root: Vector3, to: Vecto
 	if to.y - r < Land.water() and land < Land.water() - 0.04:
 		if not e.wet:
 			e.wet = true
-			traces.splash(Vector3(to.x, Land.water(), to.z), maxf(r, 0.10), clampf(0.35 + 0.65 * power, 0.0, 1.0), way * 1.5)
 			landed.emit(v, Vector3(to.x, Land.water(), to.z), way, power, WATER)
 	elif low and slam:
 		e.touched[limb] = 1

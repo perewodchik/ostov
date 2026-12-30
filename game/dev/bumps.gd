@@ -103,7 +103,7 @@ func deep() -> float:
 	var turn := Basis(Vector3.UP, w.yaw)
 	var space := w.get_world_3d().direct_space_state
 	for c: Array in h.bones:
-		var t := h._touch(space, w.position + turn * c[0], w.position + turn * c[1], c[2])
+		var t := h._touch(space, w.position + turn * c[0], w.position + turn * c[1], c[2] * h.slim)
 		if t:
 			most = maxf(most, t.deep)
 	return most
@@ -125,6 +125,8 @@ func _all(what: Array, ways: int) -> void:
 				continue
 			w.start(from, a + PI)
 			w.hull.at = from
+			# поза успевает лечь на склон, и только потом бежит
+			await _go(a + PI, 0.4, -1.0)
 			var over := w.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from + Vector3.UP * 6.0, from + Vector3.UP * 0.35, 1))
 			if deep() > 0.0 or over:
 				continue # здесь уже стоит другой камень
@@ -196,7 +198,11 @@ func _pair() -> void:
 			w2.puppet = Vector4.ZERO
 			var t := 0.0
 			var most := 0.0
-			for q in 2: past[q].clear()
+			var jerk := [0.0, 0.0]
+			var seen_at := [Vector3.ZERO, Vector3.ZERO]
+			for q in 2:
+				past[q].clear()
+				ghosts[q].nudge = Vector3.ZERO
 			while t < 2.2:
 				main.camera.yaw = PI
 				main.camera._idle = -99.0
@@ -207,17 +213,20 @@ func _pair() -> void:
 					while past[q].size() > 1 and past[q][1][0] <= t - late: past[q].pop_front()
 					var h: Hull = ghosts[q]
 					h.shape(pair[q].view.body)
-					h.at = past[q][0][1]
+					h.at = past[q][0][1] + h.calm(get_process_delta_time())
 					h.yaw = past[q][0][2]
 					h.vel = past[q][0][3]
 				await get_tree().process_frame
 				t += get_process_delta_time()
-				if t > 0.8: most = maxf(most, _overlap(w.hull, w.position, w.yaw, w2.hull, w2.position, w2.yaw))
+				# что видит каждый у себя на экране: себя и отодвинутого соседа
+				if t > 0.8: most = maxf(most, maxf(_overlap(w.hull, w.position, w.yaw, ghosts[1], past[1][0][1] + ghosts[1].nudge, ghosts[1].yaw), _overlap(w2.hull, w2.position, w2.yaw, ghosts[0], past[0][0][1] + ghosts[0].nudge, ghosts[0].yaw)))
+				for q in 2: jerk[q] = maxf(jerk[q], (ghosts[q].at - seen_at[q]).length() / get_process_delta_time() if seen_at[q] != Vector3.ZERO else 0.0)
+				for q in 2: seen_at[q] = ghosts[q].at
 			var moved := Vector2(w2.position.x - at2.x, w2.position.z - at2.z).length()
 			gone["%s%s%s" % [who[0], who[1], how]] = moved
 			var end := _overlap(w.hull, w.position, w.yaw, w2.hull, w2.position, w2.yaw)
-			print(">> ", who, " ", how, ": ", snappedf(w.hull.kilos, 1), " и ", snappedf(w2.hull.kilos, 1), " кг, второй сдвинут на ", snappedf(moved, 0.01), " м, первый прошёл ", snappedf(w.position.z - 0.5, 0.01), ", заходят на ", snappedf(most, 0.01), ", под конец ", snappedf(end, 0.01))
-			expect(most < 0.40 and (gap > 0.0 or end < 0.10), "друг в друга глубоко не заходят")
+			print(">> ", who, " ", how, ": ", snappedf(w.hull.kilos, 1), " и ", snappedf(w2.hull.kilos, 1), " кг, второй сдвинут на ", snappedf(moved, 0.01), " м, первый прошёл ", snappedf(w.position.z - 0.5, 0.01), ", заходят на ", snappedf(most, 0.01), ", под конец ", snappedf(end, 0.01), ", сосед на экране не быстрее ", snappedf(jerk[0], 0.1), " и ", snappedf(jerk[1], 0.1), " м/с")
+			expect(most < 0.12 and (gap > 0.0 or end < 0.10), "друг в друга глубоко не заходят")
 	expect(gone["p2p0лоб в бок"] > 1.4 * gone["p0p2лоб в бок"], "тяжёлый сдвигает дальше, чем лёгкий")
 	for q: Array in [["p0", 117], ["p2", 305]]:
 		await _wear(q[0])
@@ -427,15 +436,15 @@ func _top() -> void:
 			expect(best > 0.3 and calm < 0.05, "%s: стоит на камне высотой %.2f м" % [who, best])
 
 
-## Ролик: film out=папка scene=0..3 [each=2]. Рисует только те кадры, что сохраняет.
-##   0 с разбега в камень и в обход; 1 тяжёлый толкает лёгкого; 2 безногий; 3 на спичках
+## Ролик: film out=папка scene=0..4 [each=2]. Рисует только те кадры, что сохраняет.
+##   0 с разбега в камень и в обход; 1 тяжёлый толкает лёгкого; 2 безногий; 3 на спичках; 4 безногий в гору
 func _film() -> void:
 	var scene := int(args.get("scene", "0"))
 	var each := int(args.get("each", "2"))
 	DirAccess.make_dir_recursive_absolute(args.out)
 	main.hud.visible = false
 	RenderingServer.render_loop_enabled = false
-	await _wear(["p1", "p1", "b0", "b2"][scene])
+	await _wear(["p1", "p1", "b0", "b2", "b0"][scene])
 	var c: Orbit = main.camera
 	var ghost := Hull.new()
 	var other: Walk = null
@@ -459,16 +468,23 @@ func _film() -> void:
 			return [me] as Array[Hull]
 		other.start(Vector3(0.1, Land.height(0.1, -0.6), -0.6), -1.9)
 		other.puppet = Vector4.ZERO
-	var from: Vector3 = [Vector3(5.1, 0, -4.6), Vector3(-0.2, 0, 4.6), Vector3(0.4, 0, 1.2), Vector3(0.4, 0, 1.4)][scene]
-	var way: float = [PI, PI, PI, PI][scene]
+	var from: Vector3 = [Vector3(5.1, 0, -4.6), Vector3(-0.2, 0, 4.6), Vector3(0.4, 0, 1.2), Vector3(0.4, 0, 1.4), Vector3(17.0, 0, -4.0)][scene]
+	var way: float = [PI, PI, PI, PI, PI * 0.5][scene]
 	from.y = Land.height(from.x, from.z)
 	w.start(from, way)
-	var eye: Array = [[Vector3(-1.2, 1.35, -9.6), Vector3(4.6, 0.75, -10.4), 44.0], [Vector3(-4.6, 1.2, 1.0), Vector3(0.1, 0.75, -0.6), 42.0], [Vector3(-3.0, 1.5, -2.2), Vector3(0.2, 0.3, -0.5), 42.0], [Vector3(-3.4, 1.0, -2.0), Vector3(0.3, 0.6, -0.4), 42.0]][scene]
+	# высота глаз в сцене на склоне берётся от земли под ними
+	var eye: Array = [[Vector3(-1.2, 1.35, -9.6), Vector3(4.6, 0.75, -10.4), 44.0], [Vector3(-4.6, 1.2, 1.0), Vector3(0.1, 0.75, -0.6), 42.0], [Vector3(-2.0, 0.45, -1.5), Vector3(0.1, 0.25, -0.5), 54.0], [Vector3(-2.2, 0.5, -1.5), Vector3(0.2, 0.40, -0.4), 54.0], [Vector3(18.3, 0, -1.3), Vector3(18.4, 2.0, -4.0), 50.0]][scene]
+	if scene == 4:
+		eye[0].y = Land.height(eye[0].x, eye[0].z) + 1.0
 	c.set_process(false)
 	c.fov = eye[2]
+	# пусть уляжется, как лежит всегда: на столе он стоял
+	for i in 80:
+		w.puppet = Vector4.ZERO
+		await get_tree().process_frame
 	var t := 0.0
 	var n := 0
-	while t < [4.4, 3.6, 3.0, 3.0][scene]:
+	while t < [4.4, 3.6, 3.0, 3.0, 3.2][scene]:
 		var want := Vector4.ZERO
 		if t > 0.15:
 			want = Vector4(0, 1, 0, 0)
