@@ -68,3 +68,34 @@ fn crossed_legs_stay_apart() {
         .sum();
     assert!(bad <= 3, "срослись у {bad} из 60");
 }
+
+/// Соседние точки кожи на ноге держатся почти за одни и те же кости. Где доли прыгают, на сгибе вырастает клин.
+#[test]
+fn skin_passes_from_bone_to_bone_smoothly() {
+    let thick = |k: f32| {
+        // толстая и короткая нога: оба сустава влияют на всю голень
+        let mut g = zoo::strider();
+        g.pieces.iter_mut().filter_map(|p| p.limb.as_mut()).for_each(|l| (l.thick, l.thin, l.foot) = (l.thick * k, l.thin * k * 1.8, l.foot * k));
+        g
+    };
+    let all: Vec<Genome> = zoo::all().iter().cloned().chain([1.3, 1.8, 2.4].map(thick)).chain((0..24).map(Genome::wild)).collect();
+    let worst: Vec<(usize, usize, usize)> = all.par_iter().enumerate().map(|(n, g)| {
+        let cell = cell_for(g.length(), true);
+        let c = Creature::new(g, cell);
+        let m = Mesh::build(&c, cell, true);
+        let (mut bad, mut seen) = (0, 0);
+        for t in m.index.chunks(3) {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                let (a, b) = (&m.skin[a as usize], &m.skin[b as usize]);
+                if a.owner.part == 0 || a.owner.part != b.owner.part || a.owner.flip != b.owner.flip || g.pieces[a.owner.part as usize - 1].limb.is_none() { continue; }
+                let mut much = [0.0f32; 256];
+                (0..4).for_each(|i| { much[a.bind.bone[i] as usize] += a.bind.share[i]; much[b.bind.bone[i] as usize] -= b.bind.share[i]; });
+                seen += 1;
+                bad += usize::from(much.iter().map(|v| v.abs()).sum::<f32>() > 0.7);
+            }
+        }
+        (n, bad, seen)
+    }).collect();
+    let bad: usize = worst.iter().map(|w| w.1).sum();
+    assert!(bad * 400 < worst.iter().map(|w| w.2).sum(), "доли прыгают на {bad} рёбрах");
+}

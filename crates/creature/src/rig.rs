@@ -42,6 +42,11 @@ impl Bind {
         Bind { bone: [i as u8, i as u8 + 1, 0, 0], share: [1.0 - f, f, 0.0, 0.0] }
     }
 
+    /// Самые весомые кости вперёд, ничтожные прочь.
+    fn sorted(self) -> Bind {
+        self.mix(self, 0.0)
+    }
+
     pub fn limb(n: usize, k: usize) -> Bind {
         Bind::one(LIMB + n.min(LIMBS - 1) * PER_LIMB + k)
     }
@@ -77,16 +82,28 @@ impl Bind {
 }
 
 impl Rig {
-    /// Кости вокруг точки: у сустава кожа делится между соседними.
+    /// Кости вокруг точки: у сустава кожа делится между теми, что рядом.
     pub fn hold(&self, n: usize, p: Vec3) -> Bind {
         const SOFT: f32 = 0.16;
-        let (k, t) = self.bone_at(p);
-        let me = Bind::limb(n, k);
         let last = if self.limb.stand { 3 } else { 2 };
+        let at = self.bones_from(p);
+        let k = self.bone_at(p).0;
         // у толстой ноги складка под коленом уходит от сустава дальше, чем у тонкой
         let far = |t: f32| (0.5 - 0.5 * t / SOFT).max(0.0);
-        let (up, down) = (if k > 0 { far(t).max(self.lend(p, k, k - 1)) } else { 0.0 }, if k < last { far(1.0 - t).max(self.lend(p, k, k + 1)) } else { 0.0 });
-        if up > down { me.mix(Bind::limb(n, k - 1), up) } else if down > 0.0 { me.mix(Bind::limb(n, k + 1), down) } else { me }
+        // от ближней кости доля передаётся дальше по цепочке, с каждым суставом меньше. Брать только одну соседку нельзя:
+        // посреди короткой голени колено и щиколотка тянули бы одинаково, и кожа рвалась бы между ними
+        let mut share = [0.0f32; 4];
+        share[k] = 1.0;
+        let odds = |i: usize, j: usize| {
+            let t = if j < i { at[i].1 } else { 1.0 - at[i].1 };
+            let s = far(t).max(self.lend(p, i, j));
+            s / (1.0 - s)
+        };
+        (0..k).rev().for_each(|j| share[j] = share[j + 1] * odds(j + 1, j));
+        (k + 1..=last).for_each(|j| share[j] = share[j - 1] * odds(j - 1, j));
+        let sum: f32 = share.iter().sum();
+        let first = Bind::limb(n, 0).bone[0];
+        Bind { bone: [0, 1, 2, 3].map(|i| first + i), share: share.map(|s| s / sum) }.sorted()
     }
 }
 

@@ -53,6 +53,26 @@ func _pose(pose: String) -> void:
 	if pose.is_valid_int():
 		await _open(int(pose))
 		return
+	if ":" in pose:
+		# 8:0.5:0.1:0.9 деталь 8 на полпути вдоль тела, выше середины на 0.1, сбоку 0.9
+		var v := pose.split(":")
+		b.preset(int(args.get("who", "0")))
+		while not b.settled(): await get_tree().process_frame
+		await _open(Sculptor.design_group(int(v[0])))
+		for i in 12: await get_tree().process_frame
+		main.camera.snap()
+		var t := float(v[1]) * (b.nodes().size() - 1)
+		var i := mini(int(t), b.nodes().size() - 2)
+		var s := b.sections()[i].lerp(b.sections()[i + 1], t - i)
+		var at := b.nodes()[i].lerp(b.nodes()[i + 1], t - i) + Vector3(float(v[3]) * s.x * sqrt(1.0 - float(v[2]) ** 2), s.z + s.y * float(v[2]), 0)
+		var tile: Control = tray._row.find_child("part" + v[0], false, false)
+		await _mouse(tile.get_global_rect().get_center(), 1)
+		await _mouse(ed.screen(at) + Vector2(30, 30))
+		for k in 3: await _mouse(ed.screen(at))
+		await _mouse(ed.screen(at), 0)
+		while not b.settled(): await get_tree().process_frame
+		for k in 12: await get_tree().process_frame
+		return
 	match pose:
 		"eyes":
 			await _open(0)
@@ -130,6 +150,6 @@ func _snap(pose: String) -> void:
 	RenderingServer.render_loop_enabled = true
 	for i in int(args.get("frames", "9")): await get_tree().process_frame
 	await RenderingServer.frame_post_draw
-	get_viewport().get_texture().get_image().save_png("%s/%s.png" % [args.ui, pose])
+	get_viewport().get_texture().get_image().save_png("%s/%s.png" % [args.ui, pose.replace(":", "_")])
 	RenderingServer.render_loop_enabled = false
 	print("кадр ", pose, " память видео %d МБ, сетки %d МБ, всё %s" % [RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED) >> 20, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_BUFFER_MEM_USED) >> 20, OS.get_memory_info()])

@@ -1,6 +1,6 @@
 //! Лепка частей: прилепить, снять, повернуть, растянуть, согнуть сустав.
 use crate::creature::{Body, Creature, Owner, flip};
-use crate::design::{Family, design};
+use crate::design::{Family, Group, design};
 use crate::genome::{Genome, PAIRS, PIECES};
 use crate::plan::{Cover, End, Limb, Pattern, Piece, Tag};
 use glam::{Vec2, Vec3};
@@ -97,7 +97,12 @@ impl Genome {
     }
 
     /// Кладёт часть на тело. Нога под первым делом поднимает лежачего зверя.
-    pub fn with_piece(&self, mut p: Piece, anchor: usize) -> Genome {
+    pub fn with_piece(&self, p: Piece, anchor: usize) -> Genome {
+        self.with_piece_up(p, anchor, 3.2)
+    }
+
+    /// `up`: на сколько полувысот тела поднимают его первые ноги.
+    pub(crate) fn with_piece_up(&self, mut p: Piece, anchor: usize, up: f32) -> Genome {
         let mut g = self.clone();
         if !g.room_for(p.look) {
             return g;
@@ -105,7 +110,7 @@ impl Genome {
         if let Some(l) = &mut p.limb {
             let first = l.stand && !g.stands();
             if first {
-                let up = (g.nodes.iter().map(|n| n.half_h).fold(0.0, f32::max) * 2.4).clamp(0.35, 1.1);
+                let up = (g.nodes.iter().map(|n| n.half_h).fold(0.0, f32::max) * up).clamp(0.35, 1.1);
                 g.nodes.iter_mut().for_each(|n| n.at.y += up);
             }
             let u = if p.on == 0 { p.u } else { g.root_of(p.on) };
@@ -341,6 +346,30 @@ impl Creature {
             dir.x = 0.0;
         }
         Spot { on, u, out, dir: dir.normalize_or(Vec3::Y), centred }
+    }
+
+    /// То же для части `piece`: два рта, которые налезли бы друг на друга, становятся одним посередине.
+    pub fn spot_for(&self, g: &Genome, piece: &Piece, p: Vec3, owner: Owner, both: bool) -> Spot {
+        let s = self.spot(g, p, owner, both);
+        let d = piece.design();
+        if !both || s.centred || d.group != Group::Mouths || s.dir.x == 0.0 {
+            return s;
+        }
+        let central = s.on == 0 || { let h = &self.grown[s.on as usize - 1]; h.flips == [false] && h.seat.p.x.abs() < 1e-4 };
+        let size = if piece.size > d.min { piece.size } else { g.natural_size(piece.look, s.on, s.u) };
+        let half = match d.family {
+            Family::Jaws { wide, .. } => 0.15 * wide * size,
+            _ => 0.18 * size,
+        };
+        if !central || p.x.abs() > half.min(0.6 * self.girth(s.on, s.u)) {
+            return s;
+        }
+        Spot { dir: Vec3 { x: 0.0, ..s.dir }.normalize_or(Vec3::Y), centred: true, ..s }
+    }
+
+    /// Поднесли ли к самому кончику тела спереди: ближе его толщины.
+    pub fn at_tip(&self, g: &Genome, s: &Spot, p: Vec3) -> bool {
+        s.on == 0 && s.u < 1.0 && self.tip().distance(p) < 1.1 * g.thickness(0.0)
     }
 
     /// Сустав тянут в точку `to` (в покое, для той стороны, за которую взялись).

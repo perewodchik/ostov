@@ -233,8 +233,13 @@ impl Creature {
         }
     }
 
+    /// Самая передняя точка кожи туловища.
+    pub(crate) fn tip(&self) -> Vec3 {
+        self.surface(0, 0.0, Vec3::Z, 0.0).0
+    }
+
     /// Своя мерка толщины у каждой основы: растёт основа, растёт и мерка.
-    fn girth(&self, on: u8, u: f32) -> f32 {
+    pub(crate) fn girth(&self, on: u8, u: f32) -> f32 {
         match on.checked_sub(1).map(|h| &self.grown[h as usize].body) {
             Some(Body::Limb(r)) => [r.limb.thick, r.limb.thin, r.limb.foot * 0.5, r.limb.foot * 0.5][(u as usize).min(3)],
             Some(Body::Jaws(s)) => 0.15 * s.l,
@@ -336,12 +341,15 @@ impl Creature {
     fn seat(&self, piece: &Piece, dir: Vec3) -> Seat {
         let (p, n) = self.surface(piece.on, piece.u, dir, piece.out);
         // рот на переднем конце смотрит вперёд, а не туда, куда кончик шеи
-        let n = if piece.on == 0 && matches!(piece.design().family, Family::Jaws { .. } | Family::Beak { .. }) && dir.z > 0.6 { (n + Vec3::Z * 1.6).normalize() } else { n };
+        let mouth = matches!(piece.design().family, Family::Jaws { .. } | Family::Beak { .. });
+        let n = if piece.on == 0 && mouth { (n + Vec3::Z * 1.6 * smooth(0.45, 0.75, dir.z)).normalize() } else { n };
         let a = Self::rest_axis(piece, n);
         let (r, u) = tangents(a);
         let axis = (a + r * piece.lean.x + u * piece.lean.y).normalize_or(a);
         let turn = Quat::from_axis_angle(axis, piece.spin);
-        let up = turn * across(Vec3::Y, axis, if axis.y > 0.0 { Vec3::NEG_Z } else { Vec3::Z });
+        // рот на спине открывается вперёд, на животе тоже; у самого верха темя не вертится от каждого сантиметра
+        let sky = if mouth { Vec3::Y * (1.0 - axis.y.abs().powi(4)) - Vec3::Z * axis.y.signum() * axis.y.abs().powi(4) } else { Vec3::Y };
+        let up = turn * across(sky, axis, if axis.y > 0.0 { Vec3::NEG_Z } else { Vec3::Z });
         let fwd = turn * across(Vec3::Z, axis, Vec3::Y);
         Seat { p, n, axis, up, side: up.cross(axis), fwd, spin: piece.spin }
     }

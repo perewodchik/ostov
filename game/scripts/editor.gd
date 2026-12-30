@@ -13,6 +13,7 @@ const CLOSE := 930.0
 const BESIDE := 985.0
 var centre := WHOLE
 var _check := 0.0
+var _spine := PackedVector3Array() # каким хребет был в прошлую проверку
 var _fit := -1.0 # каким кадром показан весь зверь; меньше нуля, если кадр выбрал игрок
 
 var view: CreatureView
@@ -77,16 +78,32 @@ func look_whole(beside := false) -> void:
 	centre = BESIDE if beside else WHOLE
 	_fit = _whole(box)
 	camera.frame(view.home + Vector3(0, high * 0.5, box.get_center().z), _fit)
+	_spine = body().rest_nodes()
 
 
 ## Прилепили ноги, и зверь встал вдвое выше: камера, которая показывала его целиком, отходит сама.
 ## Если игрок сам приблизил или сдвинул кадр, не мешаем.
 func _grown() -> void:
+	_follow()
 	if _fit < 0.0 or mode != IDLE or not is_visible_in_tree():
 		return
 	var r := _whole(view.box())
 	if r > _fit * 1.08 or r < _fit * 0.7:
 		look_whole(centre == BESIDE)
+
+
+## Зверь целиком поднялся или опустился: ему дали ноги или забрали. Близкий кадр едет вместе с ним.
+func _follow() -> void:
+	var now := body().rest_nodes()
+	var was := _spine
+	if mode != IDLE: return
+	_spine = now
+	if _fit >= 0.0 or now.size() != was.size() or now.is_empty(): return
+	var up := now[0].y - was[0].y
+	if absf(up) < 0.03: return
+	for i in now.size():
+		if absf(now[i].y - was[i].y - up) > 0.02: return
+	camera.target.y += up
 
 
 ## Какой радиус вмещает всего зверя: по высоте впритык, по длине с учётом того, что экран широкий.
@@ -137,6 +154,7 @@ func look_for(drawer: int) -> void:
 			r = minf(maxf(long * 0.24, maxf(high * 0.28, 0.30)), r)
 	if drawer in [0, 1, 2, 3, 7, 8] and r < high * 0.55: low = r * (0.42 if drawer != 7 else 0.25) # само место ниже середины, ближе к деталям
 	camera.frame(view.home + at + Vector3(0, low, 0), r)
+	_spine = body().rest_nodes()
 
 
 func body() -> Sculptor:

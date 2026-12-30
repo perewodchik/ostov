@@ -213,6 +213,10 @@ impl Sculptor {
             self.wanted.fetch_add(1, Ordering::Relaxed);
             self.building = None;
         }
+        // вернулись к тому же телу, что уже показано: новой сетки не будет, ждать её нечего
+        if self.frozen && self.layers[0].as_ref().is_some_and(|l| l.genome.same_shape(self.studio.genome())) {
+            self.frozen = false;
+        }
         self.settle();
     }
 
@@ -829,9 +833,9 @@ impl Sculptor {
             None => c.bare.clone(),
             Some(h) => {
                 c.left = h.rest.x < 0.0;
-                let mut s: Spot = c.shape.spot(&c.bare, h.rest, self.owner_in(&c.bare, h.whose), both);
-                // рот у переднего конца тела садится ровно на него и смотрит вперёд
-                if both && s.on == 0 && s.u < 0.9 && Self::design_group(c.piece.look as i64) == 1 {
+                let mut s: Spot = c.shape.spot_for(&c.bare, &c.piece, h.rest, self.owner_in(&c.bare, h.whose), both);
+                // рот у самого кончика тела садится ровно на него и смотрит вперёд, в любом другом месте куда поднесли
+                if both && c.piece.design().group == Group::Mouths && c.shape.at_tip(&c.bare, &s, h.rest) {
                     s = Spot { u: 0.0, dir: Vec3::new(0.0, s.dir.y.clamp(-0.5, 0.5) * 0.5, 1.0).normalize(), out: 0.0, centred: true, ..s };
                 }
                 let twin = both && !s.centred;

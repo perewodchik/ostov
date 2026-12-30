@@ -48,7 +48,9 @@ func _ready() -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
 	for v: SubViewport in [_port, _hand]:
 		v.transparent_bg = true
-		v.msaa_3d = Viewport.MSAA_4X
+		# обрез деталей делает шейдер, и сглаживание краёв его не видит: рисуем вдвое крупнее
+		v.msaa_3d = Viewport.MSAA_2X
+		v.scaling_3d_scale = 2.0
 		v.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		add_child(v)
 	_port.world_3d = World3D.new()
@@ -202,7 +204,7 @@ func _pose(it: Item) -> void:
 		# режем поперёк самой лапы: кисть и большой палец заходят за плоскость плеча
 		var along := (j[1] - j[0]).normalized()
 		if g == 5: along = (along + (j[3] - j[0]).normalized()).normalized()
-		trim = Vector4(along.x, along.y, along.z, (j[0] + along * h.wide * (1.0 if g == 5 else 0.70)).dot(along))
+		trim = Vector4(along.x, along.y, along.z, (j[0] + along * h.wide * (1.0 if g == 5 else 1.6)).dot(along))
 	elif g in [1, 2, 8] or look == 4:
 		var root: Vector3 = h.at + h.axis * h.reach * (HEAD.get(look, {1: 0.16, 2: 0.30, 8: 0.24}.get(g, 0.2)) as float)
 		trim = Vector4(h.axis.x, h.axis.y, h.axis.z, root.dot(h.axis))

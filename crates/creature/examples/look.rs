@@ -47,6 +47,14 @@ fn main() {
                     b.with_piece(Piece { u, dir: dir.normalize(), size, twin: dir.x > 0.0, ..Piece::new(k) }, 1)
                 }
             }
+            // m8_strider_4_0.9_0.1_0_0: рот 8 на месте u=4, направление, основа
+            s if s.starts_with('m') => {
+                let v: Vec<&str> = s[1..].split('_').collect();
+                let b = match v[1] { "fluff" => zoo::fluff(), "hunter" => zoo::hunter(), "strider" => zoo::strider(), _ => zoo::blob() };
+                let f = |i: usize| v[i].parse::<f32>().unwrap();
+                let (k, u, dir, on) = (v[0].parse().unwrap(), f(2), Vec3::new(f(3), f(4), f(5)).normalize(), f(6) as u8);
+                b.with_piece(Piece { on, u, dir, size: b.natural_size(k, on, u), twin: dir.x > 0.0, ..Piece::new(k) }, 1)
+            }
             s => Genome::surprise(s.parse().unwrap()),
         };
         g.fix(5);
@@ -96,7 +104,7 @@ fn main() {
         let tall = if hi.y - lo.y > (hi.z - lo.z) * 0.7 { W as f32 / H as f32 } else { 1.0 };
         let spot = |want: &dyn Fn(&creature::Creature, usize) -> Option<(Vec3, f32)>| (0..c.grown.len()).find_map(|i| want(&c, i)).unwrap_or((mid, big));
         use creature::creature::Body;
-        let head = spot(&|c, i| if let Body::Jaws(s) = &c.grown[i].body { Some((s.axis(0.4), s.l)) } else { None });
+        let head = (0..c.grown.len()).rev().find_map(|i| if let Body::Jaws(s) = &c.grown[i].body { Some((s.axis(0.4), s.l)) } else { None }).unwrap_or((mid, big));
         let limb = |stand: bool| spot(&|c, i| if let Body::Limb(r) = &c.grown[i].body { (r.limb.stand == stand).then_some((r.end.0, r.end.1 * 3.4)) } else { None });
         for view in views.split(',') {
             let (at, dirv, size) = match view {

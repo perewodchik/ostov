@@ -211,7 +211,7 @@ impl Rig {
     }
 
     /// Расстояние до каждой кости и доля вдоль неё.
-    fn bones_from(&self, p: Vec3) -> [(f32, f32); 4] {
+    pub(crate) fn bones_from(&self, p: Vec3) -> [(f32, f32); 4] {
         let c = self.chain();
         std::array::from_fn(|i| {
             let (a, d) = (c[i], c[i + 1] - c[i]);

@@ -32,7 +32,7 @@ impl Clay {
         let size = self.0.natural_size(look, on as u8, u) * k;
         let mut p = Piece { on: on as u8, u, dir, size, twin: dir.x.abs() > 1e-3, ..Piece::new(look) };
         f(&mut p);
-        self.0 = self.0.with_piece(p, self.0.nodes.len() / 2);
+        self.0 = self.0.with_piece_up(p, self.0.nodes.len() / 2, 2.4);
         self.0.pieces.len()
     }
 

@@ -589,6 +589,8 @@ func _hands() -> void:
 		await _first_leg_test()
 	if args.hands in ["1", "e"]:
 		await _hold_test()
+	if args.hands == "f":
+		await _mouth_test()
 	expect(_same(), "описание переживает пересылку")
 	print("ИТОГ: ", "всё верно" if bad == 0 else "ошибок %d" % bad)
 	get_tree().quit(bad)
@@ -774,6 +776,15 @@ func _paint_test() -> void:
 
 ## Первая нога поднимает лежачее тело. Оно не должно уйти из-под мыши, пока её несут.
 func _first_leg_test() -> void:
+	# того же зверя выбрали второй раз: редактор не должен остаться ждать новую кожу
+	for who: int in [1, 1, 3, 3]:
+		b.preset(who)
+		var t0 := Time.get_ticks_msec()
+		while not b.settled() and Time.get_ticks_msec() - t0 < 9000: await get_tree().process_frame
+		expect(b.settled(), "зверь %d готов, даже если его выбрали дважды" % who)
+	b.preset(1)
+	b.preset(3)
+	await settle(main.mine)
 	for look_: int in [25, 28, 30]:
 		for u: float in [1.0, 1.6, 2.4]:
 			b.preset(3)
@@ -789,14 +800,28 @@ func _hold_test() -> void:
 				await _slow_stick(look_, u * (b.nodes().size() - 1), who)
 
 
-func _slow_stick(look_: int, u: float, name_: String) -> void:
+## Рот садится туда, куда его поднесли, а не только на нос.
+func _mouth_test() -> void:
+	for who: String in args.get("beasts", "3,0,2,5").split(","):
+		for look_: int in ([int(args.look)] if "look" in args else [8, 12, 14]):
+			for place: Array in [[0.3, 0.1, 0.9], [0.55, 0.5, 0.8], [0.8, -0.1, 0.9], [0.5, 0.97, 0.0]]:
+				b.preset(int(who))
+				var u: float = place[0] * (b.nodes().size() - 1)
+				await _slow_stick(look_, u, who, place[1], place[2])
+				var k := b.parts() - 1
+				var off := minf(ed.screen(b.handles(k, false).at).distance_to(_cursor), ed.screen(b.handles(k, true).at).distance_to(_cursor))
+				# посередине рот садится ровно на хребет, поэтому сверху допуск шире
+				expect(b.parts() > 0 and off < (45.0 if place[2] == 0.0 else 25.0), "%s: рот %d в месте %.1f, выше %.1f: мимо на %.0f точек" % [who, look_, u, place[1], off])
+
+
+func _slow_stick(look_: int, u: float, name_: String, up := 0.1, side := 0.9) -> void:
 	await settle(main.mine)
 	var n := b.parts()
 	await tab(Sculptor.design_group(look_))
 	ed.look_whole()
 	await still()
 	await still() # кадр сдвигается вслед за полкой, целиться надо после этого
-	var to := on_body(u, 0.1, 0.9)
+	var to := on_body(u, up, side)
 	var t: Control = tray._row.find_child("part%d" % look_, false, false)
 	var from := t.get_global_rect().get_center()
 	await glide(from, 2)
@@ -808,7 +833,7 @@ func _slow_stick(look_: int, u: float, name_: String) -> void:
 	for k in 24:
 		mouse("move", from.lerp(to, minf(k / 12.0, 1.0)), MOUSE_BUTTON_LEFT, Vector2(3, 1))
 		await frames(3)
-		if was and not ed._landed: lost += 1
+		if k > 13 and was and not ed._landed: lost += 1 # по пути мышь может пройти над мордой и сойти с неё
 		was = ed._landed
 		if k > 13 and ed._landed:
 			var p := ed.screen(b.handles(b.carried(), false).at)
