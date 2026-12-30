@@ -596,6 +596,10 @@ impl Creature {
             let (sol, Body::Lump(l)) = self.body(*i) else { continue };
             let q = flip(p, sol.flip);
             let w = l.mine(body, q);
+            if let Some(e) = &l.eye {
+                // длинный мех вокруг глаза подстрижен, иначе глаза не видно
+                o.fur *= 0.20 + 0.80 * smooth(1.5, 3.4, (q - e.c).length() / e.r);
+            }
             if w > 0.0 {
                 let m: Mark = l.mark(q);
                 let limb = o.part.min(0.0);

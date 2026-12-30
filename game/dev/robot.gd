@@ -263,8 +263,10 @@ func _bend(i: int, up: float, ahead: float) -> void:
 func _build_ram() -> void:
 	await _strip([15, 31])
 	await _bend(0, -0.16, 0.10)
-	await stick(22, (func() -> Vector2: return on_part(0, 0.10, 0.85, -0.45)))
-	await stick(18, (func() -> Vector2: return on_part(0, 0.02, 0.35, -0.9)))
+	await stick(22, (func() -> Vector2: return on_part(0, 0.16, 0.85, -0.40)))
+	await wheel(on_part(ed.part, 0.3), 7)
+	await stick(16, (func() -> Vector2: return on_part(0, 0.0, 0.6, -0.85)))
+	await wheel(on_part(ed.part, 0.4), -6)
 	await stick(27, (func() -> Vector2: return on_body(3.3, -0.2, 1)))
 	await stick(35, (func() -> Vector2: return ed.screen(b.handles(_find(25), false).joints[3])))
 	ed.select(-1)
@@ -277,7 +279,8 @@ func _build_ram() -> void:
 func _build_bird() -> void:
 	await _strip([7, 31])
 	await stick(12, (func() -> Vector2: return on_body(0.0, 0.1, 0.6)))
-	await stick(5, (func() -> Vector2: return on_body(0.7, 0.45, 0.8)))
+	await stick(5, (func() -> Vector2: return on_body(0.8, 0.45, 0.8)))
+	await wheel(on_part(ed.part, 0.4), 6)
 	await stick(43, (func() -> Vector2: return on_body(3.3, 0.35, 0.8)))
 	for k in 3:
 		await wheel(on_part(ed.part, 0.4), 3)
@@ -400,7 +403,7 @@ func _shots() -> void:
 			c.yaw = a[0]
 			c.pitch = a[1]
 			c.target = main.mine.position + (Vector3(0, eye.y, eye.z) if near else box.get_center())
-			c.dist = a[2] * (1.0 if near else maxf(box.size.y * 1.5, box.size.length()) / 3.2)
+			c.dist = a[2] * (1.0 if near else maxf(box.size.y * 1.6, box.size.length() * 0.9) / 4.6)
 			c.snap()
 			await frames(int(args.get("frames", "14")))
 			await save("%s/%s_%s.png" % [args.shots, who, view])
@@ -614,6 +617,8 @@ func _paint_test() -> void:
 # --- два компьютера
 
 func _pair() -> void:
+	if DisplayServer.get_name() == "headless":
+		get_tree().root.size = Vector2i(1600, 900)
 	var net: Net = main.net
 	var hosting := "host" in args
 	var name_ := "хозяин" if hosting else "гость"
@@ -657,7 +662,7 @@ func _pair() -> void:
 	if "shot" in args:
 		await frames(8)
 		await save(args.shot)
-	await get_tree().create_timer(3.0).timeout
+	await get_tree().create_timer(20.0 if hosting else 1.0).timeout
 	get_tree().quit()
 
 
