@@ -11,6 +11,12 @@ var _marks := []
 var _t0 := 0
 
 
+## Удар, каким его объявляет игра.
+class Fake:
+	signal swung(view: CreatureView, at: Vector3, power: float, how: int)
+	signal landed(view: CreatureView, at: Vector3, way: Vector3, power: float, what: int)
+
+
 func _ready() -> void:
 	get_tree().root.size = Vector2i(1600, 900)
 	seed(7)
@@ -120,6 +126,13 @@ func _shore() -> void:
 		await get_tree().process_frame
 	w.puppet = Vector4.ZERO
 	mark("удары")
+	var fake := Fake.new()
+	main.sounds.hear_strikes(fake)
+	for what in 6:
+		fake.swung.emit(main.mine, w.position + Vector3.UP, 0.5, 0)
+		await secs(0.15)
+		fake.landed.emit(main.mine, w.position + Vector3.UP, Vector3.FORWARD, 0.5, what)
+		await secs(0.35)
 	for what: String in ["body", "stone", "wood", "ground", "water", "grass"]:
 		main.sounds.swing(main.mine, w.position, 0.7)
 		await secs(0.18)

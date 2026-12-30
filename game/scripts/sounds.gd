@@ -110,21 +110,28 @@ func _ready() -> void:
 
 ## Удар и физика приходят со своими сигналами. Пока их нет в игре, звук просто ждёт.
 func _later() -> void:
-	var strikes: Variant = main.get("strikes")
-	if strikes and strikes.has_signal("swung"):
-		strikes.swung.connect(func(view: CreatureView, at: Vector3, power: float, how: int) -> void: swing(view, at, power, how))
-	if strikes and strikes.has_signal("landed"):
-		strikes.landed.connect(func(view: CreatureView, at: Vector3, _way: Vector3, power: float, what: int) -> void:
-			hit(at, ["body", "stone", "wood", "grass", "ground", "water"][clampi(what, 0, 5)], power)
-			if what == 0 and power > 0.12:
-				_hurt(view, at))
+	if main.get("strikes"):
+		hear_strikes(main.get("strikes"))
 	called.connect(main.net.cry)
 	main.net.cry_came.connect(func(slot: int, what: int) -> void: cry(main.views.get(slot), what))
 	var walk: Walk = main.walk
 	walk.landed.connect(func(speed: float) -> void: _touch_down(main.mine, speed))
 	if walk.has_signal("bumped"):
 		walk.connect("bumped", func(at: Vector3, speed: float, what: int) -> void:
-			hit(at, ["stone", "wood", "body"][clampi(what, 0, 2)], clampf(speed / 14.0, 0.05, 0.6)))
+			hit(at, ["stone", "wood", "body"][clampi(what, 0, 2)], clampf(speed / 14.0, 0.05, 0.6))
+			if speed > 6.5:
+				_cry(main.mine, OOF))
+
+
+## Кто объявляет удары: сигналы `swung` и `landed`, см. docs/07-strike.md.
+func hear_strikes(from: Object) -> void:
+	if from.has_signal("swung"):
+		from.connect("swung", swing)
+	if from.has_signal("landed"):
+		from.connect("landed", func(view: CreatureView, at: Vector3, _way: Vector3, power: float, what: int) -> void:
+			hit(at, ["body", "stone", "wood", "grass", "ground", "water"][clampi(what, 0, 5)], power)
+			if what == 0 and power > 0.12:
+				_hurt(view, at))
 
 
 # --- громкость
