@@ -144,18 +144,20 @@ fn water(d: &mut Dice, much: f32) -> Wave {
     w
 }
 
-/// Лапа рассекает воздух. `slow`: насколько это размашисто.
+/// Лапа рассекает воздух. `slow`: насколько это размашисто. Самое громкое место в начале:
+/// от взмаха до попадания в игре проходит всего 50-80 мс, и шлепок не должен обгонять свист.
 fn swing(d: &mut Dice, slow: f32) -> Wave {
     let mut w = vec![];
-    let long = 0.20 + 0.16 * slow;
-    let mid = long * d.within(0.50, 0.60);
+    let long = 0.24 + 0.14 * slow;
+    let mid = 0.050 + 0.022 * slow;
     let top = d.about(1500.0 - 650.0 * slow, 0.10);
+    let arc = move |t: f32| if t < mid { hump(t, mid, mid * 0.48) } else { hump(t, mid, 0.050 + 0.040 * slow) };
     swell(&mut w, d, 0.0, long, |t| {
-        let e = hump(t, mid, long * 0.20);
+        let e = arc(t);
         let c = 260.0 + top * e;
-        (c * 0.62, c * 1.55, e * e * (0.75 + 0.25 * (t * 190.0).sin()))
+        (c * 0.62, c * 1.55, e * (0.6 + 0.4 * e) * (0.75 + 0.25 * (t * 190.0).sin()))
     });
-    swell(&mut w, d, 0.0, long, |t| (2200.0, 6500.0, 0.10 * hump(t, mid, long * 0.13)));
+    swell(&mut w, d, 0.0, long, |t| (2200.0, 6500.0, 0.10 * arc(t).powi(2)));
     w
 }
 
@@ -204,8 +206,71 @@ fn wood(d: &mut Dice) -> Wave {
     w
 }
 
+/// Брюхо едет по песку: шорох без шагов, то плотнее, то легче.
+fn drag_sand(secs: f32) -> Wave {
+    let mut d = Dice::new(6101);
+    let (mut a, mut b, mut c) = (Sieve::default(), Sieve::default(), Sieve::default());
+    let mut rub = 0.0f32;
+    let mut w = close((0..len(secs + 0.6)).map(|_| {
+        rub += (d.unit().powi(4) * 3.0 - rub) * 0.0009;
+        let x = d.hiss();
+        let low = c.pass(x, 260.0, 0.7).low;
+        let sand = b.pass(a.pass(x, 620.0, 0.7).high, 3900.0, 0.6).low;
+        (sand * 0.55 + low * 0.9) * (0.45 + rub)
+    }).collect(), 0.6);
+    for _ in 0..(secs * 420.0) as usize {
+        let mut g = vec![];
+        ring(&mut g, 0.0, d.about(2500.0, 0.5).min(9000.0), d.within(0.0006, 0.002), 0.16 * d.unit().powi(4) + 0.01, 1.0, d.within(0.0, 6.28));
+        let t = d.within(0.0, secs);
+        wrap(&mut w, &g, t, 1.0);
+    }
+    w
+}
+
+/// Брюхо раздвигает траву.
+fn drag_grass(secs: f32) -> Wave {
+    let mut d = Dice::new(6102);
+    let mut w = vec![0.0; len(secs)];
+    for _ in 0..(secs * 62.0) as usize {
+        let mut g = vec![];
+        let (long, f, amp) = (d.within(0.03, 0.14), d.about(3500.0, 0.36), d.within(0.05, 0.24));
+        swell(&mut g, &mut d, 0.0, long, |t| (f * 0.62, (f * 1.5).min(11_000.0), amp * (t / long * std::f32::consts::PI).sin().powi(2)));
+        let t = d.within(0.0, secs);
+        wrap(&mut w, &g, t, 1.0);
+    }
+    let mut c = Sieve::default();
+    let earth = close((0..len(secs + 0.6)).map(|_| c.pass(d.hiss(), 330.0, 0.7).low * 0.35).collect(), 0.6);
+    wrap(&mut w, &earth, 0.0, 1.0);
+    w
+}
+
+/// Тело идёт в воде: она плещет о бока и журчит за ним.
+fn wade(secs: f32) -> Wave {
+    let mut d = Dice::new(6103);
+    let mut w = vec![0.0; len(secs)];
+    let mut at = 0.0;
+    while at < secs - 0.2 {
+        let (long, much) = (d.within(0.35, 0.8), d.within(0.5, 1.0));
+        let mut g = vec![];
+        swell(&mut g, &mut d, 0.0, long, |t| {
+            let e = (t / long * std::f32::consts::PI).sin().powi(2);
+            (230.0, 900.0 + 1500.0 * e, 0.5 * much * e)
+        });
+        for _ in 0..(34.0 * much) as usize {
+            let (t, r) = (long * d.within(0.1, 1.0), d.about(0.0030, 0.5).clamp(0.0011, 0.010));
+            bubble(&mut g, t, r, 0.16 * much * d.unit(), d.within(0.04, 0.18));
+        }
+        wrap(&mut w, &g, at, 1.0);
+        at += d.within(0.16, 0.42);
+    }
+    w
+}
+
 pub fn all() -> Vec<Sound> {
     let mut out = vec![];
+    for (name, w, want) in [("drag_sand", drag_sand(5.0), 0.075), ("drag_grass", drag_grass(6.0), 0.070), ("wade", wade(7.0), 0.080)] {
+        out.push(Sound { name: name.into(), sides: crate::shore::level(vec![w], want), ring: true });
+    }
     type Make = fn(&mut Dice) -> Wave;
     let list: [(&str, Make, u64, f32); 15] = [
         ("step_sand", sand, TAKES, 0.115),
