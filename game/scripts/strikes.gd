@@ -181,12 +181,12 @@ func _follow(v: CreatureView, e: Dictionary, dt: float) -> void:
 		var way := (to - from).normalized()
 		if mine and _players(v, e, limb, from, to, r, way, power, dt):
 			continue
-		_things(v, e, limb, root, to, r, way, power, c[k + 11] > 0.5)
+		_things(v, e, limb, root, to, to - from, r, way, power, c[k + 11] > 0.5)
 
 
 func _players(v: CreatureView, e: Dictionary, limb: int, from: Vector3, to: Vector3, r: float, way: Vector3, power: float, dt: float) -> bool:
 	# большой зверь не обязан попадать с точностью до пальца
-	var slack: float = 0.03 + 0.04 * v.body.frame().z
+	var slack: float = 0.03 + 0.06 * v.body.frame().z
 	for slot: int in main.views:
 		var o: CreatureView = main.views[slot]
 		if o == v or o.position.distance_to(to) > o.box().size.length() + 0.5:
@@ -219,10 +219,12 @@ func _players(v: CreatureView, e: Dictionary, limb: int, from: Vector3, to: Vect
 
 
 ## Камни, стволы, кусты, песок и вода. Они у всех одинаковые, поэтому каждый считает их сам.
-func _things(v: CreatureView, e: Dictionary, limb: int, root: Vector3, to: Vector3, r: float, way: Vector3, power: float, low: bool) -> void:
+func _things(v: CreatureView, e: Dictionary, limb: int, root: Vector3, to: Vector3, step: Vector3, r: float, way: Vector3, power: float, low: bool) -> void:
 	var traces: Traces = main.shore.traces
 	var arm := to - root
-	var q := PhysicsRayQueryParameters3D.create(root, to + arm.normalized() * r * 0.5, SOLID)
+	# морда впереди лба и летит быстро: камень замечает на кадр раньше, чтобы не войти в него
+	var tip := to + (arm.normalized() * r + step if limb < 0 else arm.normalized() * r * 0.5)
+	var q := PhysicsRayQueryParameters3D.create(root, tip, SOLID)
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
 	var slam: bool = v.body.blow() == 1
 	if hit:
@@ -240,6 +242,8 @@ func _things(v: CreatureView, e: Dictionary, limb: int, root: Vector3, to: Vecto
 			landed.emit(v, p, way, power, TREE if wood else STONE)
 			if v == main.mine:
 				main.camera.bump(1.5 + 3.5 * power)
+				# камень крепче: отдача отодвигает того, кто бил
+				main.walk.shove(-Vector3(way.x, 0, way.z) * (0.5 + 1.3 * power))
 			return
 	var land := Land.height(to.x, to.z)
 	if to.y - r < Land.water() and land < Land.water() - 0.04:

@@ -228,8 +228,8 @@ pub struct Blow {
     long: [f32; 3],
     pub aim: Vec2,
     pub on: bool,
-    /// Голова упёрлась.
-    stopped: bool,
+    /// Когда голова упёрлась, с, и как в этот миг стояло тело.
+    stopped: Option<(f32, Help)>,
     /// На сколько шея наклоняется, чтобы лоб пришёл в цель, рад.
     reach: f32,
     /// Шеи не хватило: кланяется и приседает всем телом, от 0 до 1.
@@ -399,7 +399,7 @@ impl Blow {
             arms[i].start(0.045 * k * (rank / if way == Way::Slam { 2 } else { 1 }) as f32, times, keys(way, l, hips[i], aim, low.max(-1.25), skin));
             rank += 1;
         }
-        Blow { way, side, t: 0.0, long: times, aim, on: true, stopped: false, neck, reach, dig, hold: 0.0 }
+        Blow { way, side, t: 0.0, long: times, aim, on: true, stopped: None, neck, reach, dig, hold: 0.0 }
     }
 
     /// Через сколько секунд от начала можно бить снова.
@@ -427,11 +427,11 @@ impl Blow {
     /// Голова летит вперёд и может попасть.
     pub fn head_cuts(&self) -> bool {
         let x = (self.t - self.long[0]) / self.long[1].max(1e-3);
-        self.on && !self.stopped && matches!(self.way, Way::Butt | Way::Toss) && (0.05..1.15).contains(&x)
+        self.on && self.stopped.is_none() && matches!(self.way, Way::Butt | Way::Toss) && (0.05..1.15).contains(&x)
     }
 
-    pub fn stop_head(&mut self) {
-        self.stopped = true;
+    pub fn stop_head(&mut self, held: Help) {
+        self.stopped.get_or_insert((self.t, held));
     }
 
     pub fn help(&self) -> Help {
@@ -439,6 +439,11 @@ impl Blow {
             return Help::default();
         }
         let [a, b, c] = self.long;
+        if let Some((at, h)) = self.stopped {
+            // голова упёрлась: дальше не лезет, а отскакивает и возвращается
+            let k = curve(self.t - at, &[(0.0, 0.72), (0.13, -0.12), (0.13 + 0.7 * c, 0.0)]);
+            return Help { twist: h.twist * k, bow: h.bow * k, push: h.push * k, neck: h.neck * k, nod: h.nod * k, drop: h.drop * k, guard: h.guard * k };
+        }
         let go = |wind: f32, hit: f32| curve(self.t, &[(0.0, 0.0), (a, wind), (a + b * 0.62, hit), (a + b, hit * 0.92), (a + b + c, 0.0)]);
         let s = self.side;
         // с длинной шеей наклон груди уносит голову далеко, поэтому кланяется такой зверь меньше

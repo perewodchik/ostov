@@ -1006,7 +1006,7 @@ impl Walker {
                     a.bounce(early);
                 }
             }
-            None => self.blow.stop_head(),
+            None => self.blow.stop_head(self.help),
         }
         self.blow.hold = self.blow.hold.max(hold);
     }

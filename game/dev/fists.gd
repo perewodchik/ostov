@@ -1,6 +1,6 @@
 extends Node
 # Удар глазами робота.
-#   fists=папка who=p0,b12 [n=0] [side=2.6] [each=3] [from=0] [till=1.2] [go=0..1] [foe=p1] [far=1.6] [turn=0] [plain=1] [every=0.6]
+#   fists=папка who=p0,b12 [n=0] [side=2.6] [each=3] [from=0] [till=1.2] [go=0..1] [foe=p1] [far=1.6] [turn=0] [plain=1] [every=0.6] [near=stone|tree|bush gap=0.6]
 # plain: без берега, быстро, чтобы смотреть только на позу. foe: рядом стоит чужой зверь.
 #   fists=host, fists=адрес, fists=адрес look=1   драка по сети: двое дерутся по очереди, третий смотрит
 #   fists=odds    каждый подходит к каждому с трёх сторон и бьёт: как часто попадает
@@ -95,6 +95,11 @@ func _film() -> void:
 	if "at" in args:
 		var p: PackedStringArray = args.at.split(",")
 		w.start(Vector3(float(p[0]), Land.height(float(p[0]), float(p[1])), float(p[1])), turn)
+	if "near" in args:
+		# near=stone|tree|bush gap=0.6: встать рядом, лицом к нему
+		var m: Array = _marks()[args.near]
+		var p: Vector3 = m[0] - Vector3(sin(turn), 0, cos(turn)) * (m[1] + float(args.get("gap", "0.6")))
+		w.start(Vector3(p.x, Land.height(p.x, p.z), p.z), turn)
 	w.yaw = turn
 	watch_pushes()
 	if "foe" in args:
@@ -146,7 +151,8 @@ func _one(w: Walk, c: Orbit, turn: float, side: float, saved: int) -> int:
 		# камеру держим сами, а бить велим туда, куда зверь смотрел сначала
 		c.yaw = turn + PI
 		var go := float(args.get("go", "0"))
-		w.puppet = Vector4(0, minf(go, 1.0), float(go > 1.0), 0)
+		var off := side + PI - turn
+		w.puppet = Vector4(sin(off), cos(off), 0, 0) * minf(go, 1.0) + Vector4(0, 0, float(go > 1.0), 0)
 		main.strikes._rest = 0.0
 		if t >= next:
 			next += every
@@ -219,6 +225,26 @@ func has(got: Array, what: int) -> bool:
 	return got.any(func(h: Array) -> bool: return h[0] == what)
 
 
+## Камень, пальма и куст, у которых удобно пробовать удар: место и радиус.
+func _marks() -> Dictionary:
+	var best := {}
+	for s: Array in Land.stones():
+		var size: Vector3 = s[1]
+		if size.x > 0.9 and size.y > 0.7 and Vector2(s[0].x, s[0].z).length() < 50.0 and s[0].y > Land.water() - 0.4:
+			best.stone = [s[0], size.x * 0.5]
+	var trees := Land.plant(4)
+	for k in range(0, trees.size(), 16):
+		var t := Vector3(trees[k + 3], trees[k + 7], trees[k + 11])
+		if t.length() < 40.0 and t.y > Land.water() + 0.3:
+			best.tree = [t, 0.2]
+	var ferns := Land.plant(3)
+	for k in range(0, ferns.size(), 16):
+		var t := Vector3(ferns[k + 3], ferns[k + 7], ferns[k + 11])
+		if t.length() < 40.0 and t.y > Land.water() + 0.3:
+			best.bush = [t, 0.3]
+	return best
+
+
 func _check() -> void:
 	main.go(true)
 	main.walk.puppet = Vector4.ZERO
@@ -287,21 +313,7 @@ func _check() -> void:
 		high = maxf(high, main.walk.position.y - was.y)
 	expect(high > 0.08, "удар подбрасывает стоящего на %.2f м и относит на %.1f м" % [high, main.walk.position.distance_to(was)])
 	var body: Sculptor = main.mine.body
-	var best := {}
-	for s: Array in Land.stones():
-		var size: Vector3 = s[1]
-		if size.x > 0.9 and size.y > 0.7 and Vector2(s[0].x, s[0].z).length() < 50.0 and s[0].y > Land.water() - 0.4:
-			best.stone = [s[0], size.x * 0.5]
-	var trees := Land.plant(4)
-	for k in range(0, trees.size(), 16):
-		var t := Vector3(trees[k + 3], trees[k + 7], trees[k + 11])
-		if t.length() < 40.0 and t.y > Land.water() + 0.3:
-			best.tree = [t, 0.2]
-	var ferns := Land.plant(3)
-	for k in range(0, ferns.size(), 16):
-		var t := Vector3(ferns[k + 3], ferns[k + 7], ferns[k + 11])
-		if t.length() < 40.0 and t.y > Land.water() + 0.3:
-			best.bush = [t, 0.3]
+	var best := _marks()
 	for what: String in best:
 		var p: Vector3 = best[what][0]
 		var kind: int = {stone = Strikes.STONE, tree = Strikes.TREE, bush = Strikes.BUSH}[what]
