@@ -1,7 +1,7 @@
 //! Сколько стоит одно движение руки и одна сетка.
 use creature::creature::Owner;
 use creature::glam::Vec3;
-use creature::{Creature, Mesh, mesh::cell_for, plan::Piece, zoo};
+use creature::{Creature, Mesh, mesh::{Cling, cell_for}, plan::Piece, zoo};
 use std::time::Instant;
 
 fn main() {
@@ -21,10 +21,10 @@ fn main() {
         }
         let fine = cell_for(g.length(), false);
         let c = Creature::new(&g, fine);
-        time("рамки", &mut || { let f = c.frames(); std::hint::black_box(c.fit(&f, &f, true, &|_| false)); });
+        time("рамки", &mut || { let f = c.frames(); std::hint::black_box(c.fit(&f, &f, creature::fit::Sewn::Whole, &|_| false)); });
         for i in 0..g.pieces.len() {
-            let m = Mesh::parts(&c, fine, &|p| p == i, creature::mesh::NEVER);
-            time(&format!("одна часть {i} ({:?}), {} точек", g.pieces[i].design().group as u8, m.pos.len()), &mut || { Mesh::parts(&c, fine, &|p| p == i, creature::mesh::NEVER); });
+            let m = Mesh::parts(&c, fine, &|p| p == i, Cling::Laid, creature::mesh::NEVER);
+            time(&format!("одна часть {i} ({:?}), {} точек", g.pieces[i].design().group as u8, m.pos.len()), &mut || { Mesh::parts(&c, fine, &|p| p == i, Cling::Laid, creature::mesh::NEVER); });
         }
         let m = Mesh::build(&Creature::new(&g, cell_for(g.length(), false)), cell_for(g.length(), false), false);
         time("шерсть", &mut || { creature::fur::grow(&m, 0.05, 150_000); });

@@ -16,6 +16,7 @@ pub struct Rig {
     pub root_k: f32,
     /// Лежит ли где-то одна кость вплотную к другой, не соседней по суставу.
     folded: bool,
+    bend: Crook,
     /// Сколько ноги спрятано в теле и на какой длине она от него отделяется, м.
     out: f32,
     ramp: f32,
@@ -151,7 +152,7 @@ impl Rig {
         }
         let centre = (lo + hi) * 0.5;
         let reach = parts.iter().map(|p| p.centre.distance(centre) + p.reach).fold(0.0, f32::max);
-        let mut rig = Rig { folded: false, out: 0.0, ramp: t, limb, hip, knee: kn, ankle, ball, toe, parts, hard, root_k: t * 0.75, end, centre, reach };
+        let mut rig = Rig { folded: false, bend: Crook::new([hip, kn, ankle, ball, toe], &limb), out: 0.0, ramp: t, limb, hip, knee: kn, ankle, ball, toe, parts, hard, root_k: t * 0.75, end, centre, reach };
         rig.folded = rig.folds();
         rig
     }
@@ -197,10 +198,16 @@ impl Rig {
         (self.out, self.ramp) = (out, self.limb.thick.min(0.30 * (long - out)).max(0.012));
     }
 
-    /// Полуширина стопы, если точка рядом с ней, иначе ноль.
+    /// Полутолщина ноги в месте, ближайшем к точке.
     pub fn wide_at(&self, p: Vec3) -> f32 {
         let at = self.bones_from(p);
-        if at[2].0.min(at[3].0) < at[0].0.min(at[1].0) { self.limb.foot * 0.6 } else { 0.0 }
+        let l = &self.limb;
+        let k = (0..4).min_by(|a, b| at[*a].0.total_cmp(&at[*b].0)).unwrap();
+        match k {
+            0 => l.thick + (1.35 * l.thin + 0.14 * l.thick - l.thick) * at[0].1,
+            1 => l.thin * 1.2,
+            _ => l.thin.max(l.foot * 0.6),
+        }
     }
 
     /// Расстояние до каждой кости и доля вдоль неё.
@@ -213,23 +220,25 @@ impl Rig {
         })
     }
 
-    /// Далеко ли друг от друга по самой ноге места двух костей рядом с точкой: 0 это один сустав, 1 это чужие места,
-    /// которые только сложились вместе.
-    fn apart(&self, at: &[(f32, f32); 4], i: usize, j: usize) -> f32 {
+    /// Как далеко друг от друга по самой ноге места двух костей рядом с точкой. Мерка: толщина ноги у этого сустава.
+    fn way(&self, at: &[(f32, f32); 4], i: usize, j: usize) -> f32 {
         let (i, j) = (i.min(j), i.max(j));
-        let c = self.chain();
-        let mut way = c[i].distance(c[i + 1]) * (1.0 - at[i].1) + c[j].distance(c[j + 1]) * at[j].1;
-        for k in i + 1..j {
-            way += c[k].distance(c[k + 1]);
-        }
-        let l = &self.limb;
-        let r = [l.thick, (l.thick + l.thin) * 0.6, l.thin.max(l.foot * 0.6), l.foot * 0.8];
-        // толстая короткая нога складывается на своей длине, а не на толщине
-        let r = r[i].max(r[j]).min(0.3 * c[i].distance(c[i + 1]).min(c[j].distance(c[j + 1])).max(0.02));
-        // чем круче сложена, тем ближе к суставу кончается общая складка
-        let turn = (c[i + 1] - c[i]).normalize_or_zero().dot((c[j + 1] - c[j]).normalize_or_zero());
-        let k = 1.0 - 0.65 * smooth(0.0, -0.8, turn);
-        smooth(1.6 * k * r, 2.7 * k * r, way)
+        let l = &self.bend.long;
+        let way = l[i] * (1.0 - at[i].1) + l[j] * at[j].1 + (i + 1..j).map(|k| l[k]).sum::<f32>();
+        way * self.bend.near[i][j]
+    }
+
+    /// 0 это один сустав, 1 это чужие места, которые только сложились вместе.
+    fn apart(&self, at: &[(f32, f32); 4], i: usize, j: usize) -> f32 {
+        let shut = if i.abs_diff(j) == 1 { self.bend.shut[i.min(j)] } else { 1.0 };
+        if shut == 0.0 { 0.0 } else { shut * smooth(1.6, 2.7, self.way(at, i, j)) }
+    }
+
+    /// Насколько кожа ещё общая у двух соседних костей. Там, где щели нет, она общая вся:
+    /// иначе половина складки ушла бы за одной костью, половина за другой.
+    fn shared(&self, at: &[(f32, f32); 4], i: usize, j: usize) -> f32 {
+        let much = smooth(0.80, 0.95, self.bend.shut[i.min(j)]);
+        if much == 0.0 { 1.0 } else { 1.0 - much * smooth(2.4, 4.2, self.way(at, i, j)) }
     }
 
     fn folds(&self) -> bool {
@@ -248,7 +257,12 @@ impl Rig {
         }
         let at = self.bones_from(p);
         let me = (0..4).min_by(|a, b| at[*a].0.total_cmp(&at[*b].0)).unwrap();
-        (0..4).filter(|j| *j != me && at[*j].0 - at[me].0 < gap).fold(d, |d, j| d.max((gap * self.apart(&at, me, j) - (at[j].0 - at[me].0)) * 0.5))
+        (0..4).filter(|j| *j != me && at[*j].0 - at[me].0 < gap && (me.abs_diff(*j) > 1 || self.bend.shut[me.min(*j)] > 0.0)).fold(d, |d, j| {
+            // у самого сустава щели нет вовсе. Ноль здесь не годится: поле стало бы нулём посреди мяса,
+            // и поперёк каждого колена прошёл бы разрез
+            let much = self.apart(&at, me, j);
+            d.max((gap * much - (1.0 - much) - (at[j].0 - at[me].0)) * 0.5)
+        })
     }
 
     /// Сколько кожа у сустава отдаёт соседней кости `j`.
@@ -256,7 +270,7 @@ impl Rig {
         let at = self.bones_from(p);
         let l = &self.limb;
         let r = if me.min(j) == 0 { l.thick * 0.5 + l.thin * 0.5 } else { l.thin };
-        0.5 * smooth(1.3 * r, 0.0, at[j].0 - at[me].0) * (1.0 - self.apart(&at, me, j))
+        0.5 * smooth(1.3 * r, 0.0, at[j].0 - at[me].0) * self.shared(&at, me, j)
     }
 
     fn chain(&self) -> [Vec3; 5] {
@@ -295,16 +309,50 @@ impl Rig {
     pub fn along(&self, p: Vec3) -> (f32, Vec3) {
         let mark = [0.0, 0.42, 0.78, 0.92, 1.0];
         let c = self.chain();
-        let mut best = (f32::MAX, 0.0, Vec3::NEG_Y);
+        let at = self.bones_from(p);
+        let me = (0..4).min_by(|a, b| at[*a].0.total_cmp(&at[*b].0)).unwrap();
+        // под коленом точка одинаково близка к двум костям: рисунок и мех переходят с одной на другую плавно,
+        // а не прыжком, иначе поперёк складки виден шов
+        let soft = 0.5 * at[me].0.max(0.004);
+        let (mut t, mut d, mut sum) = (0.0, Vec3::ZERO, 0.0);
+        for i in me.saturating_sub(1)..=(me + 1).min(3) {
+            let w = smooth(soft, 0.0, at[i].0 - at[me].0) * if i == me { 1.0 } else { self.shared(&at, me, i) };
+            t += (mark[i] + (mark[i + 1] - mark[i]) * at[i].1) * w;
+            d += (c[i + 1] - c[i]).normalize_or(Vec3::NEG_Y) * w;
+            sum += w;
+        }
+        (t / sum, d.normalize_or(Vec3::NEG_Y))
+    }
+}
+
+/// Как сложена нога: считается один раз, спрашивают об этом у каждой точки.
+#[derive(Clone, Copy, Debug, Default)]
+struct Crook {
+    /// Длина каждой кости.
+    long: [f32; 4],
+    /// Единица на мерку толщины у каждой пары костей.
+    near: [[f32; 4]; 4],
+    /// Лежат ли соседние кости друг на друге: ноль, пока нога согнута не круче прямого угла. У согнутой слегка
+    /// мясо под коленом общее, и щель там выглядела бы разрезом поперёк ноги.
+    shut: [f32; 3],
+}
+
+impl Crook {
+    fn new(c: [Vec3; 5], l: &Limb) -> Crook {
+        let mut o = Crook { long: std::array::from_fn(|i| c[i].distance(c[i + 1])), ..Default::default() };
+        // 1 вытянуты в линию, 0 прямой угол, -1 сложены вдвое
+        let turn = |i: usize, j: usize| (c[i + 1] - c[i]).normalize_or_zero().dot((c[j + 1] - c[j]).normalize_or_zero());
+        let r = [l.thick, (l.thick + l.thin) * 0.6, l.thin.max(l.foot * 0.6), l.foot * 0.8];
         for i in 0..4 {
-            let (a, d) = (c[i], c[i + 1] - c[i]);
-            let t = ((p - a).dot(d) / d.length_squared().max(1e-8)).clamp(0.0, 1.0);
-            let q = (p - a - d * t).length();
-            if q < best.0 {
-                best = (q, mark[i] + (mark[i + 1] - mark[i]) * t, d.normalize_or(Vec3::NEG_Y));
+            for j in i + 1..4 {
+                // толстая короткая нога складывается на своей длине, а не на толщине
+                let r = r[i].max(r[j]).min(0.3 * o.long[i].min(o.long[j]).max(0.02));
+                // чем круче сложена, тем ближе к суставу кончается общая складка
+                o.near[i][j] = 1.0 / (r * (1.0 - 0.65 * smooth(0.0, -0.8, turn(i, j)))).max(1e-4);
             }
         }
-        (best.1, best.2)
+        o.shut = std::array::from_fn(|i| smooth(0.10, -0.45, turn(i, i + 1)));
+        o
     }
 }
 

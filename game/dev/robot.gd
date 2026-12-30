@@ -3,6 +3,7 @@ extends Node
 #   -- shots=папка [seeds=p0,1,b0] [views=side,front] [ui] [drawer=9]   кадры; b0..b3 звери, собранные мышью
 #   -- hands                                   мышь: делает ли жест то, что должен
 #   -- clip=папка build=0                      кадры сборки одного зверя подряд
+#   -- seams=папка [seeds=p0,7] [held=1]      стыки кожи крупно: суставы, корни частей, глаза, рога (dev/seams.gd)
 #   -- host | seek | join=адрес                два экземпляра: одно и то же ли у них тело
 var main: Node3D
 var args := {}
@@ -51,6 +52,11 @@ func _ready() -> void:
 		_run()
 	elif "reach" in args:
 		_reach()
+	elif "seams" in args:
+		var s: Node = load("res://dev/seams.gd").new()
+		s.main = main
+		s.args = args
+		add_child(s)
 	elif "effects" in args:
 		var fx: Node = load("res://dev/effects.gd").new()
 		fx.main = main

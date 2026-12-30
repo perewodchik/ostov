@@ -56,8 +56,8 @@ void fragment() {
 	float fres = 0.045 + 0.95 * pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 5.0);
 	vec3 shine = sky * (fres + 0.05 * brim) * (1.0 - lid);
 	ALBEDO = col;
-	ROUGHNESS = mix(0.04, 0.5, lid);
-	SPECULAR = 0.75;
+	ROUGHNESS = mix(0.04, 0.75, lid);
+	SPECULAR = mix(0.75, 0.25, lid);
 	CLEARCOAT = 1.0 - lid;
 	CLEARCOAT_ROUGHNESS = 0.02;
 	EMISSION = col * 0.10 + shine * 0.9;

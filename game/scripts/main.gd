@@ -153,6 +153,10 @@ func _process(_dt: float) -> void:
 	var busy := hud.visible and not walk.on
 	camera.covered = hud.tray.size.y + 30.0 if busy else 0.0
 	camera.roof = 84.0 if busy else 0.0
+	var who: Array[PackedVector4Array] = []
+	for v: CreatureView in views.values():
+		if v.visible: who.append(v.footing())
+	shore.trample(who)
 	net.offer(mine.body.bytes())
 	net.walk(mine.position, walk.yaw if walk.on else 0.0, walk.velocity if walk.on else Vector3.ZERO, (2 if walk.air else 1) if walk.on else 0)
 	if walk.on:

@@ -179,8 +179,12 @@ impl Lump {
         };
         let r = 0.095 * len.powf(0.75) * 0.72 * thick;
         let n = if curl.abs() > 2.0 { 11 } else { 7 };
-        let main = path(s.p, s.axis, len, curl, n);
-        let radii: Vec<f32> = (0..=n).map(|i| r * (1.0 - i as f32 / n as f32).powf(0.75) + 0.0012).collect();
+        let mut main = path(s.p, s.axis, len, curl, n);
+        // толстый рог на покатом месте вылезал бы нижним срезом: корень уходит вглубь на толщину и сужается
+        let deep = (1.5 * r - 0.10 * len).max(0.0);
+        main[0] -= s.axis * deep;
+        let mut radii: Vec<f32> = (0..=n).map(|i| r * (1.0 - i as f32 / n as f32).powf(0.75) + 0.0012).collect();
+        radii[0] *= 0.85;
         self.hard.tube(&main, &radii, s.fwd, flat, 0.0);
         for i in 0..prongs {
             // отростки: каждый следующий выше и короче
@@ -264,11 +268,11 @@ impl Lump {
             match kind {
                 0 => {
                     let w = h * 0.22 + 0.003;
-                    self.hard.tube(&[p - n0 * w * 0.8, p + n0 * h * 0.45 + back * h * 0.18, p + n0 * h * 0.82 + back * h * 0.50, p + n0 * h + back * h * 0.85], &[w, w * 0.72, w * 0.36, 0.001], back.cross(n0), 0.42, 2.0);
+                    self.hard.tube(&[p - n0 * w * 1.5, p + n0 * h * 0.45 + back * h * 0.18, p + n0 * h * 0.82 + back * h * 0.50, p + n0 * h + back * h * 0.85], &[w, w * 0.72, w * 0.36, 0.001], back.cross(n0), 0.42, 2.0);
                 }
                 1 => {
                     let w = h * 0.46;
-                    self.hard.tube(&[p - n0 * h * 0.12, p + n0 * h * 0.34 + back * h * 0.06, p + n0 * h * 0.72 + back * h * 0.16, p + n0 * h * 1.05 + back * h * 0.26], &[w * 0.62, w, w * 0.62, 0.002], back.cross(n0), 0.13, 2.0);
+                    self.hard.tube(&[p - n0 * h * 0.24, p + n0 * h * 0.34 + back * h * 0.06, p + n0 * h * 0.72 + back * h * 0.16, p + n0 * h * 1.05 + back * h * 0.26], &[w * 0.62, w, w * 0.62, 0.002], back.cross(n0), 0.13, 2.0);
                 }
                 _ => {
                     let axes = Mat3::from_cols(back.cross(n0), n0, back);
@@ -391,23 +395,22 @@ impl Lump {
         {
             let (gap, out, r) = e.gap(p);
             let hole = (gap * 0.8).max(0.15 - out).max(r - 1.9);
-            d = smax(d, -(hole.min(r - 1.0)) * e.r, 0.09 * e.r);
+            // веко заходит под поверхность глаза: лежи они вровень, край века рвался бы о глаз зубцами
+            d = smax(d, -(hole.min(r - 0.88)) * e.r, 0.09 * e.r);
         }
         d
     }
 
     /// Насколько точка принадлежит части: 0 тело, 1 она сама.
     pub fn mine(&self, body: f32, p: Vec3) -> f32 {
-        if let Some(e) = &self.eye {
-            let (_, _, r) = e.gap(p);
-            return smooth(1.75, 1.30, r);
-        }
-        if self.parts.is_empty() {
-            return 0.0;
+        // у глаза свои и веки, и бровь, и бугор под ним
+        let lids = self.eye.as_ref().map_or(0.0, |e| smooth(1.75, 1.30, (p - e.c).length() / e.r));
+        if self.parts.is_empty() || lids >= 1.0 {
+            return lids;
         }
         let own = self.parts.iter().fold(1e9, |d, q| smin(d, q.dist(p), q.k));
         // второе ухо далеко, хоть и ближе к точке, чем череп: оно не в счёт
-        smooth(0.4 * self.k, -0.3 * self.k, own - body) * smooth(1.0 * self.k + 0.004, 0.4 * self.k + 0.002, own)
+        lids.max(smooth(0.4 * self.k, -0.3 * self.k, own - body) * smooth(1.0 * self.k + 0.004, 0.4 * self.k + 0.002, own))
     }
 
     pub fn mark(&self, p: Vec3) -> Mark {
