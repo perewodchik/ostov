@@ -9,6 +9,8 @@ const PLACES: Array[Vector3] = [Vector3(0, 0, 0), Vector3(-5.2, 0, 0.4), Vector3
 const STAND_TOP := 0.42
 
 var _rock := ShaderMaterial.new()
+var _env := Environment.new()
+var _sun := DirectionalLight3D.new()
 
 
 func _ready() -> void:
@@ -24,7 +26,7 @@ func _ready() -> void:
 
 
 func _light() -> void:
-	var sun := DirectionalLight3D.new()
+	var sun := _sun
 	sun.rotation_degrees = Vector3(-27, 17, 0)
 	sun.light_color = Color(1.0, 0.87, 0.71)
 	sun.light_energy = 3.0
@@ -36,7 +38,7 @@ func _light() -> void:
 	sun.shadow_normal_bias = 1.2
 	add_child(sun)
 
-	var env := Environment.new()
+	var env := _env
 	var sky := Sky.new()
 	var m := ProceduralSkyMaterial.new()
 	m.sky_top_color = Color(0.20, 0.34, 0.50)
@@ -76,6 +78,19 @@ func _light() -> void:
 	var w := WorldEnvironment.new()
 	w.environment = env
 	add_child(w)
+
+
+## Для слабого второго компьютера: выключаем самое дорогое и рисуем в меньшем размере.
+func simple(on: bool) -> void:
+	_env.ssil_enabled = not on
+	_env.ssao_enabled = not on
+	_env.volumetric_fog_enabled = not on
+	_sun.light_angular_distance = 0.0 if on else 0.9
+	var v := get_viewport()
+	v.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if on else Viewport.SCALING_3D_MODE_BILINEAR
+	v.scaling_3d_scale = 0.6 if on else 1.0
+	v.use_taa = not on
+	v.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if on else Viewport.SCREEN_SPACE_AA_DISABLED
 
 
 ## Высота песка. Вокруг подставок ровно, дальше дюны, к морю вниз.

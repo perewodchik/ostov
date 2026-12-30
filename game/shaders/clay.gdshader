@@ -35,11 +35,14 @@ void fragment() {
 	float open = COLOR.r;
 	float crease = 1.0 - smoothstep(0.55, 0.97, open);
 	float wet = smoothstep(0.42, 0.68, fbm(rest * 2.6 + 4.0) + 0.16 * crease - 0.10 * n.y);
-	vec3 c = mix(clay, damp, wet * 0.55);
-	c = mix(c, damp * 0.75, crease * 0.65);
-	float high = smoothstep(0.0036, 0.0053, h) * (1.0 - crease);
-	c = mix(c, dry, 0.16 * high + 0.16 * smoothstep(0.35, 0.9, n.y));
-	c *= 0.90 + 0.20 * fbm(rest * 21.0);
+	vec3 c = mix(clay, damp, wet * 0.75);
+	c = mix(c, damp * 0.70, crease * 0.75);
+	// подсохшие места светлее: выступы и всё, что смотрит вверх, пятнами
+	float high = smoothstep(0.0034, 0.0056, h) * (1.0 - crease);
+	float dried = smoothstep(0.40, 0.66, fbm(rest * 3.7 + 9.0) + 0.14 * n.y) * (1.0 - wet) * (1.0 - crease);
+	c = mix(c, dry, 0.50 * dried + 0.16 * high);
+	c *= 0.84 + 0.32 * fbm(rest * 21.0);
+	c = mix(c, dry * 1.1, smoothstep(0.83, 0.92, vnoise(rest * 170.0)) * 0.35 * fine);
 	ALBEDO = c;
 	ROUGHNESS = mix(0.86, 0.50, wet) + 0.06 * high;
 	SPECULAR = 0.42;

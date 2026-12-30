@@ -29,6 +29,7 @@ func _ready() -> void:
 	hud.tone_grab.connect(func() -> void: mine.body.grab())
 	hud.tone_changed.connect(func(v: float) -> void: mine.body.set_tone(v))
 	hud.tone_release.connect(func() -> void: mine.body.release())
+	hud.simple_changed.connect(shore.simple)
 	net.joined.connect(_take_place)
 	net.left.connect(func(_why: String) -> void: _take_place(0))
 	net.body_came.connect(func(slot: int, bytes: PackedByteArray) -> void:

@@ -8,6 +8,7 @@ signal redo
 signal tone_grab
 signal tone_changed(v: float)
 signal tone_release
+signal simple_changed(on: bool)
 
 var net: Net
 var editor := Editor.new()
@@ -17,6 +18,8 @@ var _tone := HSlider.new()
 var _undo := Button.new()
 var _redo := Button.new()
 var _fps := Label.new()
+var _quality := Button.new()
+var _simple := false
 var _net_box := VBoxContainer.new()
 var _message := ""
 var _address := ""
@@ -96,14 +99,25 @@ func _ready() -> void:
 	hints.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 18)
 	hints.grow_horizontal = Control.GROW_DIRECTION_BOTH
 
+	var corner := VBoxContainer.new()
+	corner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_fps.add_theme_font_size_override("font_size", 15)
 	_fps.add_theme_color_override("font_color", Look.PAPER)
 	_fps.add_theme_color_override("font_shadow_color", Color(Look.INK, 0.8))
 	_fps.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	root.add_child(_fps)
-	_fps.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 18)
-	_fps.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_fps.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	corner.add_child(_fps)
+	_quality = _press("", func() -> void:
+		_simple = not _simple
+		simple_changed.emit(_simple)
+		_name_quality())
+	_quality.add_theme_stylebox_override("normal", Look.paper(0.80, 7.0))
+	_quality.add_theme_font_size_override("font_size", 15)
+	_name_quality()
+	corner.add_child(_quality)
+	root.add_child(corner)
+	corner.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 18)
+	corner.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	corner.grow_vertical = Control.GROW_DIRECTION_BEGIN
 
 	net.games_changed.connect(refresh_net)
 	net.players_changed.connect(refresh_net)
@@ -138,6 +152,10 @@ func _press(text: String, act: Callable) -> Button:
 	b.focus_mode = Control.FOCUS_NONE
 	b.pressed.connect(act)
 	return b
+
+
+func _name_quality() -> void:
+	_quality.text = "Графика: простая" if _simple else "Графика: полная"
 
 
 func _say(why: String) -> void:

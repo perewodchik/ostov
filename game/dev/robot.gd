@@ -193,17 +193,32 @@ func _pair() -> void:
 		await frames(1)
 	var other: int = 1 if hosting else 0
 	print(name_, ": вижу соседа, моё место ", net.slot)
+	if "pose" in args:
+		main.mine.body.start_over()
+		main.mine.body.set_tone(0.25)
+		await settle(main.mine)
+		await settle(main.views[other])
+		main.camera.snap()
+		mouse("move", on_body(5, 0.4))
+		await frames(9)
+		await save(args.pose)
+		get_tree().quit()
+		return
 	# лепим мышью, пока сосед лепит своё
 	var late: Array[int] = []
 	var before: int = came[0]
 	for round_ in 6:
 		var last: int = main.mine.body.nodes().size() - 1
-		await stroke(on_body([0, last, 3, 5, last, 1][round_]), Vector2(randf_range(-60, 60), randf_range(-70, 40)), 25)
+		await stroke(on_body([0, last, 3, 5, last, 1][round_]), Vector2(randf_range(-60, 60), randf_range(-70, 40)), int(args.get("steps", "25")))
 		if "ui" in args and round_ == 3:
 			await save(args.ui)
 	print(name_, ": пока лепил, пришло изменений соседа: ", came[0] - before)
 	await get_tree().create_timer(float(args.get("wait", "3"))).timeout
 	await settle(main.mine)
+	if other not in main.views:
+		print(name_, ": сосед ушёл раньше времени")
+		get_tree().quit(1)
+		return
 	await settle(main.views[other])
 	var bytes: PackedByteArray = main.mine.body.bytes()
 	print(name_, ": моё ", hash(bytes), "/", main.mine.body.print(), " чужое ", hash(main.views[other].body.bytes()), "/", main.views[other].body.print())
