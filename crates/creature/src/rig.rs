@@ -82,13 +82,11 @@ impl Rig {
         const SOFT: f32 = 0.16;
         let (k, t) = self.bone_at(p);
         let me = Bind::limb(n, k);
-        if t < SOFT && k > 0 {
-            me.mix(Bind::limb(n, k - 1), 0.5 - 0.5 * t / SOFT)
-        } else if t > 1.0 - SOFT && k < if self.limb.stand { 3 } else { 2 } {
-            me.mix(Bind::limb(n, k + 1), 0.5 - 0.5 * (1.0 - t) / SOFT)
-        } else {
-            me
-        }
+        let last = if self.limb.stand { 3 } else { 2 };
+        // у толстой ноги складка под коленом уходит от сустава дальше, чем у тонкой
+        let far = |t: f32| (0.5 - 0.5 * t / SOFT).max(0.0);
+        let (up, down) = (if k > 0 { far(t).max(self.lend(p, k, k - 1)) } else { 0.0 }, if k < last { far(1.0 - t).max(self.lend(p, k, k + 1)) } else { 0.0 });
+        if up > down { me.mix(Bind::limb(n, k - 1), up) } else if down > 0.0 { me.mix(Bind::limb(n, k + 1), down) } else { me }
     }
 }
 
@@ -100,6 +98,10 @@ pub struct RestLimb {
     pub hind: bool,
     /// Какая по счёту часть: у зеркальных одна и та же.
     pub piece: usize,
+    /// Бирка части: по ней ногу узнают, когда в списке всё переставили.
+    pub tag: u16,
+    /// За что держится корень, если конечность сидит не на туловище.
+    pub host: Option<Bind>,
     pub side: f32,
     pub hip: Vec3,
     pub knee: Vec3,
@@ -116,6 +118,10 @@ pub struct RestLoose {
     pub tip: Vec3,
     /// Номер своей кости части.
     pub own: usize,
+    pub tag: u16,
+    pub side: f32,
+    /// Насколько часть длинная от корня до кончика против всего своего размаха: у широкого гребня меньше единицы.
+    pub slim: f32,
     /// Собственных качаний в секунду: маленькое ухо дрожит часто, хобот качается лениво.
     pub rate: f32,
 }
@@ -149,6 +155,8 @@ impl Rest {
                     stand: r.limb.stand,
                     hind: r.limb.bend.cos() > 0.3,
                     piece: s.piece,
+                    tag: c.tags[s.piece],
+                    host: (g.pieces[s.piece].on > 0).then_some(s.bind),
                     side: if s.flip { -1.0 } else { 1.0 },
                     hip: f(r.hip),
                     knee: f(r.knee),
@@ -163,7 +171,7 @@ impl Rest {
             let Body::Lump(l) = &c.grown[s.piece].body else { return None };
             let f = |p: Vec3| crate::creature::flip(p, s.flip);
             let (root, tip) = (f(l.root()), f(l.tip()));
-            Some(RestLoose { root, tip, own: s.own.bone[0] as usize, rate: (1.35 / root.distance(tip).max(0.03).sqrt()).clamp(1.4, 5.0) })
+            Some(RestLoose { root, tip, tag: c.tags[s.piece], side: if s.flip { -1.0 } else { 1.0 }, slim: (root.distance(tip) / l.reach.max(1e-3)).clamp(0.1, 1.0), own: s.own.bone[0] as usize, rate: (1.35 / root.distance(tip).max(0.03).sqrt()).clamp(1.4, 5.0) })
         });
         let core = &g.nodes[g.chest as usize..=g.hip as usize];
         Rest {

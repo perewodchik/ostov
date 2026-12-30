@@ -51,8 +51,8 @@ func _ready() -> void:
 		_run()
 	elif "reach" in args:
 		_reach()
-	elif "cost" in args or "count" in args or "round" in args or "wall" in args or "studio" in args or "looks" in args:
-		var n: Node = load("res://dev/%s.gd" % ("cost" if "cost" in args or "count" in args else "round" if "round" in args else "wall" if "wall" in args else "studio" if "studio" in args else "looks")).new()
+	elif "plant" in args or "storm" in args or "cost" in args or "count" in args or "round" in args or "wall" in args or "studio" in args or "looks" in args:
+		var n: Node = load("res://dev/%s.gd" % ("plant" if "plant" in args else "storm" if "storm" in args else "cost" if "cost" in args or "count" in args else "round" if "round" in args else "wall" if "wall" in args else "studio" if "studio" in args else "looks")).new()
 		n.main = main
 		n.args = args
 		add_child(n)
@@ -562,6 +562,8 @@ func _bend_test() -> void:
 	var horn := await stick(21, (func() -> Vector2: return on_part(0, 0.15, 0.8, -0.3)))
 	expect(horn > 0, "рог садится на голову")
 	if horn >= 0:
+		expect(ed.part == horn, "и остаётся выбранным")
+		ed.select(horn) # ручки нужны с той стороны, по которой ходит проверка
 		h = b.handles(horn, false)
 		await stroke(on_part(horn, 1.0), on_part(horn, 1.0) + Vector2(60, -30))
 		var k := b.handles(horn, false)

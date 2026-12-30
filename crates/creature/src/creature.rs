@@ -58,6 +58,8 @@ pub struct Creature {
     /// Самые мягкие стыки: у черепов и у всего остального, м.
     jaw: f32,
     root: f32,
+    /// Щель между ногой и всем, чего она только касается, м: она шире клетки сетки, поэтому кожа там не срастётся.
+    gap: f32,
     /// Отпечатки формы туловища и каждой части вместе с её основой.
     trunk_key: u64,
     keys: Vec<u64>,
@@ -153,7 +155,7 @@ impl Creature {
 
     /// То же, но части, которые с прошлого раза не изменились, берутся готовыми.
     pub fn like(g: &Genome, cell: f32, old: Option<&Creature>) -> Creature {
-        let mut c = Creature { torso: Flesh::new(g, cell), tags: g.pieces.iter().map(|p| p.tag.0).collect(), sizes: g.pieces.iter().map(|p| p.size).collect(), grown: vec![], solids: vec![], hide: g.hide, hard: Hard::default(), hard_bind: vec![], hard_owner: vec![], jaw: 0.0, root: 0.0, trunk_key: key((format!("{:?} {}", g.nodes, g.tone), g.chest, g.hip, cell.to_bits())), keys: vec![] };
+        let mut c = Creature { torso: Flesh::new(g, cell), tags: g.pieces.iter().map(|p| p.tag.0).collect(), sizes: g.pieces.iter().map(|p| p.size).collect(), grown: vec![], solids: vec![], hide: g.hide, hard: Hard::default(), hard_bind: vec![], hard_owner: vec![], jaw: 0.0, root: 0.0, gap: 2.1 * cell, trunk_key: key((format!("{:?} {}", g.nodes, g.tone), g.chest, g.hip, cell.to_bits())), keys: vec![] };
         for p in &g.pieces {
             let host = if p.on == 0 { c.trunk_key } else { c.keys[p.on as usize - 1] };
             c.keys.push(key((format!("{:?}", Piece { on: 0, tint: [0; 3], ..*p }), host)));
@@ -395,7 +397,9 @@ impl Creature {
                 };
                 let wide = self.torso.section_at(at).1.x;
                 let clear = if dir.x > 1e-3 && piece.on == 0 { (wide * 0.52).max(l.foot * 0.36) } else if piece.on == 0 { 0.0 } else { hip.x.max(0.0) };
-                Body::Limb(Box::new(Rig::new(l, hip, clear)))
+                let mut rig = Rig::new(l, hip, clear);
+                rig.emerge(|p| self.base_dist(piece.on, p));
+                Body::Limb(Box::new(rig))
             }
             _ => {
                 let surf = |u: f32| -> Option<(Vec3, Vec3, Vec3)> {
@@ -431,6 +435,21 @@ impl Creature {
         }
     }
 
+    /// За какие из костей самой части держалась бы эта точка, будь часть одна.
+    pub fn lone(&self, o: Owner, p: Vec3) -> Option<Bind> {
+        let s = self.solids.iter().find(|s| s.piece + 1 == o.part as usize && s.flip == o.flip)?;
+        Some(self.hold(s, flip(p, s.flip)))
+    }
+
+    /// То же для точки `q` уже на правой стороне.
+    fn hold(&self, s: &Solid, q: Vec3) -> Bind {
+        match (&self.grown[s.piece].body, s.limb) {
+            (Body::Limb(r), Some(n)) => r.hold(n, q),
+            (Body::Lump(l), _) => s.loose.map_or(s.own, |k| s.own.mix(Bind::one(LOOSE + k), smooth(0.02, 0.65, l.share(q)))),
+            _ => s.own,
+        }
+    }
+
     /// Насколько точка далека от самой части `k` и докуда та меняет кожу вокруг, м.
     pub fn own(&self, k: usize, p: Vec3) -> (f32, f32) {
         let s = &self.solids[k];
@@ -454,14 +473,14 @@ impl Creature {
     /// Отпечаток всего, от чего зависит поверхность внутри шара: не поменялся, и сетку можно не считать.
     pub fn print(&self, zone: Option<(Vec3, f32)>, cell: f32, holes: &[(Vec3, f32)]) -> u64 {
         let bits = |v: Vec3| v.to_array().map(f32::to_bits);
-        let who: Vec<_> = self.solids.iter().filter(|s| zone.is_none_or(|z| s.centre.distance(z.0) < s.reach + z.1 + 4.0 * cell)).map(|s| (self.keys[s.piece], s.flip)).collect();
+        let who: Vec<_> = self.solids.iter().filter(|s| zone.is_none_or(|z| s.centre.distance(z.0) < s.reach + z.1 + 4.0 * cell + self.gap)).map(|s| (self.keys[s.piece], s.flip)).collect();
         let near = |h: &&(Vec3, f32)| zone.is_none_or(|z| h.0.distance(z.0) < h.1 + z.1);
         key((self.trunk_key, zone.map(|z| (bits(z.0), z.1.to_bits())), cell.to_bits(), who, holes.iter().filter(near).map(|h| (bits(h.0), h.1.to_bits())).collect::<Vec<_>>()))
     }
 
     /// Кто может повлиять на поверхность внутри шара.
     pub fn near(&self, c: Vec3, r: f32, cell: f32) -> Near {
-        let margin = r + 2.0 * cell;
+        let margin = r + (2.0 * cell).max(self.gap + 0.3 * cell);
         let mut solids: Vec<(u16, Vec<u16>)> = vec![];
         // ноги и всё мелкое: им важны только соседи не дальше мягкого стыка
         for (i, s) in self.solids.iter().enumerate() {
@@ -519,13 +538,8 @@ impl Creature {
                 d = smin(d, k.dist(flip(p, s.flip)), 0.16 * k.l);
             }
         }
-        // ноги срастаются с телом, но не друг с другом
         let trunk = d;
-        for (i, ids) in &near.solids {
-            if let (s, Body::Limb(r)) = self.body(*i) {
-                d = d.min(smin(trunk, r.dist(flip(p, s.flip), ids), r.root_k));
-            }
-        }
+        self.limbs(p, trunk, near, &mut |_, r, own, free, _| d = d.min(smin(trunk, own, (r.root_k * (1.0 - free)).max(0.002))));
         for (i, _) in &near.solids {
             if let (s, Body::Lump(l)) = self.body(*i) {
                 d = l.over(d, flip(p, s.flip));
@@ -537,6 +551,68 @@ impl Creature {
             }
         }
         d
+    }
+
+    /// Ноги и руки рядом с точкой. Они срастаются с телом у корня, а дальше, где только касаются его или друг друга,
+    /// между ними остаётся щель: иначе на ходу кожа тянулась бы от одной к другой.
+    /// В `take` идёт конечность, расстояние до неё с учётом щелей и насколько это место уже не корень.
+    fn limbs(&self, p: Vec3, trunk: f32, near: &Near, take: &mut dyn FnMut(u16, &Rig, f32, f32, f32)) {
+        let mut all: [(f32, u16); 16] = [(f32::MAX, 0); 16];
+        let mut n = 0;
+        for (i, ids) in &near.solids {
+            if let (s, Body::Limb(r)) = self.body(*i)
+                && n < all.len()
+            {
+                let q = flip(p, s.flip);
+                all[n] = (r.fold(q, r.dist(q, ids), self.gap), *i);
+                n += 1;
+            }
+        }
+        for (d, i) in &all[..n] {
+            let (s, Body::Limb(r)) = self.body(*i) else { unreachable!() };
+            // дальше мягкого стыка нога на кожу уже не влияет
+            if *d > trunk + 1.05 * r.root_k && *d > 0.0 {
+                continue;
+            }
+            // и далеко от тела считать корень незачем
+            if n == 1 && trunk > self.gap && trunk > d + r.root_k {
+                take(*i, r, *d, 1.0, 1.0);
+                continue;
+            }
+            let free = r.free(flip(p, s.flip));
+            // сначала щель, и только потом кожа по её сторонам становится чужой
+            let cut = smooth(0.0, 0.55, free);
+            let mut own = d.max(self.gap * cut - (1.0 - cut) - trunk);
+            for (e, j) in all[..n].iter().filter(|o| o.1 != *i) {
+                // рука на ноге срастается с ней у своего корня
+                let kin = self.kin(*i, *j);
+                let much = if kin { let (t, Body::Limb(q)) = self.body(*j) else { unreachable!() }; free.min(q.free(flip(p, t.flip))) } else { 1.0 };
+                // ноги скрестились насквозь: одна остаётся целой, другая расступается вокруг неё. Иначе щель перерезала бы обе
+                let deep = d.max(*e);
+                let cross = if deep < -0.35 * r.limb.thin {
+                    // широкие стопы рядом стоящих ног перекрываются и так: это ещё не крест
+                    let t = r.limb.thin.max(r.wide_at(flip(p, s.flip)));
+                    smooth(-0.35 * t, -0.8 * t, deep)
+                } else {
+                    0.0
+                };
+                let half = (d - e + self.gap) * 0.5;
+                let cut = if cross == 0.0 || kin { half } else { half + (if i < j { -1.0 } else { self.gap - e } - half) * cross };
+                own = own.max(cut - (1.0 - much));
+            }
+            // в паху и под мышкой, где сходятся две ноги и тело, кожа держится за тело
+            let next = all[..n].iter().filter(|o| o.1 != *i && !self.kin(*i, o.1)).map(|o| o.0 - d).fold(f32::MAX, f32::min);
+            let core = smooth(0.0, 1.2 * r.root_k, next).max(smooth(0.1 * r.root_k, 0.9 * r.root_k, trunk));
+            take(*i, r, own, free, core);
+        }
+    }
+
+    /// Держится ли одна из двух частей за другую.
+    fn kin(&self, i: u16, j: u16) -> bool {
+        let (a, b) = (&self.solids[i as usize], &self.solids[j as usize]);
+        // корень одной лежит на костях другой
+        let holds = |x: &Solid, y: &Solid| { let k = x.bind.bone[0] as i32 - y.own.bone[0] as i32; (0..4).contains(&k) };
+        holds(a, b) || holds(b, a)
     }
 
     #[doc(hidden)]
@@ -589,16 +665,24 @@ impl Creature {
             }
         }
         // точка принадлежит одной ноге, самой близкой: соседняя рядом, но не при чём
-        let leg = near
-            .solids
-            .iter()
-            .filter_map(|(i, ids)| if let (s, Body::Limb(r)) = self.body(*i) { Some((i, ids, r.dist(flip(p, s.flip), ids))) } else { None })
-            .min_by(|a, b| a.2.total_cmp(&b.2));
-        if let Some((i, ids, _)) = leg {
-            let (sol, Body::Limb(r)) = self.body(*i) else { unreachable!() };
+        let mut leg: Option<(u16, f32, f32, f32)> = None;
+        let (mut legs, mut count) = ([(0u16, 0.0f32, 0.0f32, 0.0f32); 16], 0);
+        self.limbs(p, body, near, &mut |i, _, own, free, core| {
+            if leg.is_none_or(|l| own < l.1) {
+                leg = Some((i, own, free, core));
+            }
+            legs[count] = (i, own, free, core);
+            count += 1;
+        });
+        if let Some((i, d, free, core)) = leg {
+            let (sol, Body::Limb(r)) = self.body(i) else { unreachable!() };
             let (q, m) = (flip(p, sol.flip), flip(n, sol.flip));
-            let d = r.dist(q, ids);
-            let w = smooth(0.55 * r.root_k, -0.35 * r.root_k, d - body);
+            // у корня кожа переходит плавно, а по разные стороны щели она или тут, или там
+            let grip = |k: f32, d: f32, free: f32| {
+                let soft = smooth(0.55 * k, -0.35 * k, d);
+                soft + (smooth(0.3 * self.gap, -0.3 * self.gap, d) - soft) * smooth(0.55, 1.0, free)
+            };
+            let w = grip(r.root_k, d - body, free) * core;
             if w > 0.0 {
                 let (t, bone) = r.along(q);
                 let bone = flip(bone, sol.flip);
@@ -624,10 +708,21 @@ impl Creature {
                 }
                 o.s += (self.torso.mark(self.grown[sol.piece].at) - o.s) * w;
                 o.part += (-1.0 - o.part) * w;
-                o.bind = o.bind.mix(r.hold(sol.limb.unwrap(), q), w);
                 if w > 0.5 {
                     o.owner = Owner { part: sol.piece as u8 + 1, flip: sol.flip };
                 }
+            }
+            // кости переходят шире, чем краска: иначе на взмахе ноги кожа у корня собирается в складку.
+            // Рука, которая растёт из другой руки, держится за неё, как та за тело
+            let mut under = body;
+            legs[..count].sort_unstable_by_key(|l| self.solids[l.0 as usize].piece);
+            for (j, d, free, core) in legs[..count].iter().filter(|l| l.0 == i || self.kin(l.0, i)) {
+                let (sol, Body::Limb(r)) = self.body(*j) else { unreachable!() };
+                let pull = grip(1.5 * r.root_k, d - under, *free) * core;
+                if pull > 0.0 {
+                    o.bind = o.bind.mix(self.hold(sol, flip(p, sol.flip)), pull);
+                }
+                under = under.min(*d);
             }
         }
         for (i, _) in &near.solids {
@@ -655,8 +750,7 @@ impl Creature {
                         o.belly *= 1.0 - w;
                     }
                 }
-                let own = sol.loose.map_or(sol.own, |k| sol.own.mix(Bind::one(LOOSE + k), smooth(0.02, 0.65, l.share(q))));
-                o.bind = o.bind.mix(own, w);
+                o.bind = o.bind.mix(self.hold(sol, q), w);
                 if w > 0.35 {
                     o.owner = Owner { part: sol.piece as u8 + 1, flip: sol.flip };
                 }

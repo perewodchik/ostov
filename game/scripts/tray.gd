@@ -105,7 +105,10 @@ func _part(look: int) -> void:
 	t.taken.connect(func(at: Vector2) -> void:
 		_tag.visible = false
 		taken.emit(look, t, at))
-	t.hovered.connect(func(on: bool) -> void: tag(t.title if on else "", t))
+	# почему деталь не берётся, видно сразу, а не после десятой попытки
+	t.hovered.connect(func(on: bool) -> void:
+		var full := "Уже шесть пар рук и ног, больше не поместится" if Sculptor.design_group(look) in [4, 5] and body.parts() < 48 else "Уже 48 деталей, больше не поместится"
+		tag("" if not on else full if t.off else t.title, t))
 	_sync.append(func() -> void: t.off = not body.room_for(look))
 	_row.add_child(t)
 

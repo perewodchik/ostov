@@ -44,6 +44,8 @@ enum Job {
 /// Готовое тело или `None`, если работу бросили.
 struct Done {
     whole: bool,
+    /// Номер заказа на всё тело.
+    id: u64,
     layer: Option<Layer>,
 }
 
@@ -62,13 +64,17 @@ fn worker(jobs: Receiver<Job>, done: Sender<Done>, wanted: Arc<AtomicU64>) {
     while let Ok(job) = jobs.recv() {
         // если накопилось, берём самое свежее
         let job = jobs.try_iter().last().unwrap_or(job);
+        let t = std::time::Instant::now();
         let d = pool(matches!(job, Job::Whole(..))).install(|| match job {
             Job::Whole(g, draft, id) => {
                 let stop = || wanted.load(Ordering::Relaxed) != id;
-                Done { whole: true, layer: Layer::whole(&g, draft, &mut cache[usize::from(draft)], &stop) }
+                Done { whole: true, id, layer: Layer::whole(&g, draft, &mut cache[usize::from(draft)], &stop) }
             }
-            Job::Some(g, tags, per) => Done { whole: false, layer: Layer::some(&g, &tags, per, creature::mesh::NEVER) },
+            Job::Some(g, tags, per) => Done { whole: false, id: 0, layer: Layer::some(&g, &tags, per, creature::mesh::NEVER) },
         });
+        if std::env::var_os("OSTOV_JOBS").is_some() {
+            godot_print!(">> работа целиком={} готово={} за {:.0} мс, в начале {:?}", d.whole, d.layer.is_some(), t.elapsed().as_secs_f32() * 1e3, t);
+        }
         if done.send(d).is_err() {
             return;
         }
@@ -101,6 +107,8 @@ struct Carry {
     /// Обычно с парой на другой стороне или ровно посередине.
     pairs: bool,
     now: Option<usize>,
+    /// На левой ли стороне её сейчас держат: после посадки ручки должны быть там же.
+    left: bool,
 }
 
 /// Тело, которое сейчас показано: по нему ходят кости, ручки и мышь.
@@ -144,6 +152,10 @@ struct Sculptor {
     wet_paint: Cell<bool>,
     walker: Walker,
     carry: Option<Carry>,
+    /// За эту часть взялись: она заранее живёт отдельным слоем, чтобы с первого же движения не тянуть кожу тела.
+    held: u16,
+    /// Насколько кожа туловища растянута против той формы, для которой её строили.
+    strain: f32,
     gaze: Vec2,
     /// Форма тела в начале жеста.
     start: RefCell<Option<Shown>>,
@@ -165,7 +177,7 @@ impl IRefCounted for Sculptor {
         let now = Shown::new(studio.genome(), None);
         Sculptor {
             studio, whole_jobs, some_jobs, done, wanted, building: None, busy_some: false, layers: [None, None], coming: [None, None], holds: [vec![], vec![]], dirty: vec![],
-            now, frozen: true, quiet: 1.0, wet_paint: Cell::new(true), walker: Walker::new(Rest::default()), carry: None, gaze: Vec2::ZERO, start: RefCell::new(None),
+            now, frozen: true, quiet: 1.0, wet_paint: Cell::new(true), walker: Walker::new(Rest::default()), carry: None, held: 0, strain: 0.0, gaze: Vec2::ZERO, start: RefCell::new(None),
         }
     }
 }
@@ -193,16 +205,29 @@ impl Sculptor {
         self.quiet = 0.0;
         // то, что строилось для прежнего тела, больше не нужно
         let want = self.carry.as_ref().map_or(self.studio.genome(), |c| &c.bare);
-        if self.building.as_ref().is_some_and(|(g, _)| !g.same_shape(want)) {
+        // а если кожа уже сильно растянута, сгодится и то, что было мгновение назад
+        if !self.stretched() && self.building.as_ref().is_some_and(|(g, _)| !g.same_shape(want)) {
             self.wanted.fetch_add(1, Ordering::Relaxed);
+            self.building = None;
         }
         self.settle();
+    }
+
+    /// Тянут так далеко, что прежняя сетка не годится, хотя рука ещё не остановилась.
+    fn stretched(&self) -> bool {
+        self.strain > 1.0 && self.studio.busy() && !self.frozen
     }
 
     /// Зверя подменили целиком: гнуть старую сетку под нового незачем.
     fn swapped(&mut self) {
         self.frozen = self.layers[0].is_some();
+        // что уже построено или строится для прежнего зверя, новому не надевают
+        self.coming = [None, None];
         self.changed();
+        if self.frozen {
+            self.wanted.fetch_add(1, Ordering::Relaxed);
+            self.building = None;
+        }
     }
 
     /// Приводит показ к нынешнему описанию.
@@ -218,7 +243,7 @@ impl Sculptor {
         if let Some(b) = &self.layers[0] {
             for (i, p) in g.pieces.iter().enumerate() {
                 let with = p.on > 0 && self.dirty.contains(&g.pieces[p.on as usize - 1].tag.0);
-                if with || g.changed(i, &b.genome) != Change::Same {
+                if with || p.tag.0 == self.held || g.changed(i, &b.genome) != Change::Same {
                     self.dirty.push(p.tag.0);
                 }
             }
@@ -233,8 +258,9 @@ impl Sculptor {
         self.walker.adopt(Rest { kilos, ..Rest::new(g, &self.now.shape) });
         let (now, dirty) = (&self.now, &self.dirty);
         let apart = self.layers[1].as_ref().map_or(&[][..], |l| &l.tags);
-        self.holds[0] = self.layers[0].as_ref().map_or(vec![], |l| now.shape.fit(&now.frames, &l.frames, &|t| dirty.contains(&t) && apart.contains(&t)));
-        self.holds[1] = self.layers[1].as_ref().map_or(vec![], |l| now.shape.fit(&now.frames, &l.frames, &|t| !dirty.contains(&t)));
+        self.holds[0] = self.layers[0].as_ref().map_or(vec![], |l| now.shape.fit(&now.frames, &l.frames, true, &|t| dirty.contains(&t) && apart.contains(&t)));
+        self.strain = self.layers[0].as_ref().map_or(0.0, |l| Creature::strain(&self.holds[0], &l.frames));
+        self.holds[1] = self.layers[1].as_ref().map_or(vec![], |l| now.shape.fit(&now.frames, &l.frames, false, &|t| !dirty.contains(&t)));
     }
 
     fn order_whole(&mut self) {
@@ -248,13 +274,13 @@ impl Sculptor {
             return;
         }
         // впервые или подменили: сначала быстрая сетка, потом точная
-        let draft = self.frozen && !old.is_some_and(|b| b.draft && b.genome.same_shape(g));
-        if self.building.as_ref().is_some_and(|b| b.1 == draft && b.0.same_shape(g)) || self.coming[0].is_some() {
+        let draft = (self.frozen || self.stretched() && self.strain > 2.5) && !old.is_some_and(|b| b.draft && b.genome.same_shape(g));
+        if self.building.as_ref().is_some_and(|b| b.1 == draft && b.0.same_shape(g)) || self.coming[0].is_some() || self.stretched() && self.building.is_some() {
             return;
         }
         // длину меха видно только на новом мехе, поэтому её не откладываем
         let coat = old.is_some_and(|b| b.genome.nodes == g.nodes && b.genome.pieces == g.pieces);
-        let wait = if self.carry.is_some() && self.layers[1].is_none() { f32::MAX } else if self.frozen || self.carry.is_some() { 0.0 } else if self.studio.busy() && !coat { HELD } else { LET };
+        let wait = if self.frozen { 0.0 } else if self.carry.is_some() { if self.layers[1].is_none() { f32::MAX } else { 0.0 } } else if self.studio.busy() && !coat && !self.stretched() { HELD } else if self.stretched() { 0.0 } else { LET };
         if self.quiet < wait {
             return;
         }
@@ -304,9 +330,9 @@ impl Sculptor {
             let hold = if family.is_empty() { &self.holds[k] } else {
                 let (dirty, apart) = (&self.dirty, self.layers[1].as_ref().map_or(&[][..], |l| &l.tags));
                 own = if k == 0 {
-                    self.now.shape.fit(&self.now.frames, &l.frames, &|t| family.contains(&t) || dirty.contains(&t) && apart.contains(&t))
+                    self.now.shape.fit(&self.now.frames, &l.frames, true, &|t| family.contains(&t) || dirty.contains(&t) && apart.contains(&t))
                 } else {
-                    self.now.shape.fit(&self.now.frames, &l.frames, &|t| family.contains(&t) || !dirty.contains(&t))
+                    self.now.shape.fit(&self.now.frames, &l.frames, false, &|t| family.contains(&t) || !dirty.contains(&t))
                 };
                 &own
             };
@@ -395,7 +421,7 @@ impl Sculptor {
         });
         let shape = Creature::like(&bare, SHAPE, Some(&self.now.shape));
         let from = from.filter(|_| !copy);
-        self.carry = Some(Carry { piece, from, bare, shape, back, family, sample, grown: 1.0, pairs: new && !copy || piece.twin || piece.dir.x.abs() < 1e-3, now: from });
+        self.carry = Some(Carry { piece, from, bare, shape, back, family, sample, grown: 1.0, pairs: new && !copy || piece.twin || piece.dir.x.abs() < 1e-3, now: from, left: false });
         self.quiet = 0.0;
         self.settle();
     }
@@ -598,6 +624,79 @@ impl Sculptor {
         [&l.skin, &l.hard].into_iter().flat_map(|n| n.index.iter().map(|i| *i as usize).filter(|i| n.whose[*i].tag > 0).map(|i| n.pos[i].dot(d))).fold(eyes, f32::max)
     }
 
+    /// Цела ли показанная сетка: всё ли считается, нет ли растянутых треугольников и оторванных частей.
+    /// Пусто, если цела, иначе слово о худшем. Только для проверок: перебирает все точки.
+    #[func]
+    fn health(&self) -> GString {
+        let mut worst = (0.0f32, String::new());
+        let mut blame = |much: f32, what: String| {
+            if much > worst.0 {
+                worst = (much, what);
+            }
+        };
+        for (k, l) in self.layers.iter().enumerate() {
+            let k0 = k;
+            let Some(l) = l else { continue };
+            if self.holds[k].is_empty() {
+                continue;
+            }
+            let bones = posed(&self.holds[k], self.bones());
+            for (name, n) in [("кожа", &l.skin), ("рог", &l.hard)] {
+                let at: Vec<Vec3> = n.pos.iter().zip(&n.bind).map(|(p, b)| moved(&bones, b, *p)).collect();
+                for t in n.index.chunks(3) {
+                    let [a, b, c] = [0, 1, 2].map(|i| t[i] as usize);
+                    let long = at[a].distance(at[b]).max(at[b].distance(at[c])).max(at[c].distance(at[a]));
+                    // край убранной части затягивает дыру под собой, это не разрыв
+                    let shut = [a, b, c].iter().any(|i| (0..4).any(|k| n.bind[*i].share[k] > 0.0 && self.holds[k0].get(n.bind[*i].bone[k] as usize).is_some_and(Hold::shut)));
+                    let much = if shut { 0.45 } else { 0.10 };
+                    let was = n.pos[a].distance(n.pos[b]).max(n.pos[b].distance(n.pos[c])).max(n.pos[c].distance(n.pos[a]));
+                    if !long.is_finite() {
+                        blame(1e9, format!("{name} слоя {k}: не число, часть {}", n.whose[a].tag));
+                    } else if long > if [a, b, c].iter().all(|i| n.whose[*i].tag == 0) { was * 12.0 } else { 0.0 } && long > much + was * 4.0 {
+                        blame(long, format!("{name} слоя {k}: треугольник {long:.2} м вместо {was:.3}, {} | {}", kinds(&n.whose, &n.bind, [a, b, c]), [a, b, c].map(|i| format!("{}{} {:?} {:.2?}", n.whose[i].tag, if n.whose[i].flip { "л" } else { "" }, n.pos[i].to_array(), &n.bind[i])).join(" ; ")));
+                    }
+                }
+                // конечность не дальше от своего корня, чем её длина
+                for s in &self.now.shape.solids {
+                    let Some(limb) = s.limb else { continue };
+                    let tag = self.now.shape.tags[s.piece];
+                    let r = &self.walker.rest.limbs[limb];
+                    let long = r.hip.distance(r.knee) + r.knee.distance(r.ankle) + r.ankle.distance(r.ball).max(0.0) + r.ball.distance(r.toe);
+                    let hip = self.bones()[creature::rig::LIMB + limb * creature::rig::PER_LIMB].transform_point3(r.hip);
+                    let far = at.iter().zip(&n.whose).zip(&n.bind).filter(|((_, w), b)| w.tag == tag && w.flip == s.flip && !self.holds[k0].get(b.bone[0] as usize).is_some_and(Hold::shut)).map(|((p, _), _)| p.distance(hip)).fold(0.0, f32::max);
+                    if far > long * 1.35 + 0.18 {
+                        let i = (0..at.len()).filter(|i| n.whose[*i].tag == tag && n.whose[*i].flip == s.flip).max_by(|a, b| at[*a].distance(hip).total_cmp(&at[*b].distance(hip))).unwrap();
+                        blame(far, format!("{name} слоя {k}: конечность {tag} ушла на {far:.2} м при длине {long:.2}, стоит {} на {:?} бедро {:.2?} точка {:.2?} была {:.2?} {:?} мера {:?} номер {limb}, бирки {:?}", r.stand, r.host, hip.to_array(), at[i].to_array(), n.pos[i].to_array(), n.bind[i], self.holds[k][n.bind[i].bone[0] as usize], self.now.shape.solids.iter().map(|s| (self.now.shape.tags[s.piece], s.flip, s.limb)).collect::<Vec<_>>()));
+                    }
+                }
+            }
+        }
+        for (i, b) in self.bones().iter().enumerate() {
+            if !b.is_finite() {
+                blame(1e9, format!("кость {i}: не число"));
+            }
+        }
+        if worst.0 > 0.0 {
+            if worst.1.contains("нога") {
+                for s in &self.now.shape.solids {
+                    let (Some(n), creature::creature::Body::Limb(r)) = (s.limb, &self.now.shape.grown[s.piece].body) else { continue };
+                    if worst.1.contains(&format!("нога{n}.")) {
+                        let h: Vec<_> = (0..4).map(|k| { let b = self.bones()[creature::rig::LIMB + n * 4 + k]; b.transform_point3([r.hip, r.knee, r.ankle, r.ball][k] * Vec3::new(if s.flip { -1.0 } else { 1.0 }, 1.0, 1.0)).to_array() }).collect();
+                        worst.1 += &format!(" <нога{n} бирка {} толщина {:.2} {:.2} стопа {:.2}: {:.2?} сейчас {h:.2?}>", self.now.shape.tags[s.piece], r.limb.thick, r.limb.thin, r.limb.foot, [r.hip, r.knee, r.ankle, r.ball, r.toe].map(|p| p.to_array()));
+                    }
+                }
+            }
+            if worst.1.contains("мелочь") {
+                for (k, l) in self.walker.rest.loose.iter().enumerate() {
+                    let (o, b) = (self.bones()[l.own], self.bones()[creature::rig::LOOSE + k]);
+                    worst.1 += &format!(" <{} {} корень {:.2?} кончик {:.2?} стройность {:.2}: своя {:.2?} мягкая {:.2?}>", l.tag, l.side, l.root.to_array(), l.tip.to_array(), l.slim, o.transform_point3(l.tip).to_array(), b.transform_point3(l.tip).to_array());
+                }
+            }
+            worst.1 += &format!(" [грязные {:?}, слой 1 {:?}, тот же {}, тянет {:.2}, жду {} {} {}, замер {}, рука {}]", self.dirty, self.layers[1].as_ref().map(|l| l.tags.clone()), self.layers[1].as_ref().is_some_and(|l| l.genome == *self.studio.genome()), self.strain, self.busy_some, self.building.is_some(), self.studio.busy(), self.frozen, self.carry.is_some());
+        }
+        GString::from(worst.1.as_str())
+    }
+
     /// Докуда всё тело тянется в сторону `way`, в осях зверя.
     #[func]
     fn span_to(&self, way: Vector3) -> f32 {
@@ -628,6 +727,16 @@ impl Sculptor {
         self.studio.genome().room_for(look as u8)
     }
 
+    /// Взялись за часть `i` или отпустили её, если меньше нуля.
+    #[func]
+    fn hold(&mut self, i: i64) {
+        let tag = self.studio.genome().pieces.get(i as usize).filter(|_| i >= 0).map_or(0, |p| p.tag.0);
+        if tag != self.held {
+            self.held = tag;
+            self.settle();
+        }
+    }
+
     /// Берёт с лотка новую часть.
     #[func]
     fn carry_new(&mut self, look: i64) {
@@ -652,6 +761,9 @@ impl Sculptor {
     /// Несёт часть к месту под лучом. `other`: наоборот, с парой или без. Правда, если она на теле.
     #[func]
     fn carry_to(&mut self, from: Vector3, dir: Vector3, other: bool) -> bool {
+        if self.frozen {
+            return false;
+        }
         let Some(mut c) = self.carry.take() else { return false };
         let both = c.pairs != other;
         let (o, d) = (inn(from), inn(dir).normalize_or(Vec3::Z));
@@ -664,6 +776,7 @@ impl Sculptor {
         let next = match hit {
             None => c.bare.clone(),
             Some(h) => {
+                c.left = h.rest.x < 0.0;
                 let mut s: Spot = c.shape.spot(&c.bare, h.rest, self.owner_in(&c.bare, h.whose), both);
                 // рот у переднего конца тела садится ровно на него и смотрит вперёд
                 if both && s.on == 0 && s.u < 0.9 && Self::design_group(c.piece.look as i64) == 1 {
@@ -710,6 +823,12 @@ impl Sculptor {
             self.walker.poke(0.5);
         }
         now.map_or(-1, |n| n as i64)
+    }
+
+    /// На левой ли стороне сейчас часть, которую несут.
+    #[func]
+    fn carry_left(&self) -> bool {
+        self.carry.as_ref().is_some_and(|c| c.left)
     }
 
     #[func]
@@ -1031,9 +1150,19 @@ impl Sculptor {
         self.quiet += dt;
         while let Ok(d) = self.done.try_recv() {
             if d.whole {
-                self.building = None;
+                // брошенная работа отчитывается уже после того, как заказана новая: та ещё идёт,
+                // и заказать её второй раз значит бросить и её, и так без конца
+                if d.id == self.wanted.load(Ordering::Relaxed) {
+                    self.building = None;
+                } else if self.frozen {
+                    // тело прежнего зверя новому не подойдёт
+                    continue;
+                }
             } else {
                 self.busy_some = false;
+                if self.frozen {
+                    continue;
+                }
             }
             if let Some(l) = d.layer {
                 self.coming[usize::from(!d.whole)] = Some(Arc::new(l));
@@ -1050,10 +1179,13 @@ impl Sculptor {
         // изменившиеся части важнее: на них сейчас смотрят
         for k in [1, 0] {
             let Some(l) = &self.coming[k] else { continue };
-            let (next, left) = {
+            let (next, left, first) = {
                 let mut r = l.ready.lock().unwrap();
-                (r.pop(), r.len())
+                let all = r.len();
+                (r.pop(), r.len(), all == l.lots)
             };
+            // начало нового слоя: недонесённые куски прежнего больше не нужны
+            d.set("first", first);
             d.set("layer", k as i64);
             d.set("last", left == 0);
             d.set("box", Aabb::from_position_end(out(l.lo), out(l.hi)));
@@ -1202,13 +1334,19 @@ impl Sculptor {
         PackedFloat32Array::from(v.as_slice())
     }
 
+    /// Зверя только что подменили, а нового тела ещё нет: лепить пока не на чем.
+    #[func]
+    fn waking(&self) -> bool {
+        self.frozen
+    }
+
     /// Показана ли точная сетка нынешнего тела, а не черновик.
     #[func]
     fn settled(&self) -> bool {
         !self.frozen
             && self.building.is_none()
             && self.coming.iter().all(Option::is_none)
-            && self.layers[1].is_none()
+            && (self.layers[1].is_none() || self.held != 0 && self.carry.is_none() && self.layers[0].as_ref().is_some_and(|l| l.genome.same_shape(self.studio.genome())))
             && self.layers[0].as_ref().is_some_and(|b| !b.draft && b.genome.same_shape(self.studio.genome()))
     }
 
@@ -1254,4 +1392,21 @@ fn coat_range(c: Cover, k: i64) -> (f32, f32) {
         (2, _) => (0.0, 1.0),
         _ => (0.0, 0.20),
     }
+}
+
+/// Что с чем срослось: для проверки сетки.
+fn kinds(who: &[Whose], bind: &[Bind], t: [usize; 3]) -> String {
+    use creature::rig::{LIMB, LOOSE, PER_LIMB};
+    let mut all: Vec<String> = t.iter().map(|i| {
+        let b = bind[*i].bone[0] as usize;
+        match b {
+            0..LIMB => "тело".into(),
+            LIMB..LOOSE => format!("нога{}.{}", (b - LIMB) / PER_LIMB, (b - LIMB) % PER_LIMB),
+            _ => "мелочь".into(),
+        }
+    }).collect();
+    all.sort();
+    all.dedup();
+    let one = who[t[0]] == who[t[1]] && who[t[1]] == who[t[2]];
+    format!("{}{}", all.join("+"), if one { "" } else { " чужие" })
 }

@@ -31,6 +31,7 @@ var _off := Vector2.ZERO # от мыши до корня части, если в
 var _look := -1 # что несут с лотка
 var _tile: Tile
 var _sticky := false # взяли щелчком: кнопка отпущена, часть всё ещё в руке
+var _late := false # отпустили раньше, чем появилось тело
 var _landed := false
 var _limb := -1
 var _swing := 0.0
@@ -160,7 +161,7 @@ func take(look: int, tile: Tile, at: Vector2) -> void:
 
 ## Пока часть с лотка в руке, мышь слушаем раньше всех остальных: она начала путь над лотком.
 func _input(e: InputEvent) -> void:
-	if _look < 0 or mode not in [CARRY, END] or not e is InputEventMouse:
+	if _late or _look < 0 or mode not in [CARRY, END] or not e is InputEventMouse:
 		return
 	_mouse = e.position
 	if e is InputEventMouseButton:
@@ -235,6 +236,9 @@ func _button(e: InputEventMouseButton) -> void:
 ## Что под мышью: ручка выбранной части, позвонок, часть или кожа.
 func _point() -> void:
 	_grip = ""
+	if body().waking():
+		_hit = {}
+		return
 	var r := _ray(_mouse)
 	_hit = body().pick(r[0], r[1])
 	var best := NEAR
@@ -380,7 +384,13 @@ func _release() -> void:
 
 func _drop() -> void:
 	var b := body()
+	if b.waking():
+		# нового тела ещё нет: деталь подождёт его там, где её отпустили
+		_late = true
+		return
+	_late = false
 	var got := -1
+	var left := false
 	if mode == END:
 		if _limb >= 0:
 			got = _limb
@@ -393,14 +403,15 @@ func _drop() -> void:
 			b.carry_to(Vector3(0, 90, 0), Vector3.UP, false)
 		else:
 			_carry()
+		left = b.carry_left()
 		got = b.carry_end()
 	mode = IDLE
 	_look = -1
 	if _tile:
 		_tile.gone = false
 		_tile = null
-	select(got)
-	if got >= 0:
+	select(got, left)
+	if got >= 0 and _handles:
 		view.pop(_handles.at)
 		_glance_at = _handles.at
 		_glance = 1.1
@@ -412,6 +423,7 @@ func _drop() -> void:
 
 ## Всё бросить: часть возвращается, откуда взяли.
 func let_go() -> void:
+	_late = false
 	if busy():
 		body().revert()
 	mode = IDLE
@@ -425,8 +437,8 @@ func let_go() -> void:
 
 
 func throw_away() -> void:
-	if part >= 0 and not busy():
-		_puff(screen(_handles.at), false)
+	if part >= 0 and not busy() and not body().waking():
+		if _handles: _puff(screen(_handles.at), false)
 		body().remove_part(part)
 		select(-1)
 		used.emit()
@@ -555,7 +567,9 @@ func _process(dt: float) -> void:
 			_wheel_quiet = 0.01
 			_end_wheel()
 	skeleton = Input.is_physical_key_pressed(KEY_X) and get_viewport().gui_get_focus_owner() is not LineEdit
-	if busy():
+	if _late:
+		_drop()
+	elif busy():
 		_drag()
 	elif mode == IDLE and _wheel_quiet <= 0.0:
 		if get_viewport().gui_get_hovered_control() == self:
@@ -563,6 +577,9 @@ func _process(dt: float) -> void:
 		else:
 			_hit = {}
 			_grip = ""
+	# мышь уже на ручке или кнопка нажата: часть готовится двигаться, пока рука ещё не пошла
+	var ready_ := part if mode in [TIP, RING, JOINT] or mode == IDLE and _grip and not _grip.begins_with("node") else int(_hit.get("part", -1)) if mode == PRESS else -1
+	body().hold(ready_)
 	if part >= 0 and mode != CARRY:
 		_handles = body().handles(part, part_flip)
 		if _handles.is_empty():

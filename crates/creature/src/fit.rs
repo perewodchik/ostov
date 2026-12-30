@@ -38,6 +38,11 @@ impl Default for Hold {
 }
 
 impl Hold {
+    /// Кости больше нет на экране: всё, что за неё держалось, собрано в точку.
+    pub fn shut(&self) -> bool {
+        self.map.matrix3.x_axis.length_squared() < 1e-6
+    }
+
     /// Готовая кость в позе `bones`.
     pub fn pose(&self, bones: &[Affine3A]) -> Affine3A {
         if self.to.share[0] > 0.999 {
@@ -85,6 +90,20 @@ impl Creature {
         Affine3A::from_mat3_translation(Mat3::from_cols(Vec3::X * size.x, fwd.cross(Vec3::X) * size.y, fwd * seg), c)
     }
 
+    /// Как сильно хребет тянет кожу между соседними позвонками: метров на метр. Около единицы картинка уже плывёт.
+    pub fn strain(hold: &[Hold], old: &Frames) -> f32 {
+        let mut most = 0.0f32;
+        for i in 0..old.spine.len().saturating_sub(1) {
+            let (a, b) = (old.spine[i], old.spine[i + 1]);
+            for e in [Vec3::X, Vec3::Y, Vec3::NEG_Y] {
+                let q = (a.transform_point3(e) + b.transform_point3(e)) * 0.5;
+                let way = a.translation.distance(b.translation).max(0.03);
+                most = most.max(hold[i].map.transform_point3(q).distance(hold[i + 1].map.transform_point3(q)) / way);
+            }
+        }
+        most
+    }
+
     pub fn frames(&self) -> Frames {
         let last = self.torso.last_node();
         let node = |s: f32| self.torso.node_at(s);
@@ -103,7 +122,9 @@ impl Creature {
                         let bone = |a: Vec3, b: Vec3, wide: f32| {
                             let y = (b - a).normalize_or(Vec3::NEG_Y);
                             let z = (hinge - y * hinge.dot(y)).normalize_or(y.any_orthonormal_vector());
-                            Affine3A::from_mat3_translation(Mat3::from_cols(y.cross(z) * wide, y * a.distance(b).max(0.01), z * wide), a)
+                            // у короткой кости кожа торчит далеко за её концы: по длине её тянет не больше, чем по толщине
+                            let long = (a.distance_squared(b) + 0.5 * wide * wide).sqrt();
+                            Affine3A::from_mat3_translation(Mat3::from_cols(y.cross(z) * wide, y * long, z * wide), (a + b) * 0.5)
                         };
                         let l = &r.limb;
                         let shin = (l.thick + 2.0 * l.thin) / 3.0;
@@ -140,7 +161,9 @@ impl Creature {
 
     /// Надевает сетку тела с рамками `old` на это тело. `hide`: части, которые сейчас рисует кто-то другой;
     /// они и те, кого больше нет, собираются в точку на своём прежнем месте.
-    pub fn fit(&self, now: &Frames, old: &Frames, hide: &dyn Fn(u16) -> bool) -> Vec<Hold> {
+    /// `sewn`: части срослись с телом. Если такую переставили далеко, кожа между ними порвалась бы через весь экран,
+    /// поэтому она прячется, пока не построится на новом месте.
+    pub fn fit(&self, now: &Frames, old: &Frames, sewn: bool, hide: &dyn Fn(u16) -> bool) -> Vec<Hold> {
         let mut out = vec![Hold::default(); BONES];
         let same = old.spine.len() == now.spine.len();
         for (i, f) in old.spine.iter().enumerate() {
@@ -151,6 +174,23 @@ impl Creature {
         out[HEAD] = Hold { to: Bind::one(HEAD), map: out[0].map };
         for p in &old.parts {
             let new = now.parts.iter().find(|n| n.tag == p.tag && n.flip == p.flip && n.bones.len() == p.bones.len() && !hide(p.tag));
+            let carried = |out: &[Hold], at: Vec3| {
+                let (mut q, mut w) = (Vec3::ZERO, 0.0);
+                for i in (0..4).filter(|i| p.root.share[*i] > 0.0) {
+                    q += out[p.root.bone[i] as usize].map.transform_point3(at) * p.root.share[i];
+                    w += p.root.share[i];
+                }
+                q / w.max(1e-6)
+            };
+            // корень уехал или часть сильно выросла: кожа вокруг неё порвалась бы
+            let torn = |n: &&Part| {
+                let most = if p.bones.len() > 1 { 0.10 } else { 0.06 };
+                let map = n.bones[0] * p.bones[0].inverse();
+                let m = p.bones[0].matrix3;
+                carried(&out, p.seat).distance(n.seat) > most
+                    || [m.x_axis, -m.x_axis, m.z_axis, -m.z_axis].into_iter().any(|e| { let q = p.seat + Vec3::from(e); map.transform_point3(q).distance(carried(&out, q)) > most })
+            };
+            let new = new.filter(|n| !sewn || !torn(n));
             let mut set = |k: usize, h: Hold| out[p.first + k] = h;
             if let Some(n) = new {
                 for (k, (a, b)) in p.bones.iter().zip(&n.bones).enumerate() {

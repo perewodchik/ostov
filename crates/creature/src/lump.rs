@@ -346,7 +346,9 @@ impl Lump {
     /// 0 у корня, 1 у кончика.
     pub fn share(&self, p: Vec3) -> f32 {
         let (a, b) = (self.root(), self.tip());
-        ((p - a).dot(b - a) / a.distance_squared(b).max(1e-6)).clamp(0.0, 1.0)
+        // у широкого и низкого гребня корень и кончик почти в одной точке: доля всё равно набирается плавно
+        let long = a.distance(b);
+        ((p - a).dot(b - a) / (long * long.max(0.6 * self.reach)).max(1e-6)).clamp(0.0, 1.0)
     }
 
     pub fn along(&self, p: Vec3) -> f32 {
