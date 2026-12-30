@@ -50,12 +50,12 @@ jobs:
         run: |
           curl -fsSL --retry 5 -o godot.zip "$RELEASES/$GODOT/Godot_v${GODOT}_win64.exe.zip"
           curl -fsSL --retry 5 -o templates.zip "$RELEASES/$GODOT/Godot_v${GODOT}_export_templates.tpz"
-          unzip -q godot.zip -d godot
+          7z x -y -ogodot godot.zip > /dev/null
           mv "godot/Godot_v${GODOT}_win64.exe" godot/godot.exe
           mv "godot/Godot_v${GODOT}_win64_console.exe" godot/godot_console.exe
-          t="$APPDATA/Godot/export_templates/4.8.stable"
+          t="$(cygpath -m "$APPDATA")/Godot/export_templates/4.8.stable"
           mkdir -p "$t"
-          unzip -q -j templates.zip 'templates/windows_release_x86_64*' 'templates/windows_debug_x86_64*' templates/version.txt -d "$t"
+          7z e -y -o"$t" templates.zip 'templates/windows_release_x86_64*' 'templates/windows_debug_x86_64*' templates/version.txt > /dev/null
           rm templates.zip
           ./godot/godot_console.exe --headless --path game --import
 

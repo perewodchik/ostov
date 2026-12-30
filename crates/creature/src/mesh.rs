@@ -170,6 +170,7 @@ impl Mesh {
                 out
             })
             .collect();
+        m.drop_crumbs();
         // Подтягиваем точки к настоящей поверхности и берём нормаль оттуда же.
         let e = cell * 0.6;
         let done: Vec<(Vec3, Vec3, f32)> = m
@@ -208,8 +209,8 @@ impl Mesh {
         e.chunk_by(|a, b| a == b).filter(|c| c.len() % 2 != 0).count()
     }
 
-    /// Сколько отдельных кусков в сетке. У живого тела ровно один.
-    pub fn pieces(&self) -> usize {
+    /// Для каждой точки номер куска, которому она принадлежит.
+    fn islands(&self) -> Vec<u32> {
         fn root(up: &mut [u32], mut i: u32) -> u32 {
             while up[i as usize] != i {
                 up[i as usize] = up[up[i as usize] as usize];
@@ -224,7 +225,38 @@ impl Mesh {
                 up[a as usize] = b;
             }
         }
-        (0..up.len() as u32).filter(|i| up[*i as usize] == *i).count()
+        (0..up.len() as u32).map(|i| root(&mut up, i)).collect()
+    }
+
+    /// В тесной складке иногда остаётся капля в одну-две ячейки. Настоящий оторванный
+    /// кусок больше, его эта уборка не прячет: на нём упадёт проверка.
+    fn drop_crumbs(&mut self) {
+        let island = self.islands();
+        let mut size = vec![0u32; island.len()];
+        for i in &island {
+            size[*i as usize] += 1;
+        }
+        let keep: Vec<bool> = island.iter().map(|i| size[*i as usize] > 48).collect();
+        if keep.iter().all(|k| *k) {
+            return;
+        }
+        let mut to = vec![0; keep.len()];
+        let mut n = 0;
+        for (i, k) in keep.iter().enumerate() {
+            to[i] = n;
+            n += u32::from(*k);
+        }
+        let mut k = keep.iter();
+        self.pos.retain(|_| *k.next().unwrap());
+        self.index.retain(|i| keep[*i as usize]);
+        for i in &mut self.index {
+            *i = to[*i as usize];
+        }
+    }
+
+    /// Сколько отдельных кусков в сетке. У живого тела ровно один.
+    pub fn pieces(&self) -> usize {
+        self.islands().iter().enumerate().filter(|(i, r)| *i as u32 == **r).count()
     }
 
     /// Объём в кубометрах.
