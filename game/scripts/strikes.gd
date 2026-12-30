@@ -116,7 +116,7 @@ func _strike() -> void:
 		walk.face = ahead
 		side -= clampf(side, -0.6, 0.6)
 		# столько не хватает руке: зверь срывается с места ровно на это расстояние
-		var step := clampf(gap + 0.24, 0.0, 0.9) if gap < 9.0 else 0.04 * size.y
+		var step := clampf(gap + 0.24, 0.0, 1.15) if gap < 9.0 else 0.04 * size.y
 		walk.speed = maxf(walk.speed, sqrt(32.0 * step))
 	else:
 		walk.face = NAN
@@ -257,7 +257,7 @@ func _things(v: CreatureView, e: Dictionary, limb: int, root: Vector3, to: Vecto
 			e.sand = true
 			var p := Vector3(to.x, land, to.z)
 			var sand := 1.0 - Land.grass(p.x, p.z)
-			traces.burst(p, Vector3.UP, 8 + int(18 * power), maxf(r, 0.08), Color(0.60, 0.50, 0.37, 0.25 + 0.45 * sand))
+			traces.burst(p, Vector3.UP, 12 + int(26 * power), maxf(r, 0.09), Color(0.62, 0.53, 0.40, 0.30 + 0.50 * sand))
 			main.shore.shake(p, 0.5 * power)
 			landed.emit(v, p, way, power, SAND)
 			if v == main.mine:

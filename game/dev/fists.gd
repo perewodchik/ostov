@@ -64,7 +64,7 @@ func _process(dt: float) -> void:
 	if at.y <= land:
 		at.y = land
 		push.y = 0.0
-		push = push.move_toward(Vector3.ZERO, 14.0 * dt)
+	push *= exp(-dt * (0.5 if at.y > land + 0.03 else 5.5))
 	f.set_meta("at", at)
 	f.set_meta("push", push)
 	f.home = false
@@ -82,7 +82,7 @@ func watch_pushes() -> void:
 	main.strikes.landed.connect(func(_v: CreatureView, _at: Vector3, way: Vector3, power: float, what: int) -> void:
 		if what == Strikes.BODY and 1 in main.far:
 			var out: Vector3 = main.far[1].view.position - main.walk.position
-			main.far[1].set_meta("push", (Vector3(out.x, 0, out.z).normalized() + Vector3.UP * 0.3) * (1.4 + 4.6 * power)))
+			main.far[1].set_meta("push", (Vector3(out.x, 0, out.z).normalized() + Vector3.UP * 0.3) * (1.4 + 4.6 * power) * clampf(sqrt(150.0 / maxf(main.far[1].view.body.measures().z, 10.0)), 0.3, 1.9)))
 
 
 func _film() -> void:
@@ -448,7 +448,7 @@ func _odds() -> void:
 			await foe(other, at, 0.0)
 			var row := ""
 			for face: float in [0.0, 1.57, 3.14, 4.7]:
-				for gap: float in [0.05, 0.45]:
+				for gap: float in [0.05, 0.45, 0.85]:
 					for n in 3:
 						main.far[1].set_meta("at", at)
 						main.far[1].set_meta("yaw", face)

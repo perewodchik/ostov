@@ -302,7 +302,8 @@ fn choose(rest: &Rest, n: u8, y: f32) -> (Way, f32) {
     let short = short(rest, y);
     let has = |side: f32| !short && rest.limbs.iter().any(|l| !l.stand && l.side == side);
     match (has(1.0), has(-1.0)) {
-        (false, false) => (if n % 3 == 2 && (y.is_nan() || stoop(rest, y).0 > -0.3) { Way::Toss } else { Way::Butt }, if n % 2 == 0 { 1.0 } else { -1.0 }),
+        // лоб идёт сверху вниз, поэтому высокого зверь поддевает мордой снизу
+        (false, false) => (if n % 3 == 2 && (y.is_nan() || stoop(rest, y).0 > -0.3) || y > rest.snout.0.y + 0.15 { Way::Toss } else { Way::Butt }, if n % 2 == 0 { 1.0 } else { -1.0 }),
         (true, true) => match n % 3 {
             0 => (Way::Swipe, -1.0),
             1 => (Way::Swipe, 1.0),
