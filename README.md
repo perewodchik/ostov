@@ -61,6 +61,7 @@ Copy-Item target\release\bridge.dll game\bin\
 4. [Техника](docs/04-tech.md): Godot и Rust, сеть, результаты пробника
 5. [Графика](docs/05-graphics.md): стиль и 12 эффектов по итерациям
 6. [План](docs/06-plan.md): границы MVP, шаги, проверки, риски
+7. [Удар](docs/07-strike.md), [физика](docs/08-physics.md), [звук](docs/09-sound.md): что от чего зависит и как проверить
 
 Договорённости частей игры друг с другом: [удар](docs/07-strike.md), [физика](docs/08-physics.md), [звук](docs/09-sound.md).
 
