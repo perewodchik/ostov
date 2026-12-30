@@ -1,0 +1,337 @@
+//! Лепка частей: прилепить, снять, повернуть, растянуть, согнуть сустав.
+use crate::creature::{Body, Creature, Owner, flip};
+use crate::design::{Family, design};
+use crate::genome::{Genome, PAIRS, PIECES};
+use crate::plan::{Cover, End, Limb, Pattern, Piece};
+use glam::{Vec2, Vec3};
+
+/// Ближе этого к середине часть садится ровно на неё и пары не получает.
+const SNAP: f32 = 0.20;
+
+/// Сустав, за который можно взяться.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Joint {
+    Knee,
+    Ankle,
+    Foot,
+}
+
+impl Genome {
+    pub fn limb_pairs(&self) -> usize {
+        self.pieces.iter().filter(|p| p.limb.is_some()).count()
+    }
+
+    pub fn room_for(&self, look: u8) -> bool {
+        let limb = design(look).is_some_and(|d| matches!(d.family, Family::Limb(_)));
+        self.pieces.len() < PIECES && !(limb && self.limb_pairs() >= PAIRS)
+    }
+
+    /// Высота спины у места `u`: от неё считаются размеры новой ноги.
+    pub fn shoulder(&self, u: f32) -> f32 {
+        let i = (u as usize).min(self.nodes.len() - 2);
+        let y = |n: &crate::Node| n.at.y + n.sag;
+        (y(&self.nodes[i]) + (y(&self.nodes[i + 1]) - y(&self.nodes[i])) * (u - i as f32)).clamp(0.3, 2.2)
+    }
+
+    pub fn thickness(&self, u: f32) -> f32 {
+        let i = (u.max(0.0) as usize).min(self.nodes.len() - 2);
+        let (a, b) = (self.nodes[i].radius(), self.nodes[i + 1].radius());
+        a + (b - a) * (u - i as f32).clamp(0.0, 1.0)
+    }
+
+    /// Каким по величине часть просится в это место.
+    pub fn natural_size(&self, look: u8, on: u8, u: f32) -> f32 {
+        let Some(d) = design(look) else { return 0.1 };
+        let r = match on {
+            0 => self.thickness(u),
+            k => {
+                let h = &self.pieces[k as usize - 1];
+                match h.limb {
+                    Some(l) => l.thin.lerp(l.thick, (1.0 - u * 0.5).clamp(0.0, 1.0)) * 1.3,
+                    None => h.size * 0.20,
+                }
+            }
+        };
+        // на тонком хвосте часть крупнее, чем просит толщина, на бочке мельче
+        let r = r.max(0.045) * (0.10 / r.max(0.045)).powf(0.35);
+        (r * d.size).clamp(d.min, d.max)
+    }
+
+    /// Кладёт часть на тело. Нога под первым делом поднимает лежачего зверя.
+    pub fn with_piece(&self, mut p: Piece, anchor: usize) -> Genome {
+        let mut g = self.clone();
+        if !g.room_for(p.look) {
+            return g;
+        }
+        if let Some(l) = &mut p.limb {
+            let first = l.stand && !g.stands();
+            if first {
+                let up = (g.nodes.iter().map(|n| n.half_h).fold(0.0, f32::max) * 2.4).clamp(0.35, 1.1);
+                g.nodes.iter_mut().for_each(|n| n.at.y += up);
+            }
+            let u = if p.on == 0 { p.u } else { g.root_of(p.on) };
+            g.size_limb(l, u);
+        }
+        g.pieces.push(p);
+        g.fix(anchor);
+        g
+    }
+
+    /// Конечность с лотка подгоняется под рост и толщину тела.
+    fn size_limb(&self, l: &mut Limb, u: f32) {
+        let (h, r) = (self.shoulder(u), self.thickness(u));
+        l.reach *= if l.stand { h } else { (h * 0.45 + r * 2.0).clamp(0.35, 1.6) };
+        let k = (0.35 * h + 3.2 * r).clamp(0.35, 1.8);
+        l.thick *= k;
+        l.thin *= k;
+        l.foot *= k;
+    }
+
+    fn root_of(&self, on: u8) -> f32 {
+        let mut p = &self.pieces[on as usize - 1];
+        while p.on > 0 {
+            p = &self.pieces[p.on as usize - 1];
+        }
+        p.u
+    }
+
+    /// Снимает часть вместе со всем, что на ней сидит.
+    pub fn without(&self, i: usize) -> Genome {
+        let mut g = self.clone();
+        if i >= g.pieces.len() {
+            return g;
+        }
+        let gone = g.family_of(i);
+        let mut to = vec![0u8; g.pieces.len()];
+        let mut n = 0;
+        for (k, gone) in gone.iter().enumerate() {
+            if !gone {
+                n += 1;
+                to[k] = n;
+            }
+        }
+        let mut k = 0;
+        g.pieces.retain(|_| {
+            k += 1;
+            !gone[k - 1]
+        });
+        for p in &mut g.pieces {
+            if p.on > 0 {
+                p.on = to[p.on as usize - 1];
+            }
+        }
+        g.fix(self.nodes.len() / 2);
+        g
+    }
+
+    /// Сама часть и всё, что держится на ней.
+    pub fn family_of(&self, i: usize) -> Vec<bool> {
+        let mut own = vec![false; self.pieces.len()];
+        for (k, p) in self.pieces.iter().enumerate() {
+            own[k] = k == i || p.on > 0 && own[p.on as usize - 1];
+        }
+        own
+    }
+
+    /// Переставляет часть `i` на новое место. Основа может оказаться позже в списке,
+    /// поэтому порядок наводится заново: сначала основы, потом то, что на них.
+    pub fn moved(&self, i: usize, on: u8, u: f32, dir: Vec3, twin: bool) -> Genome {
+        let mut g = self.clone();
+        if i >= g.pieces.len() || on as usize > g.pieces.len() || on > 0 && (g.family_of(i)[on as usize - 1] || !g.pieces[on as usize - 1].hosts()) {
+            return g;
+        }
+        let p = &mut g.pieces[i];
+        (p.on, p.u, p.dir, p.twin) = (on, u, dir, twin);
+        g.sort_pieces();
+        g.fix(self.nodes.len() / 2);
+        g
+    }
+
+    fn sort_pieces(&mut self) {
+        let n = self.pieces.len();
+        let mut order: Vec<usize> = vec![];
+        while order.len() < n {
+            let before = order.len();
+            for k in 0..n {
+                let on = self.pieces[k].on as usize;
+                if !order.contains(&k) && (on == 0 || order.contains(&(on - 1))) {
+                    order.push(k);
+                }
+            }
+            if order.len() == before {
+                break;
+            }
+        }
+        let old = std::mem::take(&mut self.pieces);
+        for &k in &order {
+            let mut p = old[k];
+            if p.on > 0 {
+                p.on = order.iter().position(|o| *o == p.on as usize - 1).unwrap() as u8 + 1;
+            }
+            self.pieces.push(p);
+        }
+    }
+
+    pub fn tweak(&self, i: usize, f: impl FnOnce(&mut Piece)) -> Genome {
+        let mut g = self.clone();
+        if let Some(p) = g.pieces.get_mut(i) {
+            f(p);
+        }
+        g.fix(self.nodes.len() / 2);
+        g
+    }
+
+    /// Меняет величину. У ноги растут мышцы и стопа, у руки ещё и длина.
+    pub fn scaled(&self, i: usize, by: f32) -> Genome {
+        self.tweak(i, |p| match &mut p.limb {
+            Some(l) => {
+                for v in [&mut l.thick, &mut l.thin, &mut l.foot] {
+                    *v *= by;
+                }
+                if !l.stand {
+                    l.reach *= by;
+                }
+            }
+            None => p.size *= by,
+        })
+    }
+
+    /// Стопа или кисть с лотка на конец готовой конечности.
+    pub fn with_end(&self, i: usize, look: u8) -> Genome {
+        let Some(Family::End(e)) = design(look).map(|d| d.family) else { return self.clone() };
+        let k = self.pieces.get(i).map_or(1.0, |p| self.shoulder(if p.on == 0 { p.u } else { self.root_of(p.on) }));
+        self.tweak(i, |p| {
+            let Some(l) = &mut p.limb else { return };
+            l.end = e;
+            l.toes = match e { End::Bird => 3, _ => 4 };
+            l.foot = k * match e { End::Hoof => 0.10, End::Pad => 0.15, End::Hand => 0.14, End::Claw => 0.18, End::Point => 0.07, _ => 0.19 };
+            l.claw = match e { End::Bird => 0.35, End::Hand => 0.16, End::Pad => 0.10, _ => 0.25 };
+            if l.stand {
+                // копыто и подошва требуют своей постановки пятки
+                match e {
+                    End::Hoof => (l.heel, l.meta) = (l.heel.max(0.85), l.meta.max(0.24)),
+                    End::Pad => (l.heel, l.meta) = (l.heel.max(0.7), l.meta.min(0.16)),
+                    _ => l.heel = l.heel.min(0.6),
+                }
+            }
+        })
+    }
+
+    pub fn with_palette(&self, i: usize) -> Genome {
+        let mut g = self.clone();
+        let k = &mut g.hide;
+        [k.back, k.belly, k.accent, k.mark] = crate::zoo::PALETTES[i % crate::zoo::PALETTES.len()];
+        g
+    }
+
+    pub fn with_cover(&self, c: Cover) -> Genome {
+        let mut g = self.clone();
+        if c != g.hide.cover {
+            g.hide.cover = c;
+            g.hide.grain = match c { Cover::Skin => 0.012, Cover::Scales => 0.020, Cover::Fur => 0.048 };
+        }
+        g
+    }
+
+    pub fn with_pattern(&self, p: Pattern) -> Genome {
+        let mut g = self.clone();
+        g.hide.pattern = p;
+        g
+    }
+
+    /// Та же ли это форма: одинаковую не надо строить заново, хватит перекрасить.
+    pub fn same_shape(&self, o: &Genome) -> bool {
+        let bare = |g: &Genome| {
+            let mut g = g.clone();
+            let h = &mut g.hide;
+            [h.back, h.belly, h.accent, h.mark] = [[0; 3]; 4];
+            (h.pattern, h.scale, h.contrast, h.gloss) = (Pattern::Plain, 0.0, 0.0, 0.0);
+            if h.cover != Cover::Fur {
+                h.grain = 0.0;
+            }
+            g
+        };
+        bare(self) == bare(o)
+    }
+}
+
+trait Lerp {
+    fn lerp(self, o: f32, t: f32) -> f32;
+}
+
+impl Lerp for f32 {
+    fn lerp(self, o: f32, t: f32) -> f32 {
+        self + (o - self) * t
+    }
+}
+
+/// Куда просится часть: основа, место, направление и садится ли она ровно посередине.
+#[derive(Clone, Copy, Debug)]
+pub struct Spot {
+    pub on: u8,
+    pub u: f32,
+    pub dir: Vec3,
+    pub centred: bool,
+}
+
+impl Creature {
+    /// Место под мышью: точка кожи в покое и чья она.
+    pub fn spot(&self, g: &Genome, p: Vec3, owner: Owner, both: bool) -> Spot {
+        // если попали в глаз или рог, часть садится на то, на чём сидят они
+        let mut on = owner.part;
+        while on > 0 && !g.pieces[on as usize - 1].hosts() {
+            on = g.pieces[on as usize - 1].on;
+        }
+        let host = (on > 0).then(|| &self.grown[on as usize - 1]);
+        let central = host.is_none_or(|h| h.flips == [false] && h.seat.p.x.abs() < 1e-4);
+        let q = if central { p } else { flip(p, owner.flip) };
+        let (u, mut dir) = self.place(on, q);
+        let centred = central && both && dir.x.abs() < SNAP;
+        if centred {
+            dir.x = 0.0;
+        }
+        Spot { on, u, dir: dir.normalize_or(Vec3::Y), centred }
+    }
+
+    /// Сустав тянут в точку `to` (в покое, для той стороны, за которую взялись).
+    pub fn bend(&self, g: &Genome, i: usize, joint: Joint, to: Vec3) -> Genome {
+        let Some(Body::Limb(r)) = self.grown.get(i).map(|k| &k.body) else { return g.clone() };
+        let (hip, ankle) = (r.hip, r.ankle);
+        g.tweak(i, |p| {
+            let Some(l) = &mut p.limb else { return };
+            match joint {
+                Joint::Knee => {
+                    let (a, b) = (hip.distance(to), to.distance(ankle));
+                    let whole = hip.distance(ankle);
+                    l.upper = (a / (a + b)).clamp(0.25, 0.75);
+                    l.straight = (whole / (a + b)).clamp(0.40, 0.99);
+                    let line = (ankle - hip).normalize_or(Vec3::NEG_Y);
+                    let off = to - hip;
+                    let off = off - line * off.dot(line);
+                    if off.length() > 0.012 {
+                        l.bend = off.x.atan2(off.z);
+                    }
+                }
+                Joint::Ankle if l.stand => {
+                    // щиколотка: выше = длиннее плюсна, вперёд или назад = подъём пятки
+                    let d = to - r.ball;
+                    l.meta = (d.length() / hip.y.max(0.1)).clamp(0.05, 0.5);
+                    let lean = (-d.z).atan2(d.y.max(0.01));
+                    let hind = l.bend.cos() > 0.3;
+                    l.heel = (if hind { (1.42 - lean) / 1.30 } else { (1.35 - lean) / 1.50 }).clamp(0.0, 1.0);
+                }
+                Joint::Foot if l.stand => {
+                    l.reach.x = to.x - hip.x * 0.92;
+                    l.reach.z = to.z - hip.z;
+                }
+                _ => l.reach = to - hip,
+            }
+        })
+    }
+
+    /// Наклон и размах части, если её кончик тянут в точку `to`.
+    pub fn aim(&self, g: &Genome, i: usize, to: Vec3) -> Vec2 {
+        let s = &self.grown[i].seat;
+        self.lean_for(&g.pieces[i], s.n, (to - s.p).normalize_or(s.axis))
+    }
+}

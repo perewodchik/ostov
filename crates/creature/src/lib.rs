@@ -3,17 +3,19 @@
 //! Оси: +Z вперёд (к голове), +Y вверх, X вбок. Тело зеркально, поэтому
 //! позвоночник целиком лежит в плоскости X = 0.
 pub mod creature;
+pub mod design;
 pub mod edit;
 pub mod flesh;
 pub mod form;
 pub mod fur;
 pub mod genome;
-pub mod knobs;
 pub mod limbs;
+pub mod lump;
 pub mod mesh;
 pub mod plan;
 pub mod rig;
 pub mod skull;
+pub mod stick;
 pub mod studio;
 pub mod surprise;
 pub mod zoo;

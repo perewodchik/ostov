@@ -1,6 +1,7 @@
 //! Описание тела и его пределы.
-use crate::plan::{Head, Hide, Limb};
-use glam::Vec2;
+use crate::design::{Family, design};
+use crate::plan::{Hide, Piece};
+use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 pub const NODES: std::ops::RangeInclusive<usize> = 4..=16;
@@ -20,8 +21,10 @@ pub const CEILING: f32 = 4.0;
 /// Насколько круто может меняться толщина: метров радиуса на метр длины.
 pub const SLOPE: f32 = 0.9;
 pub const MAX_BYTES: usize = 8192;
-const FORMAT: u8 = 2;
-pub const LIMBS: usize = 4;
+const FORMAT: u8 = 3;
+/// Частей на звере и пар конечностей среди них.
+pub const PIECES: usize = 48;
+pub const PAIRS: usize = 6;
 const EPS: f32 = 2e-3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -43,8 +46,8 @@ pub struct Genome {
     pub hip: u8,
     /// 0 = сухой, 0,5 = мускулистый, 1 = рыхлый.
     pub tone: f32,
-    pub limbs: Vec<Limb>,
-    pub head: Head,
+    /// То, что налеплено. Основа всегда стоит в списке раньше того, что на ней сидит.
+    pub pieces: Vec<Piece>,
     pub hide: Hide,
 }
 
@@ -77,9 +80,10 @@ impl Genome {
         self.fix_shape();
         self.fix_spine(anchor.min(self.nodes.len() - 1));
         self.fix_sizes();
-        let low = self.nodes.iter().map(|n| n.at.y + n.sag - n.half_h).fold(self.nodes[0].at.y + self.nodes[0].sag - 0.45 * self.head.size + 0.02, f32::min);
+        let low = self.nodes.iter().map(|n| n.at.y + n.sag - n.half_h).fold(f32::MAX, f32::min);
         let high = self.nodes.iter().map(|n| n.at.y + n.sag + n.half_h).fold(f32::MIN, f32::max);
-        let lift = (CLEARANCE - low).max(0.0) - (high - CEILING).max(0.0);
+        // без ног зверь лежит на земле, с ногами живот земли не касается
+        let lift = if self.stands() { (CLEARANCE - low).max(0.0) - (high - CEILING).max(0.0) } else { 0.01 - low };
         for n in &mut self.nodes {
             n.at = Vec2::new(round(n.at.x), round(n.at.y + lift));
             n.half_w = round(n.half_w);
@@ -93,33 +97,61 @@ impl Genome {
         self.tone = round(self.tone.clamp(0.0, 1.0));
         self.chest = self.chest.clamp(1, last - 2);
         self.hip = self.hip.clamp(self.chest + 1, last - 1);
-        self.limbs.truncate(LIMBS);
+        self.fix_pieces();
         for (v, lo, hi) in self.numbers() {
             *v = round(v.clamp(lo, hi));
         }
     }
 
-    /// Числа конечностей, головы и покрова вместе с пределами.
+    pub fn stands(&self) -> bool {
+        self.pieces.iter().any(Piece::is_leg)
+    }
+
+    /// Убирает части, которым не на чем сидеть, и лишние сверх предела.
+    fn fix_pieces(&mut self) {
+        let old = std::mem::take(&mut self.pieces);
+        let mut to = vec![None; old.len()];
+        let mut pairs = 0;
+        for (i, mut p) in old.into_iter().enumerate() {
+            let known = design(p.look).is_some_and(|d| !matches!(d.family, Family::End(_)) && matches!(d.family, Family::Limb(_)) == p.limb.is_some());
+            let on = match p.on {
+                0 => Some(0),
+                k => to.get(k as usize - 1).copied().flatten().filter(|n: &u8| self.pieces[*n as usize - 1].hosts()),
+            };
+            let (Some(on), true) = (on, known && self.pieces.len() < PIECES) else { continue };
+            pairs += usize::from(p.limb.is_some());
+            if p.limb.is_some() && pairs > PAIRS {
+                continue;
+            }
+            p.on = on;
+            p.dir = p.dir.normalize_or(Vec3::Y);
+            p.dir = Vec3::new(round(p.dir.x), round(p.dir.y), round(p.dir.z));
+            self.pieces.push(p);
+            to[i] = Some(self.pieces.len() as u8);
+        }
+    }
+
+    /// Числа частей и покрова вместе с пределами.
     fn numbers(&mut self) -> Vec<(&mut f32, f32, f32)> {
         let last = self.nodes.len() as f32 - 1.0;
         let mut v: Vec<(&mut f32, f32, f32)> = vec![];
-        for l in &mut self.limbs {
-            l.toes = l.toes.clamp(1, 5);
-            v.extend([
-                (&mut l.at, 0.5, last - 0.5), (&mut l.thick, 0.02, 0.6), (&mut l.thin, 0.012, 0.25), (&mut l.len, 0.15, 2.0),
-                (&mut l.upper, 0.35, 0.65), (&mut l.meta, 0.05, 0.45), (&mut l.heel, 0.0, 1.0), (&mut l.straight, 0.65, 0.99),
-                (&mut l.sprawl, 0.0, 1.0), (&mut l.foot, 0.04, 0.6), (&mut l.claw, 0.0, 0.8),
-            ]);
+        for p in &mut self.pieces {
+            let d = p.design();
+            let (lo, hi) = (d.min, d.max);
+            v.extend([(&mut p.u, 0.0, if p.on == 0 { last } else { 4.0 }), (&mut p.size, lo, hi), (&mut p.spin, -7.0, 7.0), (&mut p.lean.x, -2.6, 2.6), (&mut p.lean.y, -2.6, 2.6)]);
+            v.extend([&mut p.dir.x, &mut p.dir.y, &mut p.dir.z].map(|k| (k, -1.0, 1.0)));
+            v.extend(p.tune.iter_mut().map(|t| (t, 0.0, 1.0)));
+            if let Some(l) = &mut p.limb {
+                l.toes = l.toes.clamp(1, 5);
+                v.extend([
+                    (&mut l.thick, 0.02, 0.6), (&mut l.thin, 0.012, 0.25), (&mut l.reach.x, -1.2, 1.8), (&mut l.reach.y, -1.8, 1.8), (&mut l.reach.z, -1.8, 1.8),
+                    (&mut l.upper, 0.25, 0.75), (&mut l.straight, 0.40, 0.99), (&mut l.bend, -3.3, 3.3), (&mut l.meta, 0.05, 0.5), (&mut l.heel, 0.0, 1.0),
+                    (&mut l.foot, 0.03, 0.6), (&mut l.claw, 0.0, 0.8),
+                ]);
+            }
         }
-        let h = &mut self.head;
-        v.extend([
-            (&mut h.size, 0.15, 1.2), (&mut h.pitch, -1.2, 0.8), (&mut h.wide, 0.6, 1.5), (&mut h.muzzle, 0.05, 0.25), (&mut h.eye_at, 0.25, 0.6),
-            (&mut h.eye, 0.025, 0.15), (&mut h.eye_side, 0.0, 1.0), (&mut h.brow, 0.0, 1.5), (&mut h.jaw, 0.0, 1.2), (&mut h.gape, 0.0, 0.8),
-            (&mut h.teeth, 0.0, 2.0), (&mut h.ear, 0.0, 1.4), (&mut h.ear_low, 0.0, 1.0), (&mut h.ear_wide, 0.0, 0.9), (&mut h.horn, 0.0, 1.6),
-            (&mut h.horn_curl, -4.0, 4.0),
-        ]);
         let k = &mut self.hide;
-        v.extend([(&mut k.scale, 0.03, 0.8), (&mut k.contrast, 0.0, 1.0), (&mut k.grain, 0.005, 0.12), (&mut k.gloss, 0.0, 1.0), (&mut k.crest, 0.0, 0.4)]);
+        v.extend([(&mut k.scale, 0.03, 0.8), (&mut k.contrast, 0.0, 1.0), (&mut k.grain, 0.005, 0.12), (&mut k.gloss, 0.0, 1.0), (&mut k.mane, 0.0, 0.4)]);
         v
     }
 
@@ -201,7 +233,7 @@ impl Genome {
     /// Проходит ли тело по пределам. Чужие описания проверяются так же, как свои.
     pub fn valid(&self) -> bool {
         let n = self.nodes.len();
-        if !NODES.contains(&n) || !(0.0..=1.0).contains(&self.tone) || self.limbs.len() > LIMBS {
+        if !NODES.contains(&n) || !(0.0..=1.0).contains(&self.tone) || self.pieces.len() > PIECES {
             return false;
         }
         let finite = |n: &Node| n.at.is_finite() && n.half_w.is_finite() && n.half_h.is_finite() && n.sag.is_finite();
@@ -210,6 +242,14 @@ impl Genome {
         }
         let near = |v: f32, lo: f32, hi: f32| v >= lo - EPS && v <= hi + EPS;
         if !self.clone().numbers().into_iter().all(|(v, lo, hi)| near(*v, lo, hi)) {
+            return false;
+        }
+        let sound = |(i, p): (usize, &Piece)| {
+            design(p.look).is_some_and(|d| !matches!(d.family, Family::End(_)) && matches!(d.family, Family::Limb(_)) == p.limb.is_some())
+                && (p.on == 0 || (p.on as usize) <= i && self.pieces[p.on as usize - 1].hosts())
+                && (p.dir.length() - 1.0).abs() < 0.01
+        };
+        if !self.pieces.iter().enumerate().all(sound) || self.pieces.iter().filter(|p| p.limb.is_some()).count() > PAIRS {
             return false;
         }
         let seg: Vec<Vec2> = self.nodes.windows(2).map(|w| w[1].at - w[0].at).collect();
@@ -236,7 +276,7 @@ impl Genome {
             return None;
         }
         let ((format, mut g), rest): ((u8, Genome), _) = postcard::take_from_bytes(b).ok()?;
-        if format != FORMAT || !rest.is_empty() || !NODES.contains(&g.nodes.len()) || !g.tone.is_finite() || !g.numbers().into_iter().all(|(v, _, _)| v.is_finite()) {
+        if format != FORMAT || !rest.is_empty() || !NODES.contains(&g.nodes.len()) || !g.tone.is_finite() || g.pieces.len() > PIECES || !g.numbers().into_iter().all(|(v, _, _)| v.is_finite()) {
             return None;
         }
         let sane = |v: f32| v.is_finite() && v.abs() < 100.0;
@@ -251,8 +291,6 @@ impl Genome {
 
     /// С кого начинается лепка.
     pub fn starter() -> Genome {
-        let mut g = crate::zoo::hunter();
-        g.fix(5);
-        g
+        crate::zoo::fluff()
     }
 }

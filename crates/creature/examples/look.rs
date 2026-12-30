@@ -1,7 +1,7 @@
 //! Быстрый взгляд на форму без движка: рисует зверей в PPM за секунды.
 //! look ПАПКА [зерно|fluff|hunter|strider,...] [ракурсы: side,front,threeq,head,hand,foot,back] [clay]
 use creature::glam::{Mat3, Vec3};
-use creature::plan::Pose;
+use creature::plan::Piece;
 use creature::{Creature, Genome, Mesh, mesh::cell_for, zoo};
 use rayon::prelude::*;
 use std::time::Instant;
@@ -26,13 +26,33 @@ fn main() {
             "fluff" => zoo::fluff(),
             "hunter" => zoo::hunter(),
             "strider" => zoo::strider(),
+            // d12: часть с лотка на комочке
+            s if s.starts_with('d') => {
+                let k: u8 = s[1..].parse().unwrap();
+                let b = zoo::blob();
+                let d = creature::design::design(k).unwrap();
+                use creature::design::Group::*;
+                let (u, dir) = match d.group {
+                    Eyes => (0.6, Vec3::new(0.85, 0.35, 0.3)),
+                    Mouths => (0.0, Vec3::Z),
+                    Ears | Horns => (1.0, Vec3::new(0.6, 0.8, 0.0)),
+                    Legs | Arms | Ends => (1.5, Vec3::new(0.9, -0.4, 0.0)),
+                    Spikes => (1.5, Vec3::Y),
+                    Fins => (1.5, Vec3::new(0.9, 0.3, 0.0)),
+                };
+                if d.group == Ends {
+                    b.with_piece(Piece { u, dir: dir.normalize(), ..Piece::new(31) }, 1).with_end(0, k)
+                } else {
+                    let size = b.natural_size(k, 0, u);
+                    b.with_piece(Piece { u, dir: dir.normalize(), size, twin: dir.x > 0.0, ..Piece::new(k) }, 1)
+                }
+            }
             s => Genome::surprise(s.parse().unwrap()),
         };
         g.fix(5);
-        let pose = Pose { head_turn: 0.35, tail_sway: 0.5, step: 0.10 };
         let t = Instant::now();
         let cell = cell_for(g.length(), false);
-        let c = Creature::new(&g, pose, cell);
+        let c = Creature::new(&g, cell);
         let m = Mesh::build(&c, cell, false);
         println!("{name}: {} точек, {:.0} мс, {} байт", m.pos.len(), t.elapsed().as_secs_f32() * 1e3, g.to_bytes().len());
         let col = |c: [u8; 3]| Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32) / 255.0;
@@ -53,7 +73,8 @@ fn main() {
             let t = [t[0] as usize, t[1] as usize, t[2] as usize];
             tris.push(Tri { p: t.map(|i| c.hard.pos[i]), n: t.map(|i| c.hard.normal[i]), c: t.map(|i| if c.hard.kind[i] == 1.0 { Vec3::splat(0.95) } else { Vec3::new(0.35, 0.3, 0.3) }) });
         }
-        for (c, r, look, _) in c.eyes() {
+        for e in c.eyes() {
+            let (c, r, look) = (e.c, e.r, e.look);
             for i in 0..24 {
                 for j in 0..24 {
                     let q = |i: i32, j: i32| {
@@ -73,18 +94,19 @@ fn main() {
         let mid = (lo + hi) * 0.5;
         let big = (hi - lo).max_element();
         let tall = if hi.y - lo.y > (hi.z - lo.z) * 0.7 { W as f32 / H as f32 } else { 1.0 };
-        let e = c.eyes();
-        let skull = (e[0].0 + e[1].0) * 0.5;
-        let end = |hind: bool| { let r = c.rigs.iter().find(|r| r.limb.hind == hind && r.side > 0.0).unwrap(); (r.end.0, r.end.1 * 3.4) };
+        let spot = |want: &dyn Fn(&creature::Creature, usize) -> Option<(Vec3, f32)>| (0..c.grown.len()).find_map(|i| want(&c, i)).unwrap_or((mid, big));
+        use creature::creature::Body;
+        let head = spot(&|c, i| if let Body::Jaws(s) = &c.grown[i].body { Some((s.axis(0.4), s.l)) } else { None });
+        let limb = |stand: bool| spot(&|c, i| if let Body::Limb(r) = &c.grown[i].body { (r.limb.stand == stand).then_some((r.end.0, r.end.1 * 3.4)) } else { None });
         for view in views.split(',') {
             let (at, dirv, size) = match view {
                 "side" => (mid, Vec3::new(1.0, 0.05, 0.0), big * 1.1 * tall),
                 "front" => (mid, Vec3::new(0.15, 0.05, 1.0), big * 1.0 * tall),
                 "back" => (mid, Vec3::new(0.7, 0.35, -0.9), big * 1.05 * tall),
-                "head" => (skull, Vec3::new(1.0, 0.12, 0.75), g.head.size * 2.3),
-                "face" => (skull, Vec3::new(0.35, 0.05, 1.0), g.head.size * 2.0),
-                "hand" => (end(false).0, Vec3::new(0.9, 0.3, 0.7), end(false).1),
-                "foot" => (end(true).0, Vec3::new(0.9, 0.35, 0.7), end(true).1),
+                "head" => (head.0, Vec3::new(1.0, 0.12, 0.75), head.1 * 2.3),
+                "face" => (head.0, Vec3::new(0.35, 0.05, 1.0), head.1 * 2.0),
+                "hand" => (limb(false).0, Vec3::new(0.9, 0.3, 0.7), limb(false).1),
+                "foot" => (limb(true).0, Vec3::new(0.9, 0.35, 0.7), limb(true).1),
                 _ => (mid, Vec3::new(1.0, 0.18, 0.85), big * 1.02 * tall),
             };
             save(&format!("{dir}/{name}_{view}.ppm"), &tris, at, dirv, size);

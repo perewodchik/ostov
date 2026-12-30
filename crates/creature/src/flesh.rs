@@ -410,8 +410,17 @@ impl Flesh {
         (c + up * size.y, up, back)
     }
 
-    pub fn rings_at(&self) -> Vec<(f32, Vec3)> {
-        self.rings.iter().map(|r| (r.s, Vec3::new(0.0, r.at.y, r.at.x))).collect()
+    /// Место вдоль тела, к которому точка ближе всего.
+    pub fn nearest(&self, p: Vec3) -> f32 {
+        self.field_on(p, 0, self.rings.len() - 1).1
+    }
+
+    pub fn end(&self) -> f32 {
+        self.rings[self.rings.len() - 1].s
+    }
+
+    pub fn last_node(&self) -> f32 {
+        self.marks.len() as f32 - 1.0
     }
 
     pub fn chest_at(&self) -> f32 {
@@ -420,12 +429,5 @@ impl Flesh {
 
     pub fn hip_at(&self) -> f32 {
         self.hip
-    }
-
-    /// Низ живота под местом `node`: сюда входит опорный стержень.
-    pub fn belly(&self, node: usize) -> Vec3 {
-        let s = self.marks[node.min(self.marks.len() - 1)];
-        let r = self.rings.iter().min_by(|a, b| (a.s - s).abs().total_cmp(&(b.s - s).abs())).unwrap();
-        Vec3::new(0.0, r.at.y - r.size.y * 0.5, r.at.x)
     }
 }

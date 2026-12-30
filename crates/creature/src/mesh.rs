@@ -13,8 +13,6 @@ pub struct Mesh {
     pub normal: Vec<Vec3>,
     /// Затенение складок: 1 = открытое место, 0 = глубокая щель.
     pub open: Vec<f32>,
-    /// Место в покое: от него считается рисунок, чтобы он не плыл в позе.
-    pub rest: Vec<Vec3>,
     pub skin: Vec<Spotlight>,
     pub index: Vec<u32>,
 }
@@ -38,10 +36,10 @@ impl Mesh {
         let mut ups = c.close_ups();
         if draft {
             // пока тянут, пальцы и веки могут быть погрубее
-            ups.iter_mut().for_each(|u| u.2 *= 1.45);
+            ups.iter_mut().for_each(|u| u.2 = (u.2 * 1.7).min(cell));
         }
         let mut parts: Vec<Mesh> = std::iter::once((None, cell))
-            .chain(ups.iter().map(|u| (Some((u.0, u.1)), cell * u.2)))
+            .chain(ups.iter().map(|u| (Some((u.0, u.1)), u.2)))
             .collect::<Vec<_>>()
             .par_iter()
             .map(|(zone, cell)| Mesh::surface(c, *cell, *zone))
@@ -49,10 +47,12 @@ impl Mesh {
         let mut all = parts.remove(0);
         let gone: Vec<bool> = all.pos.iter().map(|p| ups.iter().any(|u| p.distance(u.0) < u.1 - 2.0 * cell)).collect();
         all.keep(|t| !t.iter().all(|i| gone[*i as usize]));
-        for (m, u) in parts.iter_mut().zip(&ups) {
-            let far: Vec<bool> = m.pos.iter().map(|p| p.distance(u.0) > u.1).collect();
-            m.keep(|t| !t.iter().any(|i| far[*i as usize]));
-        }
+        // места отсортированы от мелкой сетки к крупной: мелкая вырезает себе место в крупной
+        parts.par_iter_mut().enumerate().for_each(|(j, m)| {
+            let u = &ups[j];
+            let out: Vec<u8> = m.pos.iter().map(|p| if p.distance(u.0) > u.1 { 2 } else { u8::from(ups[..j].iter().any(|v| p.distance(v.0) < v.1 - 2.0 * u.2)) }).collect();
+            m.keep(|t| !t.iter().any(|i| out[*i as usize] == 2) && !t.iter().all(|i| out[*i as usize] == 1));
+        });
         for m in parts {
             all.join(m);
         }
@@ -95,29 +95,19 @@ impl Mesh {
         self.index.extend(o.index.iter().map(|i| i + base));
     }
 
-    /// Затенение, приметы кожи и поза.
+    /// Затенение и приметы кожи.
     fn finish(&mut self, c: &Creature, cell: f32) {
-        let done: Vec<(f32, Spotlight, Vec3, Vec3)> = self
+        let done: Vec<(f32, Spotlight)> = self
             .pos
             .par_iter()
             .zip(&self.normal)
             .map(|(p, n)| {
                 let near = c.near(*p, 0.17, cell);
                 let open = [0.012f32, 0.035, 0.08, 0.16].iter().map(|h| (c.field(*p + *n * *h, &near) / h).clamp(0.0, 1.0)).sum::<f32>() / 4.0;
-                let mut k = c.describe(*p, *n, &near);
-                let (q, m) = c.posed(*p, *n, k.s);
-                k.flow = c.posed(*p, k.flow, k.s).1;
-                (open, k, q, m)
+                (open, c.describe(*p, *n, &near))
             })
             .collect();
-        self.rest = std::mem::take(&mut self.pos);
-        self.normal.clear();
-        for (o, k, p, n) in done {
-            self.open.push(o);
-            self.skin.push(k);
-            self.pos.push(p);
-            self.normal.push(n);
-        }
+        (self.open, self.skin) = done.into_iter().unzip();
     }
 
     /// Замкнутая поверхность всего тела или той его части, что внутри шара `zone`.

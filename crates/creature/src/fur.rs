@@ -57,7 +57,7 @@ pub fn grow(m: &Mesh, length: f32, count: usize) -> Fur {
                     (a, b) = (1.0 - a, 1.0 - b);
                 }
                 let mix = |v: &[Vec3]| v[t[0]] * (1.0 - a - b) + v[t[1]] * a + v[t[2]] * b;
-                let (p, nrm, rest) = (mix(&m.pos), mix(&m.normal).normalize_or(Vec3::Y), mix(&m.rest));
+                let (p, nrm, rest) = (mix(&m.pos), mix(&m.normal).normalize_or(Vec3::Y), mix(&m.pos));
                 let k = [1.0 - a - b, a, b];
                 let fur: f32 = (0..3).map(|j| m.skin[t[j]].fur * k[j]).sum();
                 let flow = (0..3).fold(Vec3::ZERO, |s, j| s + m.skin[t[j]].flow * k[j]).normalize_or(Vec3::NEG_Y);

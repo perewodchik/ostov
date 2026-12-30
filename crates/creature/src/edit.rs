@@ -40,8 +40,9 @@ impl Genome {
             g.nodes.reverse();
             let last = g.nodes.len() as u8 - 1;
             (g.chest, g.hip) = (last - g.hip, last - g.chest);
-            for l in &mut g.limbs {
-                l.at = last as f32 - l.at;
+            for p in g.pieces.iter_mut().filter(|p| p.on == 0) {
+                // перевёрнуто и само тело, поэтому «вперёд» тоже меняет знак
+                (p.u, p.dir.z) = (last as f32 - p.u, -p.dir.z);
             }
         };
         if front {
@@ -54,6 +55,7 @@ impl Genome {
             let gap = a.at.distance(b.at);
             if n > *NODES.start() && self.hip as usize + 2 < n && self.swallowed() {
                 self.nodes.remove(n - 2);
+                self.shift_tip(n as f32 - 2.0, -1.0);
             } else if gap > long && n < *NODES.end() {
                 // новый позвонок продолжает старый, а кончик остаётся кончиком
                 let t = (long * 0.8 / gap).min(0.5);
@@ -65,6 +67,7 @@ impl Genome {
                     sag: mix(a.sag, b.sag),
                 };
                 self.nodes.insert(n - 1, one);
+                self.shift_tip(n as f32 - 2.0, 1.0);
             } else {
                 break;
             }
@@ -74,6 +77,13 @@ impl Genome {
             return 0;
         }
         self.nodes.len() - 1
+    }
+
+    /// Что сидит за позвонком `from`, остаётся у кончика, когда позвонков стало больше или меньше.
+    fn shift_tip(&mut self, from: f32, by: f32) {
+        for p in self.pieces.iter_mut().filter(|p| p.on == 0 && p.u > from) {
+            p.u = (p.u + by).max(from - 1.0);
+        }
     }
 
     /// Кончик вдавили за предпоследний позвонок: тот больше не нужен.

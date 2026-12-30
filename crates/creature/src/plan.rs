@@ -1,78 +1,67 @@
-//! Что кроме позвоночника: конечности, голова, покров. Всё это числа из описания,
-//! те же, что потом получат ручки в редакторе.
+//! Что кроме позвоночника: части, которые лепят на тело, и покров.
+//! Часть помнит не точку в пространстве, а место на теле, поэтому переживает любую лепку под собой.
+use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
+/// Чем кончается конечность.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum End {
     Paw,
     Hoof,
+    /// Круглая подошва, как у слона.
+    Pad,
+    Bird,
     Hand,
+    Claw,
+    /// Остриё, как у насекомого.
+    Point,
 }
 
-/// Пара конечностей. Зеркалится сама.
+/// Сустав за суставом. Размеры в метрах, места от точки крепления.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Limb {
-    /// Место на позвоночнике, номер позвонка с дробью.
-    pub at: f32,
+    /// Нога стоит на земле и достаёт до неё сама, рука висит, куда вытянули.
+    pub stand: bool,
     pub end: End,
-    /// Колено вперёд (задняя нога) или локоть назад (передняя, рука).
-    pub hind: bool,
-    /// Толщина мышц у туловища, м.
+    /// Толщина мышц у тела и у запястья.
     pub thick: f32,
-    /// Толщина у запястья или щиколотки, м.
     pub thin: f32,
-    /// Длина руки, м. Ноги сами достают до земли.
-    pub len: f32,
-    /// Доля верхнего отдела в паре «верхний + средний».
+    /// Куда вынесена стопа или запястье: наружу, вверх, вперёд. У ноги высота не нужна.
+    pub reach: Vec3,
+    /// Доля верхнего отдела.
     pub upper: f32,
-    /// Длина плюсны, доля высоты ноги.
-    pub meta: f32,
-    /// 0 = вся ступня на земле, 0,5 = на пальцах, 1 = на копыте.
-    pub heel: f32,
-    /// Насколько нога распрямлена.
+    /// Насколько вытянута: 1 = прямая.
     pub straight: f32,
-    /// Постановка: 0 под телом, 1 вбок.
-    pub sprawl: f32,
+    /// Куда смотрит колено: 0 вперёд, π/2 наружу, π назад.
+    pub bend: f32,
+    /// Длина плюсны, доля высоты ноги, и подъём пятки: 0 вся ступня, 1 на копыте.
+    pub meta: f32,
+    pub heel: f32,
     pub toes: u8,
-    /// Размер стопы или кисти, м.
     pub foot: f32,
     pub claw: f32,
 }
 
+/// Одна прилепленная часть.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub enum Pupil {
-    Round,
-    Slit,
-    Bar,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Head {
-    /// Длина черепа от затылка до носа, м.
+pub struct Piece {
+    /// Номер в [`crate::design::DESIGNS`].
+    pub look: u8,
+    /// На чём сидит: 0 туловище, k + 1 часть номер k (рот или конечность, стоит раньше в списке).
+    pub on: u8,
+    /// Место вдоль основы и направление от её оси наружу: вбок, вверх, вперёд.
+    pub u: f32,
+    pub dir: Vec3,
+    /// Есть ли зеркальная пара.
+    pub twin: bool,
     pub size: f32,
-    /// Наклон к горизонту, рад.
-    pub pitch: f32,
-    pub wide: f32,
-    /// Ширина и высота кончика морды, доли длины черепа.
-    pub muzzle: f32,
-    /// Доля длины, на которой сидит глаз: меньше = морда длиннее.
-    pub eye_at: f32,
-    pub eye: f32,
-    /// 0 = глаза вперёд, 1 = по бокам.
-    pub eye_side: f32,
-    pub pupil: Pupil,
-    pub iris: [u8; 3],
-    pub brow: f32,
-    pub jaw: f32,
-    /// Раскрытие пасти, рад.
-    pub gape: f32,
-    pub teeth: f32,
-    pub ear: f32,
-    /// 0 = торчат вверх, 1 = в стороны и вниз.
-    pub ear_low: f32,
-    pub ear_wide: f32,
-    pub horn: f32,
-    pub horn_curl: f32,
+    /// Поворот вокруг своей оси и наклон оси.
+    pub spin: f32,
+    pub lean: Vec2,
+    /// До четырёх тонкостей, у каждого семейства свои, от 0 до 1.
+    pub tune: [f32; 4],
+    pub tint: [u8; 3],
+    pub limb: Option<Limb>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -104,18 +93,6 @@ pub struct Hide {
     /// Длина шерсти или размер чешуи, м.
     pub grain: f32,
     pub gloss: f32,
-    /// Гребень вдоль спины: высота, м. У меха это грива.
-    pub crest: f32,
-}
-
-/// Поза: живое тело не стоит по линейке.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Pose {
-    pub head_turn: f32,
-    pub tail_sway: f32,
-    pub step: f32,
-}
-
-impl Pose {
-    pub const STILL: Pose = Pose { head_turn: 0.0, tail_sway: 0.0, step: 0.0 };
+    /// Грива на загривке у мехового зверя, м.
+    pub mane: f32,
 }

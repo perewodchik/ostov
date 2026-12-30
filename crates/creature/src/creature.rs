@@ -1,35 +1,78 @@
-//! Зверь целиком: туловище, голова и конечности одним объёмом, плюс твёрдые детали и поза.
+//! Зверь целиком: туловище и всё, что на него налепили, одним объёмом, плюс твёрдые детали.
 use crate::Flesh;
+use crate::design::{Family, Pupil};
 use crate::form::{Hard, Part, smin, smooth};
 use crate::genome::Genome;
 use crate::limbs::Rig;
-use crate::plan::{Cover, End, Hide, Pose};
-use crate::rig::{Bind, HEAD, LIMB, PER_LIMB};
-use crate::skull::Skull;
-use glam::{Quat, Vec3};
+use crate::lump::{Lump, Mark, Seat};
+use crate::plan::{Cover, End, Hide, Piece};
+use crate::rig::Bind;
+use crate::skull::{Head, Skull};
+use glam::{Mat3, Quat, Vec3};
+
+pub enum Body {
+    Jaws(Skull),
+    Limb(Box<Rig>),
+    Lump(Box<Lump>),
+}
+
+/// Форма одной части для правой стороны. Левую даёт отражение.
+pub struct Grown {
+    pub body: Body,
+    pub seat: Seat,
+    /// Под каким местом хребта сидит вся цепочка, на которой она держится.
+    pub at: f32,
+    pub flips: Vec<bool>,
+}
+
+/// Часть на своём месте: какая форма и отражена ли.
+#[derive(Clone, Debug)]
+pub struct Solid {
+    pub piece: usize,
+    pub flip: bool,
+    centre: Vec3,
+    reach: f32,
+    /// Кость, за которую держится жёсткая часть; у конечности номер её цепочки.
+    pub bind: Bind,
+    pub limb: Option<usize>,
+}
 
 pub struct Creature {
     pub torso: Flesh,
-    pub skull: Skull,
-    pub rigs: Vec<Rig>,
+    pub grown: Vec<Grown>,
+    pub solids: Vec<Solid>,
     pub hide: Hide,
     pub hard: Hard,
-    /// За какую кость держится каждая точка твёрдых деталей.
+    /// За какую кость держится каждая точка твёрдых деталей и чья она.
     pub hard_bind: Vec<Bind>,
-    pose: Pose,
-    /// Поворот и сдвиг середины тела вбок по кольцам: место, поворот, новая середина.
-    bend: Vec<(f32, f32, Vec3, Vec3)>,
-    pub ground: f32,
+    pub hard_owner: Vec<Owner>,
+}
+
+/// Чья точка: 0 туловище, k + 1 часть k. И с какой она стороны.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Owner {
+    pub part: u8,
+    pub flip: bool,
+}
+
+pub struct EyeBall {
+    pub c: Vec3,
+    pub r: f32,
+    pub look: Vec3,
+    pub up: Vec3,
+    pub pupil: Pupil,
+    pub tint: [u8; 3],
+    pub bind: Bind,
+    pub owner: Owner,
 }
 
 /// Что рядом с точкой или блоком: остальное считать незачем.
 pub struct Near {
     rings: Option<(usize, usize)>,
-    head: bool,
-    limbs: Vec<(u8, Vec<u16>)>,
+    solids: Vec<(u16, Vec<u16>)>,
 }
 
-/// Всё, что шейдеру нужно знать про место на коже.
+/// Всё, что шейдеру и скелету нужно знать про место на коже.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Spotlight {
     pub s: f32,
@@ -37,7 +80,7 @@ pub struct Spotlight {
     pub length: f32,
     /// 0 хребет, 1 живот.
     pub belly: f32,
-    /// На конечности 0 у туловища и 1 на пальцах, на голове 0 у затылка и 1 у носа.
+    /// На конечности 0 у туловища и 1 на пальцах, на морде 0 у затылка и 1 у носа.
     pub distal: f32,
     pub bare: f32,
     pub wet: f32,
@@ -48,117 +91,245 @@ pub struct Spotlight {
     pub flow: Vec3,
     pub fur: f32,
     pub bind: Bind,
+    pub owner: Owner,
+}
+
+pub fn flip(p: Vec3, on: bool) -> Vec3 {
+    if on { Vec3::new(-p.x, p.y, p.z) } else { p }
+}
+
+fn vary(t: f32, by: f32) -> f32 {
+    by.powf(2.0 * t - 1.0)
+}
+
+/// Проекция `v` поперёк `axis`.
+fn across(v: Vec3, axis: Vec3, spare: Vec3) -> Vec3 {
+    let q = v - axis * v.dot(axis);
+    if q.length() > 0.12 { q.normalize() } else { (spare - axis * spare.dot(axis)).normalize_or(axis.any_orthonormal_vector()) }
+}
+
+/// Касательные, в которых меряется наклон части: вбок и вверх.
+pub fn tangents(axis: Vec3) -> (Vec3, Vec3) {
+    let up = across(Vec3::Y, axis, Vec3::NEG_Z);
+    (up.cross(axis), up)
 }
 
 impl Creature {
-    pub fn new(g: &Genome, pose: Pose, cell: f32) -> Creature {
-        let torso = Flesh::new(g, cell);
-        let mut hard = Hard::default();
-        let mut hard_bind = vec![];
-        let n0 = &g.nodes[0];
-        let mut skull = Skull::new(g.head, Vec3::new(0.0, n0.at.y + n0.sag, n0.at.x));
-        let start = std::mem::take(&mut skull.hard);
-        let mut rigs = vec![];
-        for (i, l) in g.limbs.iter().enumerate() {
-            let (c, size) = torso.section_at(l.at);
-            for side in [1.0f32, -1.0] {
-                // шаг: диагональные ноги вместе
-                let step = pose.step * side * if (i % 2 == 0) ^ l.hind { 1.0 } else { -1.0 };
-                let hip = c + if l.hind { Vec3::new(side * size.x * 0.56, -size.y * 0.12, 0.0) } else { Vec3::new(side * size.x * 0.62, -size.y * 0.30, 0.0) };
-                rigs.push(Rig::new(*l, side, hip, step, l.len, &mut hard));
-                // копыта и когти сидят на пальцах, ногти на кисти
-                let last = if l.end == End::Hand { 2 } else { 3 };
-                hard_bind.resize(hard.pos.len(), Bind::one(LIMB + (rigs.len() - 1) * PER_LIMB + last));
+    pub fn new(g: &Genome, cell: f32) -> Creature {
+        let mut c = Creature { torso: Flesh::new(g, cell), grown: vec![], solids: vec![], hide: g.hide, hard: Hard::default(), hard_bind: vec![], hard_owner: vec![] };
+        let mut limbs = 0;
+        for (i, p) in g.pieces.iter().enumerate() {
+            let one = c.grow(p);
+            for f in one.flips.clone() {
+                let bind = c.root_bind(p, &one, f);
+                let (centre, reach, limb) = match &one.body {
+                    Body::Jaws(s) => (s.centre, s.reach + 0.10 * s.l, None),
+                    Body::Limb(r) => (r.centre, r.reach + r.root_k, Some(limbs)),
+                    Body::Lump(l) => (l.centre, l.reach + l.k + l.eye.map_or(0.0, |e| 1.3 * e.r), None),
+                };
+                limbs += usize::from(limb.is_some());
+                c.solids.push(Solid { piece: i, flip: f, centre: flip(centre, f), reach, bind, limb });
+            }
+            c.grown.push(one);
+        }
+        for s in &c.solids {
+            let (hard, one) = match &c.grown[s.piece].body {
+                Body::Jaws(k) => (&k.hard, s.bind),
+                Body::Limb(r) => (&r.hard, Bind::limb(s.limb.unwrap(), if r.limb.stand { 3 } else { 2 })),
+                Body::Lump(l) => (&l.hard, s.bind),
+            };
+            let base = c.hard.pos.len();
+            c.hard.add(hard, s.flip);
+            let owner = Owner { part: s.piece as u8 + 1, flip: s.flip };
+            c.hard_owner.resize(c.hard.pos.len(), owner);
+            // ряд вдоль спины гнётся вместе с ней, остальное держится целиком
+            if matches!(g.pieces[s.piece].design().family, Family::Row { .. }) && g.pieces[s.piece].on == 0 {
+                for k in base..c.hard.pos.len() {
+                    let u = c.torso.node_at(c.torso.nearest(flip(c.hard.pos[k], s.flip)));
+                    c.hard_bind.push(Bind::spine(u));
+                }
+            } else {
+                c.hard_bind.resize(c.hard.pos.len(), one);
             }
         }
-        let mut c = Creature { torso, skull, rigs, hide: g.hide, hard, hard_bind, pose, bend: vec![], ground: 0.0 };
-        c.make_bend();
-        // детали конечностей стоят как есть, детали головы поворачиваются вместе с ней
-        let mut head = start;
-        for (p, n) in head.pos.iter_mut().zip(&mut head.normal) {
-            (*p, *n) = c.posed(*p, *n, 0.0);
-        }
-        c.grow_crest(g);
-        c.hard.append(head);
-        c.hard_bind.resize(c.hard.pos.len(), Bind::one(HEAD));
         c
     }
 
-    fn make_bend(&mut self) {
-        let rings = self.torso.rings_at();
-        let (chest, hip, end) = (self.torso.chest_at(), self.torso.hip_at(), rings.last().unwrap().0);
-        let yaw = |s: f32| {
-            if s < chest {
-                self.pose.head_turn * smooth(chest, chest * 0.12, s)
-            } else {
-                let t = ((s - hip) / (end - hip)).clamp(0.0, 1.0);
-                self.pose.tail_sway * (1.6 * (t * 3.6).sin() * t.sqrt())
+    /// Ось основы у места `u`: точка внутри и оси «вбок, вверх, вперёд».
+    fn axis_of(&self, on: u8, u: f32) -> (Vec3, Mat3) {
+        if on == 0 {
+            let (c, back, _) = self.torso.frame(self.torso.mark(u));
+            let fwd = -back;
+            return (c, Mat3::from_cols(Vec3::X, fwd.cross(Vec3::X), fwd));
+        }
+        match &self.grown[on as usize - 1].body {
+            Body::Jaws(s) => (s.axis(u), Mat3::from_cols(s.r, s.u, s.f)),
+            Body::Limb(r) => {
+                let (c, d) = r.axis(u);
+                let z = across(Vec3::Z, d, Vec3::Y);
+                (c, Mat3::from_cols((-d).cross(z), -d, z))
+            }
+            Body::Lump(l) => (l.centre, Mat3::IDENTITY),
+        }
+    }
+
+    fn base_dist(&self, on: u8, p: Vec3) -> f32 {
+        if on == 0 {
+            return self.torso.field(p);
+        }
+        match &self.grown[on as usize - 1].body {
+            Body::Jaws(s) => s.dist(p),
+            Body::Limb(r) => r.dist(p, &(0..r.parts.len() as u16).collect::<Vec<_>>()),
+            Body::Lump(l) => l.over(1e3, p),
+        }
+    }
+
+    /// Где поверхность основы пересекает луч от её оси.
+    fn surface(&self, on: u8, u: f32, dir: Vec3) -> (Vec3, Vec3) {
+        let (c, f) = self.axis_of(on, u);
+        let d = (f * dir).normalize_or(Vec3::Y);
+        let mut t = 0.0;
+        for _ in 0..70 {
+            let v = self.base_dist(on, c + d * t);
+            if v > -0.0008 {
+                break;
+            }
+            t += (-v * 0.75).max(0.0015);
+        }
+        let p = c + d * t;
+        let e = 0.004;
+        let g = |a: Vec3| self.base_dist(on, p + a * e) - self.base_dist(on, p - a * e);
+        (p, Vec3::new(g(Vec3::X), g(Vec3::Y), g(Vec3::Z)).normalize_or(d))
+    }
+
+    /// Обратное действие: куда на основе приходится точка кожи. `p` уже для правой стороны.
+    pub fn place(&self, on: u8, p: Vec3) -> (f32, Vec3) {
+        let u = if on == 0 {
+            self.torso.node_at(self.torso.nearest(p))
+        } else {
+            match &self.grown[on as usize - 1].body {
+                Body::Jaws(s) => s.along(p),
+                Body::Limb(r) => {
+                    let (k, t) = r.bone_at(p);
+                    k as f32 + t
+                }
+                Body::Lump(_) => 0.0,
             }
         };
-        let mid = rings.iter().position(|r| r.0 >= (chest + hip) * 0.5).unwrap_or(0);
-        let mut out: Vec<(f32, f32, Vec3, Vec3)> = rings.iter().map(|(s, c)| (*s, yaw(*s), *c, *c)).collect();
-        for i in mid + 1..out.len() {
-            let d = out[i].2 - out[i - 1].2;
-            out[i].3 = out[i - 1].3 + Quat::from_rotation_y((out[i].1 + out[i - 1].1) * 0.5) * d;
-        }
-        for i in (0..mid).rev() {
-            let d = out[i].2 - out[i + 1].2;
-            out[i].3 = out[i + 1].3 + Quat::from_rotation_y((out[i].1 + out[i + 1].1) * 0.5) * d;
-        }
-        self.bend = out;
+        let (c, f) = self.axis_of(on, u);
+        (u, (f.transpose() * (p - c)).normalize_or(Vec3::Y))
     }
 
-    /// Переносит точку покоя в позу: шея и хвост изгибаются вбок.
-    pub fn posed(&self, p: Vec3, n: Vec3, s: f32) -> (Vec3, Vec3) {
-        let i = self.bend.partition_point(|b| b.0 <= s).clamp(1, self.bend.len() - 1);
-        let (a, b) = (&self.bend[i - 1], &self.bend[i]);
-        let t = ((s - a.0) / (b.0 - a.0)).clamp(0.0, 1.0);
-        let q = Quat::from_rotation_y(a.1 + (b.1 - a.1) * t);
-        (a.3.lerp(b.3, t) + q * (p - a.2.lerp(b.2, t)), q * n)
+    /// Собственная ось части до наклона.
+    fn rest_axis(piece: &Piece, n: Vec3) -> Vec3 {
+        let a = piece.design().axis;
+        (n * a.x + Vec3::Y * a.y + Vec3::Z * a.z).normalize_or(n)
     }
 
-    fn grow_crest(&mut self, g: &Genome) {
-        let h = g.hide.crest;
-        if h < 0.01 || g.hide.cover == Cover::Fur {
-            return;
-        }
-        let end = self.bend.last().unwrap().0;
-        let count = 26;
-        let mut hard = Hard::default();
-        for i in 0..count {
-            let t = i as f32 / (count - 1) as f32;
-            let s = end * (0.035 + 0.80 * t);
-            let (top, up, back) = self.torso.ridge(s);
-            // выше всего над плечами, к хвосту сходит на нет
-            let k = 0.35 + 0.65 * (-((t - 0.24) / 0.20).powi(2)).exp();
-            let k = k * smooth(0.0, 0.06, t) * (1.0 - 0.75 * smooth(0.5, 1.0, t)) * if i % 2 == 0 { 1.0 } else { 0.78 };
-            let l = h * k;
-            let w = l * 0.24 + 0.004;
-            let a = top - up * w * 0.7;
-            let tip = top + up * l + back * l * 0.85;
-            let from = hard.pos.len();
-            hard.tube(&[a, top + up * l * 0.45 + back * l * 0.18, top + up * l * 0.82 + back * l * 0.50, tip], &[w, w * 0.72, w * 0.36, 0.001], Vec3::X, 0.42, 2.0);
-            for j in from..hard.pos.len() {
-                let (p, n) = self.posed(hard.pos[j], hard.normal[j], s);
-                (hard.pos[j], hard.normal[j]) = (p, n);
+    fn seat(&self, piece: &Piece, dir: Vec3) -> Seat {
+        let (p, n) = self.surface(piece.on, piece.u, dir);
+        // рот на переднем конце смотрит вперёд, а не туда, куда кончик шеи
+        let n = if piece.on == 0 && matches!(piece.design().family, Family::Jaws { .. } | Family::Beak { .. }) && dir.z > 0.6 { (n + Vec3::Z * 1.6).normalize() } else { n };
+        let a = Self::rest_axis(piece, n);
+        let (r, u) = tangents(a);
+        let axis = (a + r * piece.lean.x + u * piece.lean.y).normalize_or(a);
+        let turn = Quat::from_axis_angle(axis, piece.spin);
+        let up = turn * across(Vec3::Y, axis, if axis.y > 0.0 { Vec3::NEG_Z } else { Vec3::Z });
+        let fwd = turn * across(Vec3::Z, axis, Vec3::Y);
+        Seat { p, n, axis, up, side: up.cross(axis), fwd, spin: piece.spin }
+    }
+
+    /// Наклон, при котором часть смотрит вдоль `axis`.
+    pub fn lean_for(&self, piece: &Piece, n: Vec3, axis: Vec3) -> glam::Vec2 {
+        let a = Self::rest_axis(piece, n);
+        let (r, u) = tangents(a);
+        let k = axis.dot(a).max(0.18);
+        glam::Vec2::new(axis.dot(r) / k, axis.dot(u) / k)
+    }
+
+    fn grow(&self, piece: &Piece) -> Grown {
+        let host = (piece.on > 0).then(|| &self.grown[piece.on as usize - 1]);
+        let central = host.is_none_or(|h| h.flips == [false] && h.seat.p.x.abs() < 1e-4);
+        let mut dir = piece.dir;
+        let flips = match host {
+            Some(h) if !central => h.flips.clone(),
+            _ if piece.twin && dir.x.abs() > 1e-3 => vec![false, true],
+            _ => vec![dir.x < -1e-3],
+        };
+        if central {
+            dir.x = dir.x.abs();
+            if dir.x <= 1e-3 {
+                dir.x = 0.0;
             }
-            let hold = self.hold(Vec3::ZERO, s, 0.0, &[]);
-            self.hard_bind.resize(self.hard.pos.len() + hard.pos.len(), hold);
         }
-        self.hard.append(hard);
+        let seat = self.seat(piece, dir);
+        let at = host.map_or(piece.u, |h| h.at);
+        let t = piece.tune;
+        let body = match piece.design().family {
+            Family::Jaws { wide, muzzle, snout, jaw, gape, teeth, sink } => {
+                let head = Head {
+                    size: piece.size,
+                    snout: (snout - (t[0] - 0.5) * 0.24).clamp(0.26, 0.60),
+                    wide: (wide * vary(t[1], 1.35)).clamp(0.55, 1.9),
+                    muzzle: (muzzle * vary(t[1], 1.25)).clamp(0.06, 0.27),
+                    jaw,
+                    gape: (gape + (t[2] - 0.5) * 0.6).clamp(0.0, 0.6),
+                    teeth: if t[3] < 0.04 { 0.0 } else { (teeth.max(if t[3] > 0.55 { 0.4 } else { 0.0 }) * vary(t[3], 1.8)).min(2.4) },
+                };
+                Body::Jaws(Skull::new(head, seat.p - seat.axis * sink * piece.size, seat.axis, seat.up))
+            }
+            Family::Limb(_) => {
+                let l = piece.limb.unwrap_or_else(|| unreachable!("у ноги всегда есть суставы"));
+                let (c, _) = self.axis_of(piece.on, piece.u);
+                let hip = if piece.on == 0 {
+                    let q = c + (seat.p - c) * 0.62;
+                    // бедро прячется в теле, но не выше хребта
+                    q - Vec3::Y * 0.10 * (seat.p - c).length()
+                } else {
+                    seat.p - seat.n * l.thick * 0.4
+                };
+                let wide = self.torso.section_at(at).1.x;
+                let clear = if dir.x > 1e-3 && piece.on == 0 { (wide * 0.52).max(l.foot * 0.36) } else if piece.on == 0 { 0.0 } else { hip.x.max(0.0) };
+                Body::Limb(Box::new(Rig::new(l, hip, clear)))
+            }
+            _ => {
+                let surf = |u: f32| -> Option<(Vec3, Vec3, Vec3)> {
+                    let (p, n) = self.surface(piece.on, u, dir);
+                    let back = -self.axis_of(piece.on, u).1.z_axis;
+                    let lean = Quat::from_axis_angle(back, piece.lean.x * 0.5) * n;
+                    p.is_finite().then_some((p, lean, (back - lean * back.dot(lean)).normalize_or(back)))
+                };
+                let span = if piece.on == 0 {
+                    (0.15, self.torso.last_node() - 0.15)
+                } else if let Some(Grown { body: Body::Limb(_), .. }) = host {
+                    (0.4, 2.6)
+                } else {
+                    (0.06, 0.88)
+                };
+                Body::Lump(Box::new(Lump::new(piece, seat, &surf, span)))
+            }
+        };
+        Grown { body, seat, at, flips }
+    }
+
+    /// За что держится основание части.
+    fn root_bind(&self, piece: &Piece, one: &Grown, flipped: bool) -> Bind {
+        if piece.on == 0 {
+            return if piece.u < 0.75 { Bind::head() } else { Bind::spine(piece.u) };
+        }
+        let host = piece.on as usize - 1;
+        let s = self.solids.iter().find(|s| s.piece == host && (s.flip == flipped || self.grown[host].flips.len() == 1)).expect("основа построена раньше");
+        match (&self.grown[host].body, s.limb) {
+            (Body::Limb(r), Some(n)) => Bind::limb(n, r.bone_at(one.seat.p).0),
+            _ => s.bind,
+        }
     }
 
     pub fn bounds(&self) -> (Vec3, Vec3) {
         let (mut lo, mut hi) = self.torso.bounds();
-        let mut add = |c: Vec3, r: f32| {
-            lo = lo.min(c - r);
-            hi = hi.max(c + r);
-        };
-        add(self.skull.centre, self.skull.reach);
-        for r in &self.rigs {
-            for p in &r.parts {
-                add(p.centre, p.reach);
-            }
+        for s in &self.solids {
+            lo = lo.min(s.centre - s.reach);
+            hi = hi.max(s.centre + s.reach);
         }
         (lo, hi)
     }
@@ -166,46 +337,63 @@ impl Creature {
     /// Кто может повлиять на поверхность внутри шара.
     pub fn near(&self, c: Vec3, r: f32, cell: f32) -> Near {
         let margin = r + 2.0 * cell;
-        let touch = |p: &Part, k: f32| (p.centre - c).length() < p.reach + margin + k;
-        let limbs = self
-            .rigs
+        let solids = self
+            .solids
             .iter()
             .enumerate()
-            .filter_map(|(i, rig)| {
+            .filter(|(_, s)| (s.centre - c).length() < s.reach + margin)
+            .filter_map(|(i, s)| {
+                let Body::Limb(rig) = &self.grown[s.piece].body else { return Some((i as u16, vec![])) };
+                let q = flip(c, s.flip);
+                let touch = |p: &Part, k: f32| (p.centre - q).length() < p.reach + margin + k;
                 let ids: Vec<u16> = rig
                     .parts
                     .iter()
                     .enumerate()
-                    .filter(|(_, p)| touch(p, p.k.max(rig.root_k)) && p.dist(c) < margin + p.k.max(rig.root_k) * 1.2)
+                    .filter(|(_, p)| touch(p, p.k.max(rig.root_k)) && p.dist(q) < margin + p.k.max(rig.root_k) * 1.2)
                     .map(|(j, _)| j as u16)
                     .collect();
-                (!ids.is_empty()).then_some((i as u8, ids))
+                (!ids.is_empty()).then_some((i as u16, ids))
             })
             .collect();
-        Near { rings: self.torso.reach(c, r), head: (self.skull.centre - c).length() < self.skull.reach + margin + 0.1 * self.skull.l, limbs }
+        Near { rings: self.torso.reach(c, r), solids }
     }
 
     fn torso_at(&self, p: Vec3, near: &Near) -> (f32, f32) {
         near.rings.and_then(|w| self.torso.reach_within(p, w)).map_or((1.0, 0.0), |r| self.torso.field_on(p, r.0, r.1))
     }
 
+    fn body(&self, i: u16) -> (&Solid, &Body) {
+        let s = &self.solids[i as usize];
+        (s, &self.grown[s.piece].body)
+    }
+
     pub fn field(&self, p: Vec3, near: &Near) -> f32 {
-        let (mut body, _) = self.torso_at(p, near);
-        if near.head {
-            body = smin(body, self.skull.dist(p), 0.16 * self.skull.l);
+        let mut d = self.torso_at(p, near).0;
+        for (i, _) in &near.solids {
+            if let (s, Body::Jaws(k)) = self.body(*i) {
+                d = smin(d, k.dist(flip(p, s.flip)), 0.16 * k.l);
+            }
         }
-        let mut best = body;
-        for (i, ids) in &near.limbs {
-            let r = &self.rigs[*i as usize];
-            best = best.min(smin(body, r.dist(p, ids), r.root_k));
+        // ноги срастаются с телом, но не друг с другом
+        let trunk = d;
+        for (i, ids) in &near.solids {
+            if let (s, Body::Limb(r)) = self.body(*i) {
+                d = d.min(smin(trunk, r.dist(flip(p, s.flip), ids), r.root_k));
+            }
         }
-        best
+        for (i, _) in &near.solids {
+            if let (s, Body::Lump(l)) = self.body(*i) {
+                d = l.over(d, flip(p, s.flip));
+            }
+        }
+        d
     }
 
     pub fn describe(&self, p: Vec3, n: Vec3, near: &Near) -> Spotlight {
-        let end = self.bend.last().unwrap().0;
+        let end = self.torso.end();
         let (torso, s) = self.torso_at(p, near);
-        let mut o = Spotlight { s, length: s / end, fur: 1.0, ..Default::default() };
+        let mut o = Spotlight { s, length: s / end, fur: 1.0, bind: Bind::spine(self.torso.node_at(s)), ..Default::default() };
         let (c, dir, size) = self.torso.frame(s);
         // живот: и по месту на сечении, и по тому, куда смотрит кожа
         let v = (p - c).dot(dir.cross(Vec3::X).normalize_or(Vec3::Y)) / size.y;
@@ -215,136 +403,157 @@ impl Creature {
         let neck = smooth(self.torso.chest_at() * 1.15, self.torso.chest_at() * 0.5, s);
         let tail = smooth(self.torso.hip_at(), end, s);
         // грива на загривке, пышный хвост, короткая шерсть на боках
-        o.fur = 0.85 + (self.hide.crest * 9.0).min(1.3) * neck * smooth(0.1, 0.8, v) + 0.45 * neck * o.belly + 0.9 * (tail * std::f32::consts::PI).sin().max(0.0);
-        let spine = s;
-        let (mut skull, mut held) = (0.0, vec![]);
-        if near.head {
-            let d = self.skull.dist(p);
-            let w = smooth(0.05 * self.skull.l, -0.05 * self.skull.l, d - torso);
-            skull = w;
+        o.fur = 0.85 + (self.hide.mane * 9.0).min(1.3) * neck * smooth(0.1, 0.8, v) + 0.45 * neck * o.belly + 0.9 * (tail * std::f32::consts::PI).sin().max(0.0);
+        let mut body = torso;
+        for (i, _) in &near.solids {
+            let (sol, Body::Jaws(k)) = self.body(*i) else { continue };
+            let (q, m) = (flip(p, sol.flip), flip(n, sol.flip));
+            let d = k.dist(q);
+            let w = smooth(0.05 * k.l, -0.05 * k.l, d - torso);
+            body = smin(body, d, 0.16 * k.l);
             if w > 0.0 {
-                let f = self.skull.face(p, n);
+                let f = k.face(q, m);
                 o.s *= 1.0 - w;
                 o.length *= 1.0 - w;
                 // низ морды и щёки светлые
                 let chin = smooth(0.075, -0.045, f.u) * smooth(0.75, -0.2, n.y);
                 o.belly += (chin - o.belly) * w;
-                o.flow = o.flow.lerp(self.skull.flow(p), w);
+                o.flow = o.flow.lerp(flip(k.flow(q), sol.flip), w);
                 let len = 0.25 + 0.42 * smooth(0.70, 0.10, f.f) + 0.95 * smooth(0.34, 0.10, f.f) * smooth(0.12, -0.10, f.u);
-                o.fur += ((len * (1.0 - f.bare)).max(0.0) * (1.0 - 0.45 * f.ear) * (1.0 - 0.93 * f.cup) - o.fur) * w;
+                o.fur += ((len * (1.0 - f.bare)).max(0.0) - o.fur) * w;
                 // влажная кожаная мочка носа бывает только у пушистых
-                o.bare = if self.hide.cover == Cover::Fur { f.bare } else { f.lid.max(f.flesh) } * w;
+                o.bare = if self.hide.cover == Cover::Fur { f.bare } else { f.flesh } * w;
                 o.wet = f.wet * w;
-                o.thin = f.ear * (0.25 + 0.75 * f.cup) * w;
                 o.flesh = f.flesh * w;
-                o.part = w;
-                o.distal = f.f.clamp(0.0, 1.0) * w;
+                o.part += (1.0 - o.part) * w;
+                o.distal += (f.f.clamp(0.0, 1.0) - o.distal) * w;
+                o.bind = o.bind.mix(sol.bind, w);
+                if w > 0.5 {
+                    o.owner = Owner { part: sol.piece as u8 + 1, flip: sol.flip };
+                }
             }
         }
-        for (i, ids) in &near.limbs {
-            let r = &self.rigs[*i as usize];
-            let d = r.dist(p, ids);
-            let w = smooth(0.55 * r.root_k, -0.35 * r.root_k, d - torso);
+        for (i, ids) in &near.solids {
+            let (sol, Body::Limb(r)) = self.body(*i) else { continue };
+            let (q, m) = (flip(p, sol.flip), flip(n, sol.flip));
+            let d = r.dist(q, ids);
+            let w = smooth(0.55 * r.root_k, -0.35 * r.root_k, d - body);
             if w > 0.0 {
-                let (t, bone) = r.along(p);
-                held.push((*i as usize, w));
-                let inner = smooth(0.35, 1.0, -n.x * r.side) * (1.0 - smooth(0.12, 0.38, t));
+                let (t, bone) = r.along(q);
+                let bone = flip(bone, sol.flip);
+                let inner = smooth(0.35, 1.0, -m.x) * (1.0 - smooth(0.12, 0.38, t));
                 // у туловища нога красится как туловище, иначе на бедре видна заплата
-                o.belly *= 1.0 - 0.9 * w * smooth(-0.35, 0.35, n.x * r.side);
+                o.belly *= 1.0 - 0.9 * w * smooth(-0.35, 0.35, m.x);
                 let own = w * smooth(0.02, 0.20, t);
                 o.belly += (inner * 0.70 - o.belly) * own;
                 o.distal += (t - o.distal) * w;
                 o.flow = o.flow.lerp(bone, w * smooth(0.05, 0.35, t));
-                let long = if r.limb.end == End::Hand { 0.55 } else { 0.70 };
+                let long = if r.limb.stand { 0.70 } else { 0.55 };
                 let feather = 0.55 * smooth(0.2, 0.45, t) * smooth(0.8, 0.6, t) * smooth(0.2, 0.9, -n.z);
                 o.fur += (long * (1.0 - 0.72 * smooth(0.35, 0.9, t)) + feather - o.fur) * w * smooth(0.0, 0.25, t).max(0.3);
-                if r.limb.end == End::Hand {
-                    let palm = smooth(0.84, 0.93, t) * smooth(0.1, 0.7, -n.x * r.side * 0.5 - n.y * 0.7);
+                if !r.limb.stand {
+                    let palm = smooth(0.84, 0.93, t) * smooth(0.1, 0.7, -m.x * 0.5 - m.y * 0.7);
                     o.bare = o.bare.max(palm * w);
                     o.fur *= 1.0 - 0.8 * smooth(0.88, 0.95, t) * w;
                 } else {
                     o.bare = o.bare.max(w * smooth(0.86, 0.93, t) * smooth(-0.3, -0.8, n.y));
                 }
-                let (rs, _) = (self.torso.mark(r.limb.at), 0);
-                o.s += (rs - o.s) * w;
+                if matches!(r.limb.end, End::Bird | End::Point | End::Claw) {
+                    o.bare = o.bare.max(w * smooth(0.55, 0.75, t));
+                }
+                o.s += (self.torso.mark(self.grown[sol.piece].at) - o.s) * w;
                 o.part += (-1.0 - o.part) * w;
+                o.bind = o.bind.mix(r.hold(sol.limb.unwrap(), q), w);
+                if w > 0.5 {
+                    o.owner = Owner { part: sol.piece as u8 + 1, flip: sol.flip };
+                }
             }
         }
-        o.bind = self.hold(p, spine, skull, &held);
+        for (i, _) in &near.solids {
+            let (sol, Body::Lump(l)) = self.body(*i) else { continue };
+            let q = flip(p, sol.flip);
+            let w = l.mine(body, q);
+            if w > 0.0 {
+                let m: Mark = l.mark(q);
+                let limb = o.part.min(0.0);
+                o.bare = o.bare.max(m.bare * w);
+                o.wet = o.wet.max(m.wet * w);
+                o.thin = o.thin.max(m.thin * w);
+                if l.eye.is_none() {
+                    o.flow = o.flow.lerp(flip(l.axis, sol.flip), w);
+                    let len = if l.thin { 0.55 * (1.0 - 0.93 * m.cup) } else { 0.45 };
+                    o.fur += (len - o.fur) * w;
+                    // ухо и хобот красятся как голова, на ноге как нога
+                    if limb > -0.5 && self.grown[sol.piece].at < 1.5 {
+                        o.part += (1.0 - o.part) * w;
+                        o.distal += (0.1 - o.distal) * w;
+                        o.belly *= 1.0 - w;
+                    }
+                }
+                o.bind = o.bind.mix(sol.bind, w);
+                if w > 0.35 {
+                    o.owner = Owner { part: sol.piece as u8 + 1, flip: sol.flip };
+                }
+            }
+        }
         o.fur = (o.fur * (1.0 - o.bare)).max(0.0);
         o.flow = (o.flow - n * o.flow.dot(n)).normalize_or(n.any_orthonormal_vector());
         o
     }
 
-    /// Места, которым нужна мелкая сетка: центр, радиус, во сколько раз мельче.
+    /// Места, которым нужна мелкая сетка: центр, радиус, шаг в метрах.
     pub fn close_ups(&self) -> Vec<(Vec3, f32, f32)> {
-        let mut v = vec![(self.skull.centre, self.skull.reach * 1.04, 0.40 * (self.skull.l / 0.42).clamp(0.6, 1.3))];
-        for r in &self.rigs {
-            if r.limb.end != End::Hoof {
-                v.push((r.end.0, r.end.1, if r.limb.end == End::Hand { 0.38 } else { 0.48 }));
-            }
-        }
+        let mut v: Vec<(Vec3, f32, f32)> = self
+            .solids
+            .iter()
+            .filter_map(|s| {
+                let (c, r, cell) = match &self.grown[s.piece].body {
+                    Body::Jaws(k) => (k.centre, k.reach * 1.04, k.l * 0.0131),
+                    Body::Limb(r) if matches!(r.limb.end, End::Hoof | End::Point) => (r.ball, r.limb.foot * 1.2, r.limb.foot * 0.09),
+                    Body::Limb(r) => (r.end.0, r.end.1, r.limb.foot * if r.limb.stand { 0.040 } else { 0.046 }),
+                    Body::Lump(l) => {
+                        if l.fine == 0.0 || l.reach == 0.0 {
+                            return None;
+                        }
+                        match &l.eye {
+                            Some(e) if l.parts.len() < 2 => (e.c, e.r * 1.95, e.r * 0.115),
+                            Some(e) => (l.centre, l.reach + e.r * 0.5, e.r * 0.125),
+                            None if l.thin => (l.centre, l.reach * 1.05 + l.k, 0.0052),
+                            None => (l.centre, l.reach * 1.05 + l.k * 0.6, l.reach * 0.045),
+                        }
+                    }
+                };
+                Some((flip(c, s.flip), r, cell.clamp(0.0022, 0.02)))
+            })
+            .collect();
+        v.sort_by(|a, b| a.2.total_cmp(&b.2));
         v
     }
 
-    /// За что взялась мышь, если не за туловище: 0 голова, 1 и дальше пары конечностей.
-    /// Вместе с расстоянием по лучу.
-    pub fn pick(&self, from: Vec3, dir: Vec3) -> Option<(usize, f32)> {
-        // голова повёрнута вместе с шеей, поэтому луч переносится к ней в покой
-        let b = &self.bend[0];
-        let q = Quat::from_rotation_y(-b.1);
-        let (hf, hd) = (q * (from - b.3) + b.2, q * dir);
-        let march = |f: &dyn Fn(Vec3) -> f32, o: Vec3, d: Vec3, c: Vec3, r: f32| -> Option<f32> {
-            let mid = (c - o).dot(d);
-            let miss = (c - o - d * mid).length();
-            if miss > r || mid < 0.0 {
-                return None;
-            }
-            let half = (r * r - miss * miss).sqrt();
-            let (mut t, end) = ((mid - half).max(0.0), mid + half);
-            for _ in 0..90 {
-                let v = f(o + d * t);
-                if v < 0.003 {
-                    return Some(t);
-                }
-                t += v * 0.8;
-                if t > end {
-                    return None;
-                }
-            }
-            None
-        };
-        let mut best = march(&|p| self.skull.dist(p), hf, hd, self.skull.centre, self.skull.reach).map(|t| (0, t));
-        for (i, r) in self.rigs.iter().enumerate() {
-            let all: Vec<u16> = (0..r.parts.len() as u16).collect();
-            let c = r.hip.lerp(r.ball, 0.5);
-            let reach = r.hip.distance(r.ball) * 0.5 + r.knee.distance(c).max(r.limb.foot * 1.6) * 0.6 + r.limb.thick;
-            if let Some(t) = march(&|p| r.dist(p, &all), from, dir, c, reach)
-                && best.is_none_or(|b| t < b.1)
-            {
-                best = Some((1 + i / 2, t));
-            }
-        }
-        best
-    }
-
-    /// Глаза в позе: середина, радиус, взгляд, верх.
-    pub fn eyes(&self) -> [(Vec3, f32, Vec3, Vec3); 2] {
-        self.skull.eyes.map(|e| {
-            let (c, look) = self.posed(e.c, e.look, 0.0);
-            let (_, up) = self.posed(e.c, e.up, 0.0);
-            (c, e.r, look, up)
-        })
+    pub fn eyes(&self) -> Vec<EyeBall> {
+        self.solids
+            .iter()
+            .filter_map(|s| {
+                let Body::Lump(l) = &self.grown[s.piece].body else { return None };
+                let e = l.eye.as_ref()?;
+                Some(EyeBall {
+                    c: flip(e.c, s.flip), r: e.r, look: flip(e.look, s.flip), up: flip(e.up, s.flip), pupil: e.pupil, tint: e.tint, bind: s.bind,
+                    owner: Owner { part: s.piece as u8 + 1, flip: s.flip },
+                })
+            })
+            .collect()
     }
 }
 
 impl Hard {
-    pub fn append(&mut self, o: Hard) {
+    pub fn add(&mut self, o: &Hard, mirrored: bool) {
         let base = self.pos.len() as u32;
-        self.pos.extend(o.pos);
-        self.normal.extend(o.normal);
-        self.uv.extend(o.uv);
-        self.kind.extend(o.kind);
-        self.index.extend(o.index.iter().map(|i| i + base));
+        self.pos.extend(o.pos.iter().map(|p| flip(*p, mirrored)));
+        self.normal.extend(o.normal.iter().map(|p| flip(*p, mirrored)));
+        self.uv.extend(&o.uv);
+        self.kind.extend(&o.kind);
+        for t in o.index.chunks(3) {
+            self.index.extend(if mirrored { [t[0], t[2], t[1]] } else { [t[0], t[1], t[2]] }.map(|i| i + base));
+        }
     }
 }

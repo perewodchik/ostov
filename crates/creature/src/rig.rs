@@ -1,15 +1,18 @@
-//! Скелет для движения: какие кости есть и за какие из них держится каждая точка кожи.
+//! Скелет: какие кости есть и за какие из них держится каждая точка кожи.
+use crate::creature::Body;
 use crate::form::smooth;
-use crate::plan::End;
+use crate::limbs::Rig;
 use crate::{Creature, Genome};
 use glam::Vec3;
 
-/// Позвонки, череп и по четыре кости на каждую из восьми конечностей. Номера постоянные.
+/// Позвонки, голова и по четыре кости на конечность. Номера постоянные.
 pub const SPINE: usize = 16;
 pub const HEAD: usize = SPINE;
 pub const LIMB: usize = SPINE + 1;
 pub const PER_LIMB: usize = 4;
-pub const BONES: usize = LIMB + 8 * PER_LIMB;
+/// Конечностей вместе с отражениями.
+pub const LIMBS: usize = 12;
+pub const BONES: usize = LIMB + LIMBS * PER_LIMB;
 
 /// До четырёх костей и их доли.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -23,16 +26,63 @@ impl Bind {
         Bind { bone: [b as u8, 0, 0, 0], share: [1.0, 0.0, 0.0, 0.0] }
     }
 
-    fn of(mut all: Vec<(usize, f32)>) -> Bind {
-        all.sort_by(|a, b| b.1.total_cmp(&a.1));
-        all.truncate(4);
-        let sum: f32 = all.iter().map(|a| a.1).sum::<f32>().max(1e-6);
-        let mut b = Bind::default();
-        for (i, (n, w)) in all.into_iter().enumerate() {
-            b.bone[i] = n as u8;
-            b.share[i] = w / sum;
+    pub fn head() -> Bind {
+        Bind::one(HEAD)
+    }
+
+    pub fn spine(u: f32) -> Bind {
+        let i = (u.max(0.0) as usize).min(SPINE - 2);
+        let f = smooth(0.0, 1.0, u - i as f32);
+        Bind { bone: [i as u8, i as u8 + 1, 0, 0], share: [1.0 - f, f, 0.0, 0.0] }
+    }
+
+    pub fn limb(n: usize, k: usize) -> Bind {
+        Bind::one(LIMB + n.min(LIMBS - 1) * PER_LIMB + k)
+    }
+
+    /// Доля `w` переходит к `o`. Остаются четыре самые весомые кости.
+    pub fn mix(self, o: Bind, w: f32) -> Bind {
+        if w >= 0.999 {
+            return o;
         }
-        b
+        let mut all: [(u8, f32); 8] = [(0, 0.0); 8];
+        let mut n = 0;
+        for (b, k) in [(self, 1.0 - w), (o, w)] {
+            for i in 0..4 {
+                let share = b.share[i] * k;
+                if share > 1e-4 {
+                    if let Some(a) = all[..n].iter_mut().find(|a| a.0 == b.bone[i]) {
+                        a.1 += share;
+                    } else {
+                        all[n] = (b.bone[i], share);
+                        n += 1;
+                    }
+                }
+            }
+        }
+        all[..n].sort_by(|a, b| b.1.total_cmp(&a.1));
+        let sum: f32 = all[..n.min(4)].iter().map(|a| a.1).sum::<f32>().max(1e-6);
+        let mut r = Bind::default();
+        for i in 0..n.min(4) {
+            (r.bone[i], r.share[i]) = (all[i].0, all[i].1 / sum);
+        }
+        r
+    }
+}
+
+impl Rig {
+    /// Кости вокруг точки: у сустава кожа делится между соседними.
+    pub fn hold(&self, n: usize, p: Vec3) -> Bind {
+        const SOFT: f32 = 0.16;
+        let (k, t) = self.bone_at(p);
+        let me = Bind::limb(n, k);
+        if t < SOFT && k > 0 {
+            me.mix(Bind::limb(n, k - 1), 0.5 - 0.5 * t / SOFT)
+        } else if t > 1.0 - SOFT && k < if self.limb.stand { 3 } else { 2 } {
+            me.mix(Bind::limb(n, k + 1), 0.5 - 0.5 * (1.0 - t) / SOFT)
+        } else {
+            me
+        }
     }
 }
 
@@ -40,8 +90,10 @@ impl Bind {
 #[derive(Clone, Copy, Debug)]
 pub struct RestLimb {
     pub at: f32,
-    pub end: End,
+    pub stand: bool,
     pub hind: bool,
+    /// Какая по счёту часть: у зеркальных одна и та же.
+    pub piece: usize,
     pub side: f32,
     pub hip: Vec3,
     pub knee: Vec3,
@@ -56,9 +108,8 @@ pub struct Rest {
     pub nodes: Vec<Vec3>,
     pub chest: f32,
     pub hip: f32,
-    /// Сначала правая, потом левая у каждой пары.
     pub limbs: Vec<RestLimb>,
-    /// Наибольшая полуширина и низ туловища: по ним строится столкновение.
+    /// Наибольшая полуширина и полувысота туловища: по ним строится столкновение.
     pub half_w: f32,
     pub half_h: f32,
     pub kilos: f32,
@@ -67,18 +118,23 @@ pub struct Rest {
 impl Rest {
     pub fn new(g: &Genome, c: &Creature) -> Rest {
         let limbs = c
-            .rigs
+            .solids
             .iter()
-            .map(|r| RestLimb {
-                at: r.limb.at,
-                end: r.limb.end,
-                hind: r.limb.hind,
-                side: r.side,
-                hip: r.hip,
-                knee: r.knee,
-                ankle: r.ankle,
-                ball: r.ball,
-                toe: r.ball + (r.ball - r.ankle).with_y(0.0).normalize_or(Vec3::Z) * r.limb.foot,
+            .filter_map(|s| {
+                let Body::Limb(r) = &c.grown[s.piece].body else { return None };
+                let f = |p: Vec3| crate::creature::flip(p, s.flip);
+                Some(RestLimb {
+                    at: c.grown[s.piece].at,
+                    stand: r.limb.stand,
+                    hind: r.limb.bend.cos() > 0.3,
+                    piece: s.piece,
+                    side: if s.flip { -1.0 } else { 1.0 },
+                    hip: f(r.hip),
+                    knee: f(r.knee),
+                    ankle: f(r.ankle),
+                    ball: f(r.ball),
+                    toe: f(r.toe),
+                })
             })
             .collect();
         let core = &g.nodes[g.chest as usize..=g.hip as usize];
@@ -91,39 +147,5 @@ impl Rest {
             half_h: core.iter().map(|n| n.half_h).fold(0.0, f32::max),
             kilos: 0.0,
         }
-    }
-}
-
-impl Creature {
-    /// `s`: место вдоль хребта, `head`: доля черепа, `limbs`: доля каждой конечности
-    /// и место на ней. Всё это уже посчитано, когда описывалась точка кожи.
-    pub(crate) fn hold(&self, p: Vec3, s: f32, head: f32, limbs: &[(usize, f32)]) -> Bind {
-        let u = self.torso.node_at(s);
-        let i = u as usize;
-        let f = smooth(0.0, 1.0, u - i as f32);
-        let mut all = vec![(i, 1.0 - f), (i + 1, f)];
-        let mut mix = |bones: &[(usize, f32)], w: f32| {
-            all.iter_mut().for_each(|a| a.1 *= 1.0 - w);
-            all.extend(bones.iter().map(|b| (b.0, b.1 * w)));
-        };
-        if head > 0.0 {
-            mix(&[(HEAD, 1.0)], head);
-        }
-        for (r, w) in limbs {
-            let base = LIMB + r * PER_LIMB;
-            let (k, t) = self.rigs[*r].bone_at(p);
-            // у сустава кожа делится между соседними костями
-            const SOFT: f32 = 0.16;
-            let mut bones = vec![(base + k, 1.0)];
-            if t < SOFT && k > 0 {
-                let a = 0.5 + 0.5 * t / SOFT;
-                bones = vec![(base + k, a), (base + k - 1, 1.0 - a)];
-            } else if t > 1.0 - SOFT && k < 3 {
-                let a = 0.5 + 0.5 * (1.0 - t) / SOFT;
-                bones = vec![(base + k, a), (base + k + 1, 1.0 - a)];
-            }
-            mix(&bones, *w);
-        }
-        Bind::of(all)
     }
 }
