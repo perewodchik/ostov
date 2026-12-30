@@ -14,6 +14,8 @@ func _ready() -> void:
 		_shots()
 	elif "host" in args or "join" in args or "seek" in args:
 		_pair()
+	elif "group" in args:
+		_group()
 	elif "hands" in args:
 		_hands()
 
@@ -40,6 +42,7 @@ func _shots() -> void:
 	c.set_process(false)
 	main.hud.visible = "ui" in args
 	var angles := {
+		hand = [0.8, 0.25, 1.3], foot = [1.0, 0.3, 1.5],
 		head = [1.15, 0.05, 1.7], face = [0.62, 0.02, 1.7], hero = [0.92, 0.02, 4.3],
 		side = [PI * 0.5, 0.05, 6.0], front = [0.18, 0.08, 6.0], threeq = [0.95, 0.10, 6.0], back = [2.5, 0.22, 6.0],
 		top = [1.2, 1.1, 6.0], close = [0.75, 0.12, 2.7], wide = [0.9, 0.09, 10.5], low = [1.25, -0.04, 5.0], belly = [1.9, 0.02, 3.2],
@@ -57,12 +60,13 @@ func _shots() -> void:
 			await settle(main.mine)
 			var box: AABB = main.mine._skin.get_aabb()
 			var eye: Vector3 = main.mine._eyes[0].position
+			var ends: PackedVector3Array = main.mine.body.ends()
 			for view: String in args.get("views", "threeq").split(","):
 				var a: Array = angles[view]
 				c.yaw = a[0]
 				c.pitch = a[1]
-				var near := view in ["head", "face", "hand"]
-				c.target = main.mine.position + (eye if near else box.get_center())
+				var near := view in ["head", "face", "hand", "foot"]
+				c.target = main.mine.position + (ends[0] if view == "hand" else ends[1] if view == "foot" else eye if near else box.get_center())
 				c.dist = a[2] * (1.0 if near else maxf(box.size.y * 1.5, box.size.length()) / 3.2)
 				c.snap()
 				await frames(int(args.get("frames", "14")))
@@ -231,4 +235,27 @@ func _pair() -> void:
 		await frames(8)
 		await save(args.shot)
 	await get_tree().create_timer(2.0).timeout
+	get_tree().quit()
+
+
+## Общий план: по зверю на каждом месте.
+func _group() -> void:
+	main.hud.visible = false
+	var c: Orbit = main.camera
+	c.set_process(false)
+	var who: PackedStringArray = args.get("who", "p1,p0,p2").split(",")
+	for i in who.size():
+		var v: CreatureView = main.mine if i == 0 else main._view(i)
+		if who[i].begins_with("p"):
+			v.body.preset(int(who[i].substr(1)))
+		else:
+			v.body.surprise(int(who[i]))
+		v.rotation.y = float(args.get("turn", "-0.9,0.45,-0.45,0.2").split(",")[i])
+	for i in who.size():
+		await settle(main.views[i])
+	var at: PackedStringArray = args.get("cam", "2.4,1.15,6.6,-0.1,1.05,-3.5").split(",")
+	c.fov = float(args.get("fov", "40"))
+	c.look_at_from_position(Vector3(float(at[0]), float(at[1]), float(at[2])), Vector3(float(at[3]), float(at[4]), float(at[5])))
+	await frames(int(args.get("frames", "8")))
+	await save(args.group)
 	get_tree().quit()

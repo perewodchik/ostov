@@ -60,11 +60,11 @@ func _light() -> void:
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.66, 0.76, 0.86)
 	env.fog_sun_scatter = 0.12
-	env.fog_density = 0.0036
+	env.fog_density = 0.0026
 	env.fog_aerial_perspective = 0.55
 	env.fog_sky_affect = 0.0
 	env.volumetric_fog_enabled = true
-	env.volumetric_fog_density = 0.0032
+	env.volumetric_fog_density = 0.0024
 	env.volumetric_fog_albedo = Color(0.92, 0.95, 1.0)
 	env.volumetric_fog_anisotropy = 0.6
 	env.volumetric_fog_length = 80.0

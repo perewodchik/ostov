@@ -30,8 +30,8 @@ pub fn fluff() -> Genome {
             Limb { at: 6.0, hind: true, thick: 0.132, thin: 0.030, upper: 0.47, meta: 0.31, heel: 0.46, straight: 0.80, toes: 4, foot: 0.175, claw: 0.17, ..LEG },
         ],
         head: Head {
-            size: 0.310, pitch: -0.10, wide: 1.32, muzzle: 0.118, eye_at: 0.46, eye: 0.128, eye_side: 0.42, pupil: Pupil::Round, iris: [240, 150, 30],
-            brow: 0.25, jaw: 0.15, gape: 0.0, teeth: 0.0, ear: 0.86, ear_low: 0.22, ear_wide: 0.50, horn: 0.0, horn_curl: 0.0,
+            size: 0.290, pitch: -0.16, wide: 1.42, muzzle: 0.150, eye_at: 0.50, eye: 0.138, eye_side: 0.36, pupil: Pupil::Round, iris: [240, 150, 30],
+            brow: 0.15, jaw: 0.30, gape: 0.0, teeth: 0.0, ear: 0.86, ear_low: 0.22, ear_wide: 0.50, horn: 0.0, horn_curl: 0.0,
         },
         hide: Hide {
             cover: Cover::Fur, back: [74, 96, 128], belly: [242, 234, 218], accent: [236, 112, 40], mark: [22, 27, 42], pattern: Pattern::Stripes,
@@ -57,7 +57,7 @@ pub fn hunter() -> Genome {
         ],
         head: Head {
             size: 0.52, pitch: -0.05, wide: 0.92, muzzle: 0.112, eye_at: 0.40, eye: 0.066, eye_side: 0.62, pupil: Pupil::Slit, iris: [214, 232, 40],
-            brow: 1.0, jaw: 0.75, gape: 0.40, teeth: 1.0, ear: 0.0, ear_low: 0.0, ear_wide: 0.0, horn: 0.0, horn_curl: 0.0,
+            brow: 1.0, jaw: 0.75, gape: 0.33, teeth: 1.0, ear: 0.0, ear_low: 0.0, ear_wide: 0.0, horn: 0.0, horn_curl: 0.0,
         },
         hide: Hide {
             cover: Cover::Scales, back: [12, 96, 98], belly: [236, 224, 158], accent: [244, 92, 30], mark: [6, 26, 38], pattern: Pattern::Stripes,
@@ -78,8 +78,8 @@ pub fn strider() -> Genome {
         hip: 8,
         tone: 0.30,
         limbs: vec![
-            Limb { at: 5.0, end: End::Hoof, thick: 0.108, thin: 0.0335, upper: 0.47, meta: 0.27, heel: 0.97, straight: 0.965, foot: 0.082, ..LEG },
-            Limb { at: 8.0, end: End::Hoof, hind: true, thick: 0.150, thin: 0.0335, upper: 0.47, meta: 0.29, heel: 0.88, straight: 0.92, foot: 0.082, ..LEG },
+            Limb { at: 5.0, end: End::Hoof, thick: 0.116, thin: 0.0385, upper: 0.47, meta: 0.27, heel: 0.97, straight: 0.955, foot: 0.098, ..LEG },
+            Limb { at: 8.0, end: End::Hoof, hind: true, thick: 0.160, thin: 0.0385, upper: 0.47, meta: 0.29, heel: 0.86, straight: 0.91, foot: 0.098, ..LEG },
         ],
         head: Head {
             size: 0.46, pitch: -0.30, wide: 0.82, muzzle: 0.148, eye_at: 0.36, eye: 0.080, eye_side: 0.95, pupil: Pupil::Bar, iris: [236, 178, 60],

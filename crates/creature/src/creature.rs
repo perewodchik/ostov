@@ -216,9 +216,10 @@ impl Creature {
                 let chin = smooth(0.075, -0.045, f.u) * smooth(0.75, -0.2, n.y);
                 o.belly += (chin - o.belly) * w;
                 o.flow = o.flow.lerp(self.skull.flow(p), w);
-                let len = 0.17 + 0.42 * smooth(0.62, 0.05, f.f) + 0.95 * smooth(0.34, 0.10, f.f) * smooth(0.12, -0.10, f.u);
+                let len = 0.25 + 0.42 * smooth(0.70, 0.10, f.f) + 0.95 * smooth(0.34, 0.10, f.f) * smooth(0.12, -0.10, f.u);
                 o.fur += ((len * (1.0 - f.bare)).max(0.0) * (1.0 - 0.45 * f.ear) * (1.0 - 0.93 * f.cup) - o.fur) * w;
-                o.bare = f.bare * w;
+                // влажная кожаная мочка носа бывает только у пушистых
+                o.bare = if self.hide.cover == Cover::Fur { f.bare } else { f.lid.max(f.flesh) } * w;
                 o.wet = f.wet * w;
                 o.thin = f.ear * (0.25 + 0.75 * f.cup) * w;
                 o.flesh = f.flesh * w;

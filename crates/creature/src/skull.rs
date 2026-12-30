@@ -178,9 +178,9 @@ impl Skull {
                 let a = 0.42 + 0.44 * t + 0.008 * ((i * 7 % 5) as f32 - 2.0);
                 // клыки ближе к носу, позади зубы мельчают
                 let fang = (-((t - 0.80) / 0.07).powi(2)).exp();
-                let len = h.teeth * self.l * (0.026 + 0.034 * fang + 0.006 * (i % 2) as f32) * (0.65 + 0.35 * t);
-                let r = len * 0.21 + 0.0008;
-                let x = s * self.half_width(a, -0.002) * 0.80;
+                let len = h.teeth * self.l * (0.040 + 0.040 * fang + 0.010 * (i % 2) as f32) * (0.65 + 0.35 * t);
+                let r = len * 0.19 + 0.0010;
+                let x = s * self.half_width(a, -0.002) * 0.88;
                 let top = self.at(a, -0.006 - 0.030 * (1.0 - t), x);
                 hard.tube(&[top + self.u * r * 1.2, top - self.u * len * 0.45 + self.f * len * 0.05, top - self.u * len - self.f * len * 0.16], &[r, r * 0.74, 0.0005], self.f, 0.72, 1.0);
                 if h.gape > 0.12 {
@@ -236,7 +236,7 @@ impl Skull {
             // линия рта
             if self.head.gape < 0.12 {
                 let line = -0.028 - 0.045 * (1.0 - smooth(0.25, 0.75, a)) + 0.012 * (a * 22.0).sin() * 0.3;
-                let along = smooth(0.24, 0.34, a);
+                let along = smooth(self.head.eye_at - 0.12, self.head.eye_at + 0.02, a);
                 d += l * along * (0.020 * (-((b - line) / 0.011).powi(2)).exp() - 0.007 * (-((b - line - 0.024) / 0.016).powi(2)).exp());
             }
             // ноздри с ободком
@@ -292,7 +292,7 @@ impl Skull {
             let between = smooth(0.03, 0.09, ang) * smooth(self.head.gape + 0.05, self.head.gape - 0.03, ang);
             flesh = between * smooth(0.25, 0.32, a) * smooth(0.55, 0.25, n.x.abs());
         }
-        let lips = if self.head.gape < 0.12 { smooth(0.030, 0.008, (b + 0.028 + 0.045 * (1.0 - smooth(0.25, 0.75, a))).abs()) * smooth(0.28, 0.4, a) } else { 0.0 };
+        let lips = if self.head.gape < 0.12 { smooth(0.030, 0.008, (b + 0.028 + 0.045 * (1.0 - smooth(0.25, 0.75, a))).abs()) * smooth(self.head.eye_at - 0.08, self.head.eye_at + 0.06, a) } else { 0.0 };
         Face { f: a, u: b, bare: nose.max(lid).max(lips * 0.9).max(flesh), wet: nose.max(lid * 0.8).max(flesh).max(lips * 0.5), ear, cup, flesh, lid }
     }
 

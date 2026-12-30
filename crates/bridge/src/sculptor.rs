@@ -232,6 +232,13 @@ impl Sculptor {
         self.studio.genome().nodes.iter().map(|n| Vector3::new(n.half_w, n.half_h, n.sag)).collect()
     }
 
+    /// Середины правой передней и правой задней кисти или стопы.
+    #[func]
+    fn ends(&self) -> PackedVector3Array {
+        let c = Creature::new(self.studio.genome(), self.pose, 0.02);
+        [false, true].iter().filter_map(|h| c.rigs.iter().find(|r| r.limb.hind == *h).map(|r| out(r.end.0))).collect()
+    }
+
     /// Куда на теле попал луч. Пусто, если мимо.
     #[func]
     fn hit(&self, from: Vector3, dir: Vector3) -> VarDictionary {

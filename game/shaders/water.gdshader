@@ -3,9 +3,9 @@ render_mode specular_schlick_ggx, cull_back, depth_draw_always;
 #include "noise.gdshaderinc"
 uniform sampler2D screen : hint_screen_texture, filter_linear_mipmap, repeat_disable;
 uniform sampler2D depth : hint_depth_texture, filter_nearest, repeat_disable;
-uniform vec3 deep : source_color = vec3(0.015, 0.16, 0.20);
-uniform vec3 hills : source_color = vec3(0.30, 0.40, 0.42);
-uniform vec3 horizon : source_color = vec3(0.70, 0.78, 0.84);
+uniform vec3 deep : source_color = vec3(0.010, 0.17, 0.22);
+uniform vec3 hills : source_color = vec3(0.17, 0.30, 0.36);
+uniform vec3 horizon : source_color = vec3(0.58, 0.72, 0.84);
 uniform vec3 zenith : source_color = vec3(0.20, 0.42, 0.72);
 uniform vec3 absorb = vec3(1.35, 0.40, 0.30);
 varying vec3 world;

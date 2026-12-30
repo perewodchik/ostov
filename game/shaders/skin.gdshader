@@ -51,19 +51,20 @@ void fragment() {
 		float crack = 1.0 - smoothstep(0.0, 0.20, k.x);
 		slope += away * crack * 0.42 * lod * (1.0 - bare);
 		pit = crack * lod * 0.6 * (1.0 - bare);
-		c *= 1.0 - 0.30 * pit;
+		c *= 1.0 - 0.30 * pit * (1.0 - more.z);
 		c *= mix(1.0, 0.90 + 0.20 * k.y, lod);
 		vec4 micro = dnoise(p * 380.0);
 		slope += micro.xyz * 0.06 * fade(p, 300.0);
 		rough += 0.10 * crack - 0.06 * k.y;
 	}
 
+	slope *= 1.0 - 0.8 * smoothstep(0.3, 0.9, more.z);
 	// нос, веки, губы, подушечки: своя тёмная влажная кожа
 	vec3 away2;
 	vec3 pebble = cells(p * 260.0, 0.9, away2);
 	float pl = fade(p, 200.0) * bare * (1.0 - flesh);
 	slope += away2 * (1.0 - smoothstep(0.0, 0.35, pebble.x)) * 0.30 * pl;
-	vec3 nose = mix(mark * 1.1, accent * 0.35, 0.22) * (0.8 + 0.4 * pebble.y);
+	vec3 nose = mix(mark, vec3(0.05, 0.035, 0.04), 0.5) * (0.8 + 0.4 * pebble.y);
 	c = mix(c, nose, bare * (1.0 - flesh) * 0.92);
 	c = mix(c, vec3(0.62, 0.16, 0.17) * (0.7 + 0.6 * fold.w), flesh);
 	rough = mix(rough, 0.30, max(wet, bare * 0.5));
