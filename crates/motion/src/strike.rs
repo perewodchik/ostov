@@ -258,7 +258,7 @@ fn stoop(rest: &Rest, y: f32) -> (f32, f32) {
     let chest = rest.nodes[(rest.chest as usize).min(rest.nodes.len() - 1)];
     let v = rest.snout.0 - chest;
     let now = v.y.atan2(v.z.max(0.01));
-    let by = (((y - chest.y) / v.length().max(0.1)).clamp(-0.95, 0.95).asin() - now).clamp(-0.95, 0.40);
+    let by = (((y - chest.y) / v.length().max(0.1)).clamp(-0.95, 0.95).asin() - now).clamp(-0.95, 0.65);
     (by, chest.z + v.length() * (now + by).cos())
 }
 

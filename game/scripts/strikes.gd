@@ -14,6 +14,7 @@ enum { BODY, STONE, TREE, BUSH, SAND, WATER }
 const SOLID := 1 | 4 | 8
 
 var main: Node3D
+var last := [] # куда бил в прошлый раз, для проверок
 var _held := false
 var _pad := false
 var _want := 0.0 # щелчок помнится, пока не кончился прошлый удар
@@ -94,13 +95,14 @@ func _strike() -> void:
 		var far := Vector2(to.x, to.z).length()
 		var thick: float = f.view.body.frame().x
 		var off := absf(angle_difference(ahead, atan2(to.x, to.z)))
-		var high: float = to.y + f.view.body.frame().z * 0.75
-		var reach := body.reach_out(high)
-		if far < reach + thick + 1.3 and off < best:
+		if off > best or far > body.reach_out(NAN) + f.view.box().size.length() * 0.5 + 1.3:
+			continue
+		var spot := _spot(f.view, atan2(to.x, to.z), far)
+		if spot.y < 1.3:
 			best = off
-			gap = far - thick - reach
+			gap = spot.y
 			ahead = atan2(to.x, to.z)
-			up = high
+			up = spot.x
 	var side := angle_difference(walk.yaw, ahead)
 	# стоя поворачивается к цели всем телом и делает короткий шаг, на бегу доводит рукой
 	if walk.speed < 0.35 * body.paces().y:
@@ -110,9 +112,38 @@ func _strike() -> void:
 		var step := clampf(gap + 0.24, 0.0, 0.9) if gap < 9.0 else 0.04 * size.y
 		walk.speed = maxf(walk.speed, sqrt(32.0 * step))
 	var aim := Vector2(clampf(side, -1.1, 1.1), up)
+	last = [aim, gap]
 	_want = 0.0
 	_wait = begin(main.mine, _count, aim)
 	main.net.blow(_count, aim)
+
+
+## Куда в соседа проще попасть: на какой высоте и сколько до этого места не хватает руке.
+func _spot(foe: CreatureView, yaw: float, far: float) -> Vector2:
+	var into: Transform3D = foe.global_transform.affine_inverse()
+	var from: Vector3 = main.walk.position
+	var way := Vector3(sin(yaw), 0, cos(yaw))
+	var body: Sculptor = main.mine.body
+	var middle: float = foe.position.y - from.y + foe.body.frame().z * 0.75
+	var best := Vector2(NAN, 9.0)
+	var worth := 9.0
+	for i in 11:
+		var y := 0.25 + 0.22 * i
+		var d := 0.0
+		for k in 14:
+			var near: float = foe.body.touch(into * (from + way * d + Vector3.UP * y)).w
+			if near < 0.04 or d > far + 1.0:
+				break
+			d += near
+		if d > far + 1.0:
+			continue
+		# при прочих равных бьёт в середину, а не по ногам
+		var gap := d - body.reach_out(y)
+		var cost := maxf(gap, 0.0) + 0.25 * absf(y - middle)
+		if cost < worth:
+			worth = cost
+			best = Vector2(y, gap)
+	return best
 
 
 ## Зверь начинает удар: свой или соседский.
@@ -145,6 +176,8 @@ func _follow(v: CreatureView, e: Dictionary, dt: float) -> void:
 
 
 func _players(v: CreatureView, e: Dictionary, limb: int, from: Vector3, to: Vector3, r: float, way: Vector3, power: float, dt: float) -> bool:
+	# большой зверь не обязан попадать с точностью до пальца
+	var slack: float = 0.03 + 0.04 * v.body.frame().z
 	for slot: int in main.views:
 		var o: CreatureView = main.views[slot]
 		if o == v or o.position.distance_to(to) > o.box().size.length() + 0.5:
@@ -154,7 +187,7 @@ func _players(v: CreatureView, e: Dictionary, limb: int, from: Vector3, to: Vect
 			var f := (i + 1) / 6.0
 			var p := from.lerp(to, f)
 			var t := o.body.touch(into * p)
-			if t.w > r + 0.03:
+			if t.w > r + slack:
 				continue
 			e.touched[limb] = 1
 			var at := p - o.global_basis * Vector3(t.x, t.y, t.z) * t.w
@@ -235,7 +268,7 @@ func feel(v: CreatureView, at: Vector3, push: Vector3, power: float) -> void:
 	v.body.jolt(v.global_basis.inverse() * push, power)
 	v.wince()
 	var h := v.body.hide()
-	main.shore.traces.burst(at, push.normalized(), 4 + int(7 * power), 0.10, Color((h.back as Color).lerp(Color(0.62, 0.55, 0.45), 0.5), 0.45))
+	main.shore.traces.burst(at, push.normalized(), 6 + int(8 * power), 0.13, Color((h.back as Color).lerp(Color(0.72, 0.64, 0.52), 0.6), 0.6))
 	if v == main.mine and main.walk.on:
 		main.walk.shove(push)
 		main.camera.bump(2.5 + 5.0 * power)

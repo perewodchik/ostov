@@ -3,6 +3,7 @@ extends Node
 #   fists=папка who=p0,b12 [n=0] [side=2.6] [each=3] [from=0] [till=1.2] [go=0..1] [foe=p1] [far=1.6] [turn=0] [plain=1] [every=0.6]
 # plain: без берега, быстро, чтобы смотреть только на позу. foe: рядом стоит чужой зверь.
 #   fists=host, fists=адрес, fists=адрес look=1   драка по сети: двое дерутся по очереди, третий смотрит
+#   fists=odds    каждый подходит к каждому с трёх сторон и бьёт: как часто попадает
 #   fists=check   без картинки: попал ли, отлетел ли, что с камнями, стволами, водой и песком
 var main: Node3D
 var args := {}
@@ -16,7 +17,9 @@ func _ready() -> void:
 	main.strikes.landed.connect(func(v: CreatureView, at: Vector3, way: Vector3, power: float, what: int) -> void:
 		hits.append([what, at, power, v])
 		print(">> попал: ", ["зверь", "камень", "ствол", "куст", "песок", "вода"][what], " ", at.snapped(Vector3.ONE * 0.01), " сила ", snappedf(power, 0.01)))
-	if args.fists == "check":
+	if args.fists == "odds":
+		_odds()
+	elif args.fists == "check":
 		_check()
 	elif args.fists == "host" or "127." in args.fists or "192." in args.fists:
 		_duel()
@@ -398,3 +401,73 @@ func _duel() -> void:
 	print("ИТОГ: ", "всё верно" if bad == 0 else "ошибок %d" % bad)
 	await get_tree().create_timer(4.0 if hosts else 0.5).timeout
 	get_tree().quit(bad)
+
+
+## Подходит к соседу, как подошёл бы игрок, и бьёт. Сколько ударов дошло.
+func _odds() -> void:
+	await bot.settle(main.mine)
+	main.go(true)
+	var w: Walk = main.walk
+	var home: Vector3 = Shore.place(0)
+	var all := 0
+	var good := 0
+	for who: String in args.get("who", "p0,p1,p2,b11,b15").split(","):
+		await wear(main.mine, who)
+		for other: String in args.get("foe", "p0,p1,p2").split(","):
+			var at := home + Vector3(0, 0, 4.5)
+			at.y = Land.height(at.x, at.z)
+			await foe(other, at, 0.0)
+			var row := ""
+			for face: float in [0.0, 1.57, 3.14, 4.7]:
+				for gap: float in [0.05, 0.45]:
+					for n in 3:
+						main.far[1].set_meta("at", at)
+						main.far[1].set_meta("yaw", face)
+						main.far[1].set_meta("push", Vector3.ZERO)
+						w.start(home, 0.0)
+						await wait(0.1)
+						var t := 0.0
+						while t < 3.0:
+							main.camera.yaw = PI
+							main.camera.pitch = 0.13
+							main.camera._idle = -9.0
+							w.puppet = Vector4(0, 0.6, 0, 0)
+							await get_tree().process_frame
+							t += get_process_delta_time()
+							if at.z - w.position.z < main.mine.body.reach_out(main.far[1].view.body.frame().z * 0.75) + main.far[1].view.body.frame().x + gap:
+								break
+						w.puppet = Vector4.ZERO
+						await wait(0.3)
+						hits.clear()
+						main.strikes._count = n - 1
+						main.strikes._rest = 0.0
+						main.strikes.press(true)
+						await get_tree().process_frame
+						main.strikes.press(false)
+						var near := 9.0
+						var where := Vector3.ZERO
+						for i in 54:
+							await get_tree().process_frame
+							var c: PackedFloat32Array = main.mine.body.cuts()
+							for k in range(0, c.size(), 12):
+								var p := Vector3(c[k + 7], c[k + 8], c[k + 9])
+								var o: CreatureView = main.far[1].view
+								var d: float = o.body.touch(o.global_transform.affine_inverse() * p).w - c[k + 10]
+								if d < near:
+									near = d
+									where = p - w.position
+						if "loud" in args and not has(hits, Strikes.BODY):
+							print("кадр   мимо: лицом ", face, " зазор ", gap, " удар ", n, " голова или рука ", main.mine.body.blow(), " ближе всего ", snappedf(near, 0.01), " в ", where.snapped(Vector3.ONE * 0.01), " целил ", main.strikes.last, " от меня до неё ", snappedf(at.z - w.position.z, 0.01))
+						var ok := has(hits, Strikes.BODY)
+						row += "+" if ok else "-"
+						all += 1
+						good += int(ok)
+				row += " "
+			print("кадр ", who, " бьёт ", other, ": ", row)
+			main.far[1].free()
+			main.far.erase(1)
+			main.views[1].free()
+			main.views.erase(1)
+			main.strikes._live.clear()
+	print("ИТОГ: дошло ", good, " из ", all)
+	get_tree().quit()

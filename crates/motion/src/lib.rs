@@ -704,7 +704,7 @@ impl Walker {
         self.cuts.clear();
         if self.blow.head_cuts() && was.is_finite() {
             let root = d.pos + world * self.bones[HEAD].transform_point3(n0);
-            self.cuts.push(Cut { limb: None, root, from: was, to: brow, r: 1.1 * r.snout.1, low: false });
+            self.cuts.push(Cut { limb: None, root, from: was, to: brow, r: 1.6 * r.snout.1, low: false });
         }
 
         for (i, l) in r.limbs.iter().enumerate() {
