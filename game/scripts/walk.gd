@@ -183,7 +183,9 @@ func _process(dt: float) -> void:
 	# упёрся в камень: скорость теряется, лапы не перебирают впустую
 	var real := get_real_velocity()
 	speed = minf(speed, maxf((Vector3(real.x, 0, real.z) - _push - out).dot(fwd), 0.0) + 14.0 * dt)
-	var held := way and not air and Vector2(real.x, real.z).length() < 0.25 * minf(top, pace.x) + 0.05
+	# упёрся лбом туда, куда и смотрит, это не зажало: зажат тот, кому не дают развернуться
+	var went := Vector2(real.x, real.z).length()
+	var held := way and not air and went < 0.25 * minf(top, pace.x) + 0.05 and absf(angle_difference(yaw, toward)) > 0.35
 	_jam = clampf(_jam + (dt if held else -dt * 0.6), 0.0, 1.0)
 	var was := air
 	air = not is_on_floor() and (_ground < 0.02 or velocity.y > 0.5)
@@ -194,7 +196,7 @@ func _process(dt: float) -> void:
 		speed *= lerpf(1.0, 0.45, smoothstep(6.0, 12.0, -falling))
 	# по кочкам тело идёт мягко, а в прыжке точно
 	_floor_y = position.y if air or was else lerpf(_floor_y, position.y, 1.0 - exp(-dt * 16.0))
-	view.stride(dt, Vector3(position.x, _floor_y, position.z), yaw, Vector3(velocity.x, falling if was != air else velocity.y, velocity.z) if air or was else fwd * speed + _push + out, air)
+	view.stride(dt, Vector3(position.x, _floor_y, position.z), yaw, Vector3(velocity.x, falling if was != air else velocity.y, velocity.z) if air or was else fwd * speed + _push + out.limit_length(went), air)
 	camera.follow(view.position, yaw, speed / pace.z, f, velocity)
 
 
