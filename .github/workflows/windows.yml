@@ -1,0 +1,107 @@
+name: Сборка для Windows
+
+# Метка вида v0.1.0 собирает игру и кладёт её в раздел Releases.
+# Ветка proba/... только проверяет сборку.
+on:
+  push:
+    tags: ["v*"]
+    branches: ["proba/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GODOT: 4.8-stable
+  RELEASES: https://github.com/godotengine/godot/releases/download
+
+jobs:
+  rules:
+    name: Правила и 500 тел
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --release
+
+  windows:
+    name: Игра
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+
+      - name: Мост
+        env:
+          # без установки Visual C++ на компьютере игрока
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          cargo build --release -p bridge
+          mkdir -p game/bin && cp target/release/bridge.dll game/bin/
+
+      - name: Godot
+        run: |
+          curl -fsSL --retry 5 -o godot.zip "$RELEASES/$GODOT/Godot_v${GODOT}_win64.exe.zip"
+          curl -fsSL --retry 5 -o templates.zip "$RELEASES/$GODOT/Godot_v${GODOT}_export_templates.tpz"
+          unzip -q godot.zip -d godot
+          mv "godot/Godot_v${GODOT}_win64.exe" godot/godot.exe
+          mv "godot/Godot_v${GODOT}_win64_console.exe" godot/godot_console.exe
+          t="$APPDATA/Godot/export_templates/4.8.stable"
+          mkdir -p "$t"
+          unzip -q -j templates.zip 'templates/windows_release_x86_64*' 'templates/windows_debug_x86_64*' templates/version.txt -d "$t"
+          rm templates.zip
+          ./godot/godot_console.exe --headless --path game --import
+
+      - name: Мышь и две копии игры
+        timeout-minutes: 5
+        run: |
+          ./godot/godot_console.exe --headless --path game -- hands > hands.txt 2>&1 || true
+          cat hands.txt; grep -q "ИТОГ: всё верно" hands.txt
+          ./godot/godot_console.exe --headless --path game -- host > host.txt 2>&1 &
+          sleep 4
+          ./godot/godot_console.exe --headless --path game -- seek > guest.txt 2>&1 || true
+          sleep 4
+          cat host.txt guest.txt
+          a=$(sed -n 's/.*хозяин: моё \(.*\) чужое.*/\1/p' host.txt); b=$(sed -n 's/.*гость:.* чужое \(.*\)/\1/p' guest.txt | tr -d '\r')
+          test -n "$a" && test "$a" = "$b"
+
+      - name: Сборка
+        run: |
+          mkdir -p build/Ostov
+          ./godot/godot_console.exe --headless --path game --export-release Windows ../build/Ostov/Ostov.exe
+          cp "tools/Прочти меня.txt" game/fonts/*OFL.txt build/Ostov/
+          ls -la build/Ostov
+          test -s build/Ostov/Ostov.exe && test -s build/Ostov/bridge.dll
+          (cd build && 7z a -mx=7 Ostov-windows.zip Ostov > /dev/null)
+
+      - name: Готовая игра запускается
+        run: |
+          ./build/Ostov/Ostov.exe --headless --quit-after 200 --log-file "$PWD/run.txt" || true
+          cat run.txt
+          ! grep -E "SCRIPT ERROR|Can't open|not declared|Failed" run.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ostov-windows
+          path: build/Ostov-windows.zip
+
+  release:
+    name: Выпуск
+    needs: [rules, windows]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Ostov-windows
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" Ostov-windows.zip --title "Остов ${GITHUB_REF_NAME#v}" --notes-file tools/release.md

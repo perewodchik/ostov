@@ -1,0 +1,215 @@
+extends Node
+# Робот для проверок. В сборку для игроков не попадает.
+#   -- shots=папка [seeds=1,2] [tones=0,1] [views=side,front] [ui]   кадры
+#   -- hands                                   мышь по телу: меняет ли жест то, что должен
+#   -- host | seek | join=адрес [secs=20]      два экземпляра: одно и то же ли у них тело
+var main: Node3D
+var args := {}
+
+
+func _ready() -> void:
+	for a in OS.get_cmdline_user_args():
+		args[a.get_slice("=", 0)] = a.get_slice("=", 1) if "=" in a else "1"
+	if "shots" in args:
+		_shots()
+	elif "host" in args or "join" in args or "seek" in args:
+		_pair()
+	elif "hands" in args:
+		_hands()
+
+
+func frames(n: int) -> void:
+	for i in n:
+		await get_tree().process_frame
+
+
+func settle(v: CreatureView) -> void:
+	while not v.body.settled():
+		await get_tree().process_frame
+	await frames(2)
+
+
+func save(path: String) -> void:
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(path)
+	print("кадр ", path)
+
+
+func _shots() -> void:
+	var c: Orbit = main.camera
+	c.set_process(false)
+	main.hud.visible = "ui" in args
+	var angles := {
+		side = [PI * 0.5, 0.05, 6.0], front = [0.18, 0.08, 6.0], threeq = [0.95, 0.10, 6.0], back = [2.5, 0.22, 6.0],
+		top = [1.2, 1.1, 6.0], close = [0.75, 0.12, 2.7], wide = [0.9, 0.09, 10.5], low = [1.25, -0.04, 5.0], belly = [1.9, 0.02, 3.2],
+	}
+	for seed_text: String in args.get("seeds", "0").split(","):
+		if int(seed_text) > 0:
+			main.mine.body.surprise(int(seed_text))
+		else:
+			main.mine.body.start_over()
+		for tone: String in args.get("tones", "-").split(","):
+			if tone != "-":
+				main.mine.body.set_tone(float(tone))
+			await settle(main.mine)
+			var nodes: PackedVector3Array = main.mine.body.nodes()
+			var mid := (nodes[0] + nodes[-1]) * 0.5
+			c.target = main.mine.position + Vector3(0, clampf(mid.y, 0.6, 1.5), mid.z)
+			for view: String in args.get("views", "threeq").split(","):
+				var a: Array = angles[view]
+				c.yaw = a[0]
+				c.pitch = a[1]
+				c.dist = a[2] * maxf(1.0, main.mine.body.measures().x / 3.2)
+				c.snap()
+				await frames(int(args.get("frames", "14")))
+				await save("%s/b%s_t%s_%s.png" % [args.shots, seed_text, tone, view])
+	get_tree().quit()
+
+
+func mouse(kind: String, at: Vector2, button := MOUSE_BUTTON_LEFT, rel := Vector2.ZERO, shift := false) -> void:
+	var e: InputEventMouse
+	if kind == "move":
+		e = InputEventMouseMotion.new()
+		e.relative = rel
+	else:
+		e = InputEventMouseButton.new()
+		e.button_index = button
+		e.pressed = kind == "down"
+		e.factor = 1.0
+	e.position = at
+	e.global_position = at
+	e.shift_pressed = shift
+	get_viewport().push_input(e, true)
+
+
+## Точка тела на экране. `up`: 1 спина, 0 бок, -1 живот.
+func on_body(node: int, up := 0.0) -> Vector2:
+	var b: Sculptor = main.mine.body
+	var s := b.sections()[node]
+	return main.hud.editor._screen(b.nodes()[node] + Vector3(0, s.z + s.y * up, 0))
+
+
+func stroke(from: Vector2, by: Vector2, steps := 12) -> void:
+	mouse("move", from)
+	await frames(1)
+	mouse("down", from)
+	for i in steps:
+		mouse("move", from + by * float(i + 1) / steps, MOUSE_BUTTON_LEFT, by / steps)
+		await frames(1)
+	mouse("up", from + by)
+	await frames(1)
+
+
+func wheel(at: Vector2, steps: int, shift := false) -> void:
+	mouse("move", at)
+	await frames(1)
+	for i in absi(steps):
+		mouse("down", at, MOUSE_BUTTON_WHEEL_UP if steps > 0 else MOUSE_BUTTON_WHEEL_DOWN, Vector2.ZERO, shift)
+		await frames(1)
+	await get_tree().create_timer(0.6).timeout
+
+
+var bad := 0
+
+
+func expect(ok: bool, what: String) -> void:
+	print("верно   " if ok else "НЕВЕРНО ", what)
+	bad += 0 if ok else 1
+
+
+func _hands() -> void:
+	var b: Sculptor = main.mine.body
+	b.start_over()
+	main.camera.snap()
+	await settle(main.mine)
+	var n0 := b.nodes()
+	var s0 := b.sections()
+	await stroke(on_body(1), Vector2(0, -70))
+	expect(b.nodes()[1].y > n0[1].y + 0.12, "позвонок шеи едет вверх за мышью")
+	expect(b.nodes()[8].distance_to(n0[8]) < 0.01, "таз при этом стоит на месте")
+	main._unhandled_key_input(_key(KEY_Z, true))
+	expect(b.nodes() == n0, "Ctrl+Z возвращает тело")
+	main._unhandled_key_input(_key(KEY_Y, true))
+	expect(b.nodes() != n0, "Ctrl+Y повторяет")
+	b.undo()
+	await stroke(on_body(6, 0.8), Vector2(0, -60))
+	var top := func(n: PackedVector3Array, s: PackedVector3Array, i: int) -> float: return n[i].y + s[i].z + s[i].y
+	expect(top.call(b.nodes(), b.sections(), 6) > top.call(n0, s0, 6) + 0.08, "спину можно вытянуть вверх")
+	b.undo()
+	await stroke(on_body(6, -0.8), Vector2(0, 50))
+	expect(b.nodes()[6].y + b.sections()[6].z - b.sections()[6].y < n0[6].y + s0[6].z - s0[6].y - 0.06, "живот можно оттянуть вниз")
+	b.undo()
+	await wheel(on_body(5, 0.45), 4)
+	expect(b.sections()[5].x > s0[5].x * 1.25, "колесо утолщает")
+	b.undo()
+	expect(b.sections() == s0, "весь поворот колеса отменяется одним шагом")
+	await wheel(on_body(5, 0.45), 4, true)
+	expect(b.sections()[5].x < s0[5].x * 0.85 and b.sections()[5].y > s0[5].y * 1.1, "Shift + колесо сплющивает")
+	b.undo()
+	var d0: float = main.camera.dist
+	await wheel(get_viewport().get_visible_rect().size * Vector2(0.5, 0.15), 3)
+	expect(main.camera.dist < d0 and b.sections() == s0, "колесо в пустоте только приближает")
+	var y0: float = main.camera.yaw
+	await stroke(get_viewport().get_visible_rect().size * Vector2(0.45, 0.12), Vector2(80, 0))
+	expect(absf(main.camera.yaw - y0) > 0.2 and b.nodes() == n0, "тянуть пустоту: поворот вида")
+	main.camera.dist = d0
+	main.camera.yaw = y0
+	main.camera.snap()
+	await frames(2)
+	var count := b.nodes().size()
+	await stroke(on_body(count - 1), Vector2(130, 10))
+	expect(b.nodes().size() > count, "хвост вытягивается, появляются позвонки: %d -> %d" % [count, b.nodes().size()])
+	print("ИТОГ: ", "всё верно" if bad == 0 else "ошибок %d" % bad)
+	get_tree().quit(bad)
+
+
+func _key(k: Key, ctrl := false) -> InputEventKey:
+	var e := InputEventKey.new()
+	e.physical_keycode = k
+	e.pressed = true
+	e.ctrl_pressed = ctrl
+	return e
+
+
+func _pair() -> void:
+	var net: Net = main.net
+	var hosting := "host" in args
+	var name_ := "хозяин" if hosting else "гость"
+	main.mine.body.surprise(11 if hosting else 12)
+	var came := [0]
+	net.body_came.connect(func(_s: int, _b: PackedByteArray) -> void: came[0] += 1)
+	net.left.connect(func(why: String) -> void: print(name_, ": отключился. ", why))
+	if hosting:
+		print(name_, ": ", net.host())
+	elif "join" in args:
+		print(name_, ": ", net.join(args.join))
+	else:
+		while net.games.is_empty():
+			await frames(1)
+		var at: String = net.games.keys()[0]
+		print(name_, ": сам нашёл игру «%s»" % net.games[at].name)
+		net.join(at)
+	while net.players() < 2 or main.views.size() < 2:
+		await frames(1)
+	var other: int = 1 if hosting else 0
+	print(name_, ": вижу соседа, моё место ", net.slot)
+	# лепим мышью, пока сосед лепит своё
+	var late: Array[int] = []
+	var before: int = came[0]
+	for round_ in 6:
+		var last: int = main.mine.body.nodes().size() - 1
+		await stroke(on_body([0, last, 3, 5, last, 1][round_]), Vector2(randf_range(-60, 60), randf_range(-70, 40)), 25)
+		if "ui" in args and round_ == 3:
+			await save(args.ui)
+	print(name_, ": пока лепил, пришло изменений соседа: ", came[0] - before)
+	await get_tree().create_timer(float(args.get("wait", "3"))).timeout
+	await settle(main.mine)
+	await settle(main.views[other])
+	var bytes: PackedByteArray = main.mine.body.bytes()
+	print(name_, ": моё ", hash(bytes), "/", main.mine.body.print(), " чужое ", hash(main.views[other].body.bytes()), "/", main.views[other].body.print())
+	if "shot" in args:
+		main.camera.snap()
+		await frames(8)
+		await save(args.shot)
+	await get_tree().create_timer(2.0).timeout
+	get_tree().quit()

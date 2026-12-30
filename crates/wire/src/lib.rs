@@ -1,0 +1,104 @@
+//! Сообщения домашней сети. Всё, что пришло снаружи, проходит через [`open`]:
+//! она либо отдаёт проверенное сообщение, либо ничего.
+use creature::Genome;
+use serde::{Deserialize, Serialize};
+
+/// Меняется, когда старая и новая сборки перестают понимать друг друга.
+pub const PROTOCOL: u16 = 1;
+pub const PLAYERS: u8 = 4;
+const MAGIC: [u8; 4] = *b"OSTV";
+const MAX: usize = 9000;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Message {
+    /// Гость ищет игру в сети.
+    Seek,
+    /// Хозяин отвечает: кто он и сколько мест занято.
+    Here { name: String, players: u8 },
+    /// Хозяин говорит гостю, какой у него камень.
+    Welcome { you: u8 },
+    /// Тело игрока. `rev` растёт с каждым изменением: старое поверх нового не ляжет.
+    Body { who: u8, rev: u32, body: Vec<u8> },
+    Bye { who: u8 },
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Opened {
+    Fine(Message),
+    /// Игра та же, а сборка другая: об этом нужно сказать, а не молчать.
+    OtherVersion(u16),
+}
+
+pub fn seal(m: &Message) -> Vec<u8> {
+    let mut out = MAGIC.to_vec();
+    out.extend(PROTOCOL.to_le_bytes());
+    out.extend(postcard::to_allocvec(m).expect("сообщение всегда сериализуется"));
+    out
+}
+
+pub fn open(b: &[u8]) -> Option<Opened> {
+    if b.len() > MAX || b.len() < 7 || b[..4] != MAGIC {
+        return None;
+    }
+    let v = u16::from_le_bytes([b[4], b[5]]);
+    if v != PROTOCOL {
+        return Some(Opened::OtherVersion(v));
+    }
+    let (m, rest): (Message, _) = postcard::take_from_bytes(&b[6..]).ok()?;
+    let ok = rest.is_empty()
+        && match &m {
+            Message::Seek => true,
+            Message::Here { name, players } => name.chars().count() <= 40 && *players <= PLAYERS,
+            Message::Welcome { you } => *you < PLAYERS,
+            Message::Body { who, body, .. } => *who < PLAYERS && Genome::from_bytes(body).is_some(),
+            Message::Bye { who } => *who < PLAYERS,
+        };
+    ok.then_some(Opened::Fine(m))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn all() -> Vec<Message> {
+        vec![
+            Message::Seek,
+            Message::Here { name: "ПК в зале".into(), players: 2 },
+            Message::Welcome { you: 3 },
+            Message::Body { who: 1, rev: 70_000, body: Genome::surprise(5).to_bytes() },
+            Message::Bye { who: 2 },
+        ]
+    }
+
+    #[test]
+    fn messages_come_back_the_same() {
+        for m in all() {
+            assert_eq!(open(&seal(&m)), Some(Opened::Fine(m)));
+        }
+    }
+
+    #[test]
+    fn broken_messages_are_dropped() {
+        for m in all() {
+            let good = seal(&m);
+            for i in 0..good.len() {
+                let _ = open(&good[..i]);
+                for x in [0u8, 1, 127, 128, 255] {
+                    let mut b = good.clone();
+                    b[i] = x;
+                    let _ = open(&b);
+                }
+            }
+        }
+        assert_eq!(open(&seal(&Message::Welcome { you: 200 })), None);
+        assert_eq!(open(&seal(&Message::Body { who: 0, rev: 1, body: vec![1, 2, 3] })), None);
+        assert_eq!(open(&[0; 20_000]), None);
+    }
+
+    #[test]
+    fn other_versions_are_noticed() {
+        let mut b = seal(&Message::Seek);
+        b[4] = 99;
+        assert_eq!(open(&b), Some(Opened::OtherVersion(99)));
+    }
+}

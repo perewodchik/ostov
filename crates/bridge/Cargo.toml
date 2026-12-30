@@ -1,0 +1,15 @@
+[package]
+name = "bridge"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+creature = { path = "../creature" }
+wire = { path = "../wire" }
+world = { path = "../world" }
+godot = { version = "0.5.6", features = ["api-4-7"] }
+rayon = "1"

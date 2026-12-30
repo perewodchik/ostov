@@ -1,0 +1,55 @@
+class_name Orbit
+extends Camera3D
+# Камера ходит вокруг зверя, как оператор с длинным объективом.
+
+var target := Vector3.ZERO
+var yaw := 0.0
+var pitch := 0.12
+var dist := 6.2
+var _now := Vector3(0, 0.12, 6.2)
+var _look := Vector3.ZERO
+
+
+func _init() -> void:
+	fov = 34
+	near = 0.05
+	far = 1200
+	var a := CameraAttributesPractical.new()
+	a.dof_blur_far_enabled = true
+	a.dof_blur_far_distance = 16.0
+	a.dof_blur_far_transition = 26.0
+	a.dof_blur_amount = 0.045
+	attributes = a
+
+
+func turn(by: Vector2) -> void:
+	yaw -= by.x * 0.006
+	pitch = clampf(pitch + by.y * 0.005, -0.10, 1.35)
+
+
+func zoom(steps: float) -> void:
+	dist = clampf(dist * pow(0.9, steps), 1.6, 16.0)
+
+
+func snap() -> void:
+	_now = Vector3(yaw, pitch, dist)
+	_look = target
+	_place()
+
+
+func _process(dt: float) -> void:
+	var k := 1.0 - exp(-dt * 14.0)
+	_now = _now.lerp(Vector3(yaw, pitch, dist), k)
+	_look = _look.lerp(target, 1.0 - exp(-dt * 5.0))
+	_place()
+
+
+func _place() -> void:
+	var p := _look + Vector3(sin(_now.x) * cos(_now.y), sin(_now.y), cos(_now.x) * cos(_now.y)) * _now.z
+	# не даём камере нырнуть в песок и камни
+	if is_inside_tree():
+		var q := PhysicsRayQueryParameters3D.create(_look, p + (p - _look).normalized() * 0.25)
+		var hit := get_world_3d().direct_space_state.intersect_ray(q)
+		if hit:
+			p = hit.position + (_look - p).normalized() * 0.3
+	look_at_from_position(p, _look)

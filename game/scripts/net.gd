@@ -1,0 +1,264 @@
+class_name Net
+extends Node
+# Домашняя сеть. Хозяин держит игру и пересылает тела остальным.
+# Гость сам спрашивает сеть «есть тут кто?», хозяин отвечает только ему:
+# так брандмауэр спрашивает разрешение лишь у хозяина.
+
+signal games_changed
+signal joined(slot: int)
+signal left(reason: String)
+signal body_came(slot: int, bytes: PackedByteArray)
+signal player_gone(slot: int)
+signal players_changed
+
+const PORT := 47810
+const FIND := 47811
+const SEND_EVERY := 0.05
+
+enum { ALONE, HOST, JOINING, GUEST }
+
+var state := ALONE
+var slot := 0
+## Найденные игры: адрес -> {name, players, seen}
+var games := {}
+## Адреса, где отвечает другая версия игры.
+var strangers := {}
+var port := PORT
+
+var _peer: ENetMultiplayerPeer
+var _finder := PacketPeerUDP.new()
+var _door: PacketPeerUDP
+var _slots := {} # номер соединения -> камень
+var _bodies := {} # камень -> {rev, body}
+var _rev := 0
+var _dirty := false
+var _mine := PackedByteArray()
+var _since_send := 0.0
+var _since_seek := 9.0
+var _join_time := 0.0
+
+
+func _ready() -> void:
+	_finder.set_broadcast_enabled(true)
+	_finder.bind(0)
+
+
+func players() -> int:
+	return 1 if state == ALONE else _bodies.size() + 1 if state == GUEST else _slots.size() + 1
+
+
+## Своё тело изменилось. Уйдёт не чаще 20 раз в секунду, последнее уйдёт всегда.
+func offer(body: PackedByteArray) -> void:
+	if body != _mine:
+		_mine = body
+		_rev += 1
+		_dirty = true
+
+
+func host() -> String:
+	leave("")
+	var p := ENetMultiplayerPeer.new()
+	if p.create_server(port, 3) != OK:
+		return "Не вышло открыть игру: порт %d занят. Возможно, она уже открыта в другом окне." % port
+	_peer = p
+	_door = PacketPeerUDP.new()
+	if _door.bind(FIND) != OK:
+		_door = null
+	state = HOST
+	slot = 0
+	_peer.peer_connected.connect(_guest_came)
+	_peer.peer_disconnected.connect(_guest_left)
+	joined.emit(0)
+	players_changed.emit()
+	return ""
+
+
+func join(address: String) -> String:
+	leave("")
+	var at := port
+	if address.count(":") == 1:
+		at = int(address.get_slice(":", 1))
+		address = address.get_slice(":", 0)
+	var p := ENetMultiplayerPeer.new()
+	if address.is_empty() or p.create_client(address, at) != OK:
+		return "Не понимаю адрес «%s». Он выглядит так: 192.168.1.20" % address
+	_peer = p
+	state = JOINING
+	_join_time = 0.0
+	players_changed.emit()
+	return ""
+
+
+func leave(reason: String) -> void:
+	if state == ALONE:
+		return
+	if _peer:
+		_peer.close()
+	if _door:
+		_door.close()
+	_peer = null
+	_door = null
+	var others := _bodies.keys()
+	_slots.clear()
+	_bodies.clear()
+	state = ALONE
+	slot = 0
+	for s: int in others:
+		player_gone.emit(s)
+	left.emit(reason)
+	players_changed.emit()
+
+
+## Адреса этого компьютера в домашней сети: их вводят руками, если игра не нашлась сама.
+static func home_addresses() -> PackedStringArray:
+	var out := PackedStringArray()
+	for a in IP.get_local_addresses():
+		if a.begins_with("192.168.") or a.begins_with("10.") or (a.begins_with("172.") and int(a.get_slice(".", 1)) in range(16, 32)):
+			out.append(a)
+	return out
+
+
+static func computer_name() -> String:
+	for key in ["COMPUTERNAME", "HOSTNAME"]:
+		if OS.get_environment(key):
+			return OS.get_environment(key)
+	return "Компьютер рядом"
+
+
+func _process(dt: float) -> void:
+	_answer_seekers()
+	_seek(dt)
+	if _peer == null:
+		return
+	_peer.poll()
+	if state == JOINING:
+		_join_time += dt
+		if _join_time > 8.0:
+			leave("Никто не ответил. Проверь, что игра открыта и оба компьютера в одной сети.")
+			return
+	if state in [JOINING, GUEST] and _peer.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED:
+		leave("Связь с хозяином пропала. Твоё тело осталось у тебя.")
+		return
+	while _peer and _peer.get_available_packet_count() > 0:
+		var from := _peer.get_packet_peer()
+		_take(from, _peer.get_packet())
+	_since_send += dt
+	if _dirty and _peer and state in [HOST, GUEST] and _since_send >= SEND_EVERY:
+		_since_send = 0.0
+		_dirty = false
+		_send(0 if state == HOST else 1, Wire.body(slot, _rev, _mine))
+
+
+func _send(to: int, bytes: PackedByteArray) -> void:
+	if state == HOST and _slots.is_empty():
+		return
+	_peer.set_target_peer(to)
+	_peer.transfer_mode = MultiplayerPeer.TRANSFER_MODE_RELIABLE
+	_peer.put_packet(bytes)
+
+
+func _take(from: int, bytes: PackedByteArray) -> void:
+	var m := Wire.open(bytes)
+	match m.get("kind", ""):
+		"welcome" when state == JOINING and from == 1:
+			slot = m.you
+			state = GUEST
+			_dirty = true
+			_since_send = 1.0
+			joined.emit(slot)
+			players_changed.emit()
+		"body":
+			# Гостю верим только про него самого: чей он, хозяин знает по соединению.
+			var who: int = _slots.get(from, -1) if state == HOST else m.who
+			if who < 0 or who == slot:
+				return
+			var old: Dictionary = _bodies.get(who, {})
+			if old and m.rev <= old.rev:
+				return
+			_bodies[who] = {rev = m.rev, body = m.body}
+			body_came.emit(who, m.body)
+			if old.is_empty():
+				players_changed.emit()
+			if state == HOST:
+				for other: int in _slots:
+					if other != from:
+						_send(other, Wire.body(who, m.rev, m.body))
+		"bye" when state == GUEST:
+			_bodies.erase(m.who)
+			player_gone.emit(m.who)
+			players_changed.emit()
+		"other_version":
+			if state == JOINING:
+				leave("На том компьютере другая версия игры. Поставь на оба одну и ту же.")
+
+
+func _guest_came(id: int) -> void:
+	var free := [1, 2, 3].filter(func(s: int) -> bool: return s not in _slots.values())
+	if free.is_empty():
+		_peer.disconnect_peer(id)
+		return
+	_slots[id] = free[0]
+	_send(id, Wire.welcome(free[0]))
+	_send(id, Wire.body(0, _rev, _mine))
+	for who: int in _bodies:
+		_send(id, Wire.body(who, _bodies[who].rev, _bodies[who].body))
+	players_changed.emit()
+
+
+func _guest_left(id: int) -> void:
+	if id not in _slots:
+		return
+	var who: int = _slots[id]
+	_slots.erase(id)
+	_bodies.erase(who)
+	for other: int in _slots:
+		_send(other, Wire.bye(who))
+	player_gone.emit(who)
+	players_changed.emit()
+
+
+func _answer_seekers() -> void:
+	while _door and _door.get_available_packet_count() > 0:
+		var m := Wire.open(_door.get_packet())
+		if m.get("kind", "") in ["seek", "other_version"]:
+			_door.set_dest_address(_door.get_packet_ip(), _door.get_packet_port())
+			_door.put_packet(Wire.here(computer_name(), players()))
+
+
+func _seek(dt: float) -> void:
+	if state != ALONE:
+		return
+	_since_seek += dt
+	if _since_seek > 1.0:
+		_since_seek = 0.0
+		# Общий широковещательный адрес уходит только в одну сетевую карту, а у компьютера
+		# с VPN или виртуальными машинами их несколько. Поэтому спрашиваем каждую.
+		var ask := {"255.255.255.255": 1, "127.0.0.1": 1}
+		for a in home_addresses():
+			ask[a.get_slice(".", 0) + "." + a.get_slice(".", 1) + "." + a.get_slice(".", 2) + ".255"] = 1
+		for a: String in ask:
+			_finder.set_dest_address(a, FIND)
+			_finder.put_packet(Wire.seek())
+		for a: String in games.keys():
+			if Time.get_ticks_msec() - games[a].seen > 3500:
+				games.erase(a)
+				games_changed.emit()
+	while _finder.get_available_packet_count() > 0:
+		var m := Wire.open(_finder.get_packet())
+		var ip := _finder.get_packet_ip()
+		if m.get("kind", "") == "here":
+			# одна и та же игра отвечает с нескольких адресов: свой компьютер нужен один раз
+			var twin := ""
+			for a: String in games:
+				if a != ip and games[a].name == m.name:
+					twin = a
+			if twin:
+				games[twin].seen = Time.get_ticks_msec()
+				continue
+			var fresh: bool = ip not in games or games[ip].players != m.players
+			games[ip] = {name = m.name, players = m.players, seen = Time.get_ticks_msec()}
+			if fresh:
+				games_changed.emit()
+		elif m.get("kind", "") == "other_version" and ip not in strangers:
+			strangers[ip] = m.version
+			games_changed.emit()

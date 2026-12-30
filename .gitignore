@@ -1,0 +1,7 @@
+.godot/
+build/
+game/bin/
+out/
+target-bridge/
+target-win/
+target/
