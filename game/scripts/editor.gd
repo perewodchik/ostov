@@ -12,8 +12,12 @@ const WHOLE := 1090.0
 const CLOSE := 930.0
 const BESIDE := 985.0
 var centre := WHOLE
+var _fit := -1.0 # каким кадром показан весь зверь; меньше нуля, если кадр выбрал игрок
 
-var view: CreatureView
+var view: CreatureView:
+	set(v):
+		view = v
+		view.changed.connect(_grown)
 var camera: Orbit
 var tray: Tray
 ## Слой поверх лотка: там рисуется то, что в руке.
@@ -73,7 +77,18 @@ func look_whole(beside := false) -> void:
 	var box := view.box()
 	var high := box.position.y + box.size.y
 	centre = BESIDE if beside else WHOLE
-	camera.frame(view.position + Vector3(0, high * 0.5, box.get_center().z), _whole(box))
+	_fit = _whole(box)
+	camera.frame(view.position + Vector3(0, high * 0.5, box.get_center().z), _fit)
+
+
+## Прилепили ноги, и зверь встал вдвое выше: камера, которая показывала его целиком, отходит сама.
+## Если игрок сам приблизил или сдвинул кадр, не мешаем.
+func _grown() -> void:
+	if _fit < 0.0 or busy() or not is_visible_in_tree():
+		return
+	var r := _whole(view.box())
+	if r > _fit * 1.08 or r < _fit * 0.7:
+		look_whole(centre == BESIDE)
 
 
 ## Какой радиус вмещает всего зверя: по высоте впритык, по длине с учётом того, что экран широкий.
@@ -95,6 +110,7 @@ func look_for(drawer: int) -> void:
 	var at := Vector3(0, high * 0.5, box.get_center().z)
 	centre = CLOSE if drawer in [0, 1, 2, 3, 8] else WHOLE
 	var r := _whole(box)
+	_fit = r if drawer not in [0, 1, 2, 3, 7, 8] else -1.0
 	var long := n[0].distance_to(n[last])
 	# ноги, руки и стопы ставят на зверя целиком: видно, достанут ли до земли
 	var low := 0.0
@@ -221,7 +237,9 @@ func _gui_input(e: InputEvent) -> void:
 		_mouse = e.position
 		match mode:
 			TURN: camera.turn(e.relative)
-			SLIDE: camera.slide(e.relative)
+			SLIDE:
+				_fit = -1.0
+				camera.slide(e.relative)
 			PRESS:
 				if _mouse.distance_to(_was) > 5.0:
 					_lift(e.ctrl_pressed or e.meta_pressed, e.alt_pressed)
@@ -241,6 +259,7 @@ func _button(e: InputEventMouseButton) -> void:
 			if e.double_click:
 				mode = IDLE
 				if _hit:
+					_fit = -1.0
 					camera.frame(view.position + _hit.pos, 0.42)
 				else:
 					look_whole()
@@ -579,6 +598,7 @@ func _roll(steps: float, flat: bool) -> void:
 		_point()
 		var on := "part" if _hit.get("part", -1) >= 0 or _grip in ["tip", "ring"] else _grip if _grip.begins_with("joint") else "body" if _hit or _grip else ""
 		if on == "":
+			_fit = -1.0
 			camera.zoom(steps, view.global_transform * _on_plane(camera.home - view.position, -(_ray(_mouse)[1] as Vector3)))
 			return
 		if on == "part" and _hit.get("part", -1) >= 0:

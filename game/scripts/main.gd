@@ -175,7 +175,7 @@ func _take_place(slot: int) -> void:
 
 func _process(_dt: float) -> void:
 	var busy := hud.visible and not walk.on
-	camera.covered = 150.0 if busy else 0.0
+	camera.covered = 172.0 if busy else 0.0
 	camera.roof = 125.0 if busy else 0.0
 	# зверь стоит рядом с полкой, а не посреди экрана: нести деталь недалеко
 	camera.aside = 2.0 * (hud.editor.centre - (0.0 if hud._page in ["", "beasts"] else 60.0)) - get_viewport().get_visible_rect().size.x if busy else 0.0

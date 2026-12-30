@@ -153,7 +153,7 @@ func glide(to: Vector2, steps := 8, mod := "") -> void:
 
 
 func stroke(from: Vector2, to: Vector2, steps := 10, mod := "") -> void:
-	await glide(from, 5 if _film else 2)
+	await glide(from, 10 if _film else 2)
 	await frames(1)
 	mouse("down", from, MOUSE_BUTTON_LEFT, Vector2.ZERO, mod)
 	await glide(to, steps, mod)
@@ -163,7 +163,7 @@ func stroke(from: Vector2, to: Vector2, steps := 10, mod := "") -> void:
 
 
 func click(at: Vector2) -> void:
-	await glide(at, 5 if _film else 2)
+	await glide(at, 10 if _film else 2)
 	mouse("down", at)
 	await frames(1)
 	mouse("up", at)
@@ -171,6 +171,12 @@ func click(at: Vector2) -> void:
 
 
 func click_on(c: Control) -> void:
+	var up := c.get_parent()
+	while up:
+		if up is ScrollContainer:
+			up.ensure_control_visible(c)
+			await frames(2)
+		up = up.get_parent()
 	await click(c.get_global_rect().get_center())
 
 
@@ -245,10 +251,12 @@ func stick(which: int, at: Callable, one := false) -> int:
 		await still()
 	var t: Control = tray._row.find_child("part%d" % which, false, false)
 	ed.one_side = one
-	await glide(t.get_global_rect().get_center(), 5 if _film else 2)
-	await stroke(t.get_global_rect().get_center(), at.call(), 12)
+	await glide(t.get_global_rect().get_center(), 10 if _film else 2)
+	await stroke(t.get_global_rect().get_center(), at.call(), 24 if _film else 12)
+	if _film: await frames(5)
 	ed.one_side = false
 	await settle(main.mine)
+	if "dry" in args: await save("%s/%02d-%d.png" % [args.clip, b.parts(), which])
 	return ed.part
 
 
@@ -271,6 +279,7 @@ func _build(i: int) -> void:
 		1: await _build_bird()
 		2: await _build_crab()
 		3: await _build_silly()
+		4: await _build_new()
 	ed.select(-1)
 	await settle(main.mine)
 
@@ -350,6 +359,32 @@ func _build_crab() -> void:
 	await _paint(1, 0, 5)
 
 
+## С нуля: из комка глины до зверя, который бегает.
+func _build_new() -> void:
+	ed.look_whole()
+	await still()
+	await _tip(0, 0.34, 0.34)
+	await _tip(b.nodes().size() - 1, 0.10, -0.42)
+	await stick(25, (func() -> Vector2: return on_body(b.nodes().size() - 4.0, -0.2, 0.95)))
+	await stick(31, (func() -> Vector2: return on_body(2.6, -0.3, 0.95)))
+	await stick(8, (func() -> Vector2: return on_body(0.0, 0.0, 0.5)))
+	await stick(1, (func() -> Vector2: return on_body(0.55, 0.40, 0.85)))
+	await stick(16, (func() -> Vector2: return on_body(0.7, 0.85, 0.5)))
+	await wheel(on_part(ed.part, 0.4), 3)
+	await stick(38, (func() -> Vector2: return on_body(4.0, 0.97, 0.05)))
+	await _paint(2, 1, 8)
+
+
+## Тянет голову или хвост за кончик: тело растёт.
+func _tip(i: int, up: float, ahead: float) -> void:
+	ed.select(-1)
+	await still()
+	if _film: await frames(14) # камера ещё доезжает, а целиться надо в то место, где она встанет
+	var n := b.nodes()[i]
+	await stroke(ed.screen(n), ed.screen(n + Vector3(0, up, ahead)), 24 if _film else 12)
+	await settle(main.mine)
+
+
 func _build_silly() -> void:
 	await stick(4, (func() -> Vector2: return on_body(4.0, 0.75, 0.6)))
 	await stick(4, (func() -> Vector2: return on_body(8.0, 0.6, 0.7)))
@@ -414,10 +449,27 @@ func _clip() -> void:
 	main.camera.snap()
 	await settle(main.mine)
 	await frames(10)
-	_film = args.clip
+	if "dry" not in args: _film = args.clip
+	if args.get("build") == "4":
+		b.preset(3)
+		ed.look_whole()
 	await _build(int(args.get("build", "0")))
 	await look(0.7, 0.08)
 	await frames(10)
+	if "dry" in args: await save(args.clip + "/dry.png")
+	if "go" in args:
+		# и сразу побежал: камера плавно уходит вбок
+		await click_on(main.hud._ways.get_child(-1))
+		main.walk.puppet = Vector4(0, 0, 0, 0)
+		await frames(14)
+		var ahead: float = main.walk.yaw
+		for k in 120:
+			# камера обходит зверя сбоку, а он бежит, куда бежал
+			main.camera._idle = -99.0
+			main.camera.yaw += 0.013 * smoothstep(0, 20, k)
+			var way := Vector2(0, 1).rotated(ahead - PI - main.camera.yaw)
+			main.walk.puppet = Vector4(way.x, way.y, 1.0 if k in range(50, 100) else 0.0, 1.0 if k in range(74, 78) else 0.0)
+			await frames(1)
 	get_tree().quit()
 
 

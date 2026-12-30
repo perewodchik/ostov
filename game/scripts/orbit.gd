@@ -63,7 +63,7 @@ func start_chase(size: Vector3, behind: float, tail := 0.0) -> void:
 	yaw = behind + PI
 	var long := tail - size.z * 0.6
 	pitch = 0.13 + 0.26 * smoothstep(0.0, 1.1, long)
-	dist = clampf(maxf(1.20 + size.z * 1.70, tail + 1.9), 1.9, 7.0)
+	dist = clampf(maxf(1.18 + size.z * 1.55, tail + 1.9), 1.9, 6.8)
 	_lens(true)
 
 
@@ -139,6 +139,7 @@ func _shift(px: float) -> float:
 
 
 func _process(dt: float) -> void:
+	dt = minf(dt, 0.04) # пропущенный кадр не должен раскачать пружины
 	_slow = maxf(_slow - dt * 0.9, 0.0)
 	var k := 1.0 - exp(-dt * lerpf(14.0, 4.0, _slow))
 	_now = _now.lerp(Vector3(yaw, pitch, dist * (1.0 + 0.16 * _rush)), k)

@@ -402,9 +402,13 @@ impl Walker {
             self.dip_v -= 0.35 * (-d.vel.y).clamp(0.0, 9.0).max(1.2) * self.hip_height().min(1.5);
             self.air = 0.0;
         }
-        // приземление и толчок гасит пружина
-        self.dip_v += (-self.dip * 160.0 - self.dip_v * 17.0) * dt;
-        self.dip = (self.dip + self.dip_v * dt).clamp(-0.32 * self.hip_height(), 0.1);
+        // приземление и толчок гасит пружина. Мелкими шагами: на редких кадрах крупный шаг раскачал бы её,
+        // и зверь на миг садился бы до земли от каждой прилепленной детали
+        let n = (dt / 0.015).ceil().clamp(1.0, 40.0);
+        for _ in 0..n as u32 {
+            self.dip_v += (-self.dip * 160.0 - self.dip_v * 17.0) * dt / n;
+            self.dip = (self.dip + self.dip_v * dt / n).clamp(-0.32 * self.hip_height(), 0.1);
+        }
 
         // разгон прижимает уши и вытягивает тело, торможение собирает его в комок
         let jolt = if dt > 1e-4 { Quat::from_rotation_y(-d.yaw) * ((d.vel - self.vel) / dt) } else { Vec3::ZERO };

@@ -6,7 +6,7 @@ signal chosen(act: Callable)
 
 const DIR := "user://beasts/"
 ## Готовые: номер в Sculptor.preset и имя.
-const READY := {0: "Пушистый", 1: "Чешуйчатый", 2: "Голенастый", 4: "Многоног", 5: "Толстокожий", 6: "Бегун", 7: "Прыгун", 8: "Змей"}
+const READY := {3: "С нуля", 0: "Пушистый", 1: "Чешуйчатый", 2: "Голенастый", 4: "Многоног", 5: "Толстокожий", 6: "Бегун", 7: "Прыгун", 8: "Змей"}
 
 var body: Sculptor
 var view: CreatureView
@@ -104,11 +104,12 @@ func fill() -> void:
 		var p := _add(READY[i], Look.thumb("beast%d" % i), func() -> void: chosen.emit(func() -> void: body.preset(i)))
 		p.name = "beast%d" % i
 		p.mine = false
-	# случайный первым: он каждый раз новый
+	# сверху то, с чего начинают: случайный и комок глины
 	var d := _add("Случайный", null, func() -> void: chosen.emit(func() -> void: body.surprise(randi())))
 	d.name = "dice"
 	d.mine = false
 	_list.move_child(d, 0)
+	_list.move_child(_list.get_node("beast3"), 1)
 
 
 func _add(n: String, pic: Texture2D, act: Callable) -> Picture:
