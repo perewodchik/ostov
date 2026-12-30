@@ -73,6 +73,14 @@ func _pose(pose: String) -> void:
 					break
 			for i in 3: await get_tree().process_frame
 			if pose != "part": main.hud.card.open = pose
+		"limb", "grab", "skin":
+			await _open(4)
+			for i in b.parts():
+				if pose != "skin" and Sculptor.design_group(b.part_look(i)) == {limb = 4, grab = 0}[pose]:
+					ed.select(i)
+					break
+			main.camera.snap()
+			await _mouse(ed.screen(b.nodes()[5]) if pose == "skin" else ed.screen(ed._handles.joints[1]) if pose == "limb" else ed._tip_bead())
 		"cover": await _open(9)
 		"pattern": await _open(10)
 		"dyes": await _open(11)
@@ -96,6 +104,12 @@ func _pose(pose: String) -> void:
 				var pic := await Herd.portrait(main.mine)
 				pic.save_png("%s/beast%d.png" % [args.ui, i])
 			RenderingServer.render_loop_enabled = false
+		"two":
+			# сосед лепит рядом
+			var v: CreatureView = main._view(1)
+			v.body.preset(1)
+			while not v.body.settled(): await get_tree().process_frame
+			await _open(4)
 		"run":
 			main.go(true)
 			for i in 20: await get_tree().process_frame

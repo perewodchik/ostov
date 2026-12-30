@@ -7,6 +7,8 @@ use glam::{Vec2, Vec3};
 
 /// Ближе этого к середине часть садится ровно на неё и пары не получает.
 const SNAP: f32 = 0.28;
+/// И не дальше трёх сантиметров: на толстом боку часть иначе прыгала бы от мыши к середине.
+const NEAR: f32 = 0.03;
 
 /// Сустав, за который можно взяться.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -334,7 +336,7 @@ impl Creature {
         let central = host.is_none_or(|h| h.flips == [false] && h.seat.p.x.abs() < 1e-4);
         let q = if central { p } else { flip(p, owner.flip) };
         let (u, mut dir, out) = self.place(on, q);
-        let centred = central && both && dir.x.abs() < SNAP;
+        let centred = central && both && dir.x.abs() < SNAP && q.x.abs() < NEAR;
         if centred {
             dir.x = 0.0;
         }

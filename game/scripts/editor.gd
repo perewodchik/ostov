@@ -284,7 +284,7 @@ func _point() -> void:
 				_grip = "tip"
 			# кольцо видно с ребра прямо поперёк части: посередине берут саму часть, а не кольцо
 			var on_it: bool = _hit.get("part", -1) == part and _mouse.distance_to(screen(_waist())) < _ring_wide() * 0.65
-			if _grip == "" and not on_it and _ring_near() < 9.0:
+			if _grip == "" and not on_it and _ring_near() < 12.0:
 				_grip = "ring"
 	if _grip == "" and _hit.get("part", -1) < 0:
 		var nodes := body().nodes()
@@ -308,7 +308,7 @@ func _waist() -> Vector3:
 func _ring_grow() -> float:
 	var c := _waist()
 	var px := screen(c).distance_to(screen(c + camera.global_basis.x * view.global_basis * _handles.wide))
-	return maxf(1.0, 30.0 / maxf(px, 1.0))
+	return maxf(1.0, 38.0 / maxf(px, 1.0))
 
 
 func _ring_wide() -> float:
@@ -321,7 +321,7 @@ func _ring_wide() -> float:
 func _tip_bead() -> Vector2:
 	var c := screen(_waist())
 	var by := screen(_tip()) - c
-	var least := _ring_wide() + 20.0
+	var least := _ring_wide() + 26.0
 	return c + by if by.length() > least else c + (by.normalized() if by.length() > 4.0 else Vector2.UP) * least
 
 
@@ -701,16 +701,16 @@ func _draw() -> void:
 		var line := PackedVector2Array()
 		for p in nodes:
 			line.append(screen(p))
-		_pencil(line, Color(ink, ink.a * (1.0 if skeleton else 0.45)), 2.0 if skeleton else 1.4)
+		_pencil(line, Color(ink, ink.a * (1.0 if skeleton else 0.45)), 2.6 if skeleton else 1.8)
 		if skeleton:
 			for i in nodes.size():
 				_hoop(nodes, sections, i, Color(ink, ink.a * 0.7), 1.2)
 		if _grip.begins_with("node"):
-			_hoop(nodes, sections, int(_grip.substr(4)), Color(Look.OCHRE, _seen), 2.2)
+			_hoop(nodes, sections, int(_grip.substr(4)), Color(Look.OCHRE, _seen), 3.0)
 		elif _hit.has("node"):
-			_hoop(nodes, sections, _wheel_at if _wheel_quiet > 0.0 else float(_hit.node), Color(Look.OCHRE, _seen), 2.2)
+			_hoop(nodes, sections, _wheel_at if _wheel_quiet > 0.0 else float(_hit.node), Color(Look.OCHRE, _seen), 3.0)
 		for i in line.size():
-			_bead(line[i], 6.5 if _grip == "node%d" % i else 4.5, _grip == "node%d" % i or i == 0 or i == line.size() - 1)
+			_bead(line[i], 9.0 if _grip == "node%d" % i else 6.0, _grip == "node%d" % i or i == 0 or i == line.size() - 1)
 	if part < 0 or _handles.is_empty() or mode in [NODE, SKIN]:
 		return
 	var joints: PackedVector3Array = _handles.joints
@@ -718,17 +718,17 @@ func _draw() -> void:
 		var line := PackedVector2Array()
 		for p in joints:
 			line.append(screen(p))
-		_pencil(line, Color(Look.PAPER, 0.75 * _seen), 2.0)
+		_pencil(line, Color(Look.PAPER, 0.8 * _seen), 2.6)
 		for j in range(1, joints.size()):
-			_bead(line[j], 9.0 if _grip == "joint%d" % j else 7.0, _grip == "joint%d" % j or j == joints.size() - 1)
+			_bead(line[j], 12.0 if _grip == "joint%d" % j else 9.0, _grip == "joint%d" % j or j == joints.size() - 1)
 	elif mode != CARRY:
 		var ring := PackedVector2Array()
 		for p in _ring():
 			ring.append(screen(p))
-		_pencil(ring, Color(Look.OCHRE if _grip == "ring" else Look.PAPER, 0.95 * _seen), 3.4 if _grip == "ring" else 2.2)
+		_pencil(ring, Color(Look.OCHRE if _grip == "ring" else Look.PAPER, 0.95 * _seen), 4.4 if _grip == "ring" else 2.8)
 		var tip := _tip_bead()
-		_pencil(PackedVector2Array([screen(_handles.at), tip]), Color(Look.PAPER, 0.6 * _seen), 1.8)
-		_bead(tip, 10.0 if _grip == "tip" else 8.0, true)
+		_pencil(PackedVector2Array([screen(_handles.at), tip]), Color(Look.PAPER, 0.7 * _seen), 2.4)
+		_bead(tip, 13.0 if _grip == "tip" else 10.0, true)
 
 
 func _bead(at: Vector2, r: float, warm: bool) -> void:

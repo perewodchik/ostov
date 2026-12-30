@@ -526,6 +526,8 @@ func _hands() -> void:
 	if args.hands in ["1", "c"]:
 		await _body_test()
 		await _paint_test()
+	if args.hands in ["1", "d"]:
+		await _names_test()
 	expect(_same(), "описание переживает пересылку")
 	print("ИТОГ: ", "всё верно" if bad == 0 else "ошибок %d" % bad)
 	get_tree().quit(bad)
@@ -707,6 +709,53 @@ func _paint_test() -> void:
 	expect(b.part_look(0) == 8, "готовый зверь ставится кнопкой")
 	await settle(main.mine)
 	expect(main.mine.count(CreatureView.FUR) == 0, "и он в чешуе")
+
+
+## Звери по именам и копия выбранной детали кнопкой.
+func _names_test() -> void:
+	var herd: Herd = main.hud.herd
+	var n0 := Herd.names().size()
+	var mine := b.bytes()
+	await click_on(main.hud._icons.beasts)
+	await frames(2)
+	herd._name.text = "Проверка / робота?"
+	await click_on(herd.find_child("beast_keep", true, false))
+	await frames(4)
+	expect("Проверка / робота?" in Herd.names() and Herd.names().size() == n0 + 1, "зверь сохраняется под именем, даже со знаками")
+	await click_on(herd.find_child("beast2", true, false))
+	expect(b.bytes() != mine, "на столе другой зверь")
+	await settle(main.mine)
+	var card_: Control = null
+	for c in herd._list.get_children():
+		if c.title == "Проверка / робота?": card_ = c
+	expect(card_ != null, "сохранённый виден в списке")
+	await click_on(card_)
+	expect(b.bytes() == mine, "и открывается таким же")
+	await settle(main.mine)
+	main.hud.back()
+	expect(b.bytes() != mine, "отмена возвращает того, кто был до него")
+	main.hud.forth()
+	await settle(main.mine)
+	var bin: Vector2 = card_.get_global_rect().position + Herd.Picture.BIN.get_center()
+	await click(bin)
+	expect(Herd.names().size() == n0 + 1, "одно нажатие на корзину ещё ничего не удаляет")
+	await click(bin)
+	await frames(2)
+	expect(Herd.names().size() == n0, "второе удаляет")
+	await click(EMPTY)
+	expect(main.hud._page == "", "щелчок мимо закрывает колонку")
+	var eye := range(b.parts()).filter(func(i: int) -> bool: return Sculptor.design_group(b.part_look(i)) == 0)[0] as int
+	ed.look_for(0)
+	await still()
+	ed.select(eye)
+	await frames(3)
+	var parts := b.parts()
+	await click_on(main.hud.card.find_child("copy", true, false))
+	await glide(on_body(4.5, 0.4, 1), 10)
+	await click(on_body(4.5, 0.4, 1))
+	await settle(main.mine)
+	expect(b.parts() == parts + 1, "значок копии даёт такую же деталь в руку: частей %d из %d" % [b.parts(), parts + 1])
+	main.hud.back()
 
 
 # --- два компьютера

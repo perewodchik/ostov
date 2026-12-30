@@ -35,6 +35,7 @@ var _keys := Look.over(Look.word("WASD бежать     Левая кнопка:
 var _keys_left := 0.0
 var _hello := 14.0 # столько секунд в начале подсказывает, как крутить
 var _message := ""
+var _dusk := ColorRect.new() # мягкая смена студии и берега
 var _address := ""
 
 
@@ -81,8 +82,8 @@ func _ready() -> void:
 	# строка про выбранную деталь
 	root.add_child(card)
 	card.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-	card.position = Vector2(Tray.WIDE + 60, -EDGE - 60)
-	card.offset_top = -EDGE - 60
+	card.position = Vector2(Tray.WIDE + 24, -EDGE - 66)
+	card.offset_top = -EDGE - 66
 	card.throw_wanted.connect(editor.throw_away)
 	card.copy_wanted.connect(editor.copy_part)
 	editor.selected.connect(card.show_part)
@@ -134,6 +135,11 @@ func _ready() -> void:
 	_keys.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_keys.modulate.a = 0.0
 	root.add_child(over)
+	_dusk.color = Color(Look.NIGHT, 0.0)
+	_dusk.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_dusk.z_index = 20
+	root.add_child(_dusk)
+	_dusk.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_sheet = [editor, low, tray, card, ways, right, over]
 
 	net.games_changed.connect(refresh_net)
@@ -219,6 +225,20 @@ func walking(on: bool) -> void:
 	for c: Control in _sheet:
 		c.visible = not on
 	_keys_left = 7.0 if on else 0.0
+
+
+## Экран на миг темнеет и мягко открывается.
+func dusk(hold := 0.0) -> void:
+	_dusk.color.a = 1.0 + hold
+
+
+## Ctrl+S: под прежним именем сразу, а нового зверя сперва надо назвать.
+func save() -> void:
+	turn_page("beasts", true)
+	if herd._name.text.strip_edges():
+		herd.keep()
+	else:
+		herd._name.grab_focus()
 
 
 func _round(row: Control, name_: String, icon: String, word: String, act: Callable) -> RoundButton:
@@ -356,6 +376,7 @@ func _leave() -> void:
 func _process(dt: float) -> void:
 	_keys_left -= dt
 	_hello -= dt
+	_dusk.color.a = maxf(_dusk.color.a - dt * 2.8, 0.0)
 	_keys.modulate.a = move_toward(_keys.modulate.a, 1.0 if _keys_left > 0.0 else 0.0, dt * 2.0)
 	_fps.text = "%d кадров/с" % Engine.get_frames_per_second()
 	_undo.disabled = not body.can_undo()

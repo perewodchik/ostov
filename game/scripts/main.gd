@@ -72,6 +72,7 @@ func _ready() -> void:
 			_forget(slot))
 	_take_place(0)
 	_studio(true)
+	_warm()
 	camera.snap()
 	_kick_up()
 	if "--" in OS.get_cmdline_args() or OS.get_cmdline_user_args():
@@ -112,6 +113,17 @@ func _forget(slot: int) -> void:
 	views.erase(slot)
 
 
+## Берег один раз рисуется под занавесом: видеокарта готовит его заранее, и первый выход не дёргается.
+func _warm() -> void:
+	if DisplayServer.get_name() == "headless" or OS.get_cmdline_user_args():
+		return
+	_studio(false)
+	for i in 6:
+		hud.dusk(0.2)
+		await get_tree().process_frame
+	_studio(not walk.on)
+
+
 ## Студия вместо берега, пока лепят, и берег вместо студии на бегу.
 func _studio(on: bool) -> void:
 	stage.visible = on
@@ -123,6 +135,7 @@ func _studio(on: bool) -> void:
 func go(on: bool) -> void:
 	if on == walk.on:
 		return
+	hud.dusk()
 	hud.walking(on)
 	_studio(not on)
 	mine.gaze = null
@@ -163,10 +176,17 @@ func _take_place(slot: int) -> void:
 func _process(_dt: float) -> void:
 	var busy := hud.visible and not walk.on
 	camera.covered = 150.0 if busy else 0.0
-	camera.roof = 90.0 if busy else 0.0
+	camera.roof = 125.0 if busy else 0.0
 	# зверь стоит рядом с полкой, а не посреди экрана: нести деталь недалеко
 	camera.aside = 2.0 * (hud.editor.centre - (0.0 if hud._page == "" else 60.0)) - get_viewport().get_visible_rect().size.x if busy else 0.0
-	stage.follow(mine.position, camera.yaw, mine.box().size)
+	# в студии виден и сосед, пока он тоже лепит; убежал на берег, значит, его здесь нет
+	var here: Array[CreatureView] = [mine]
+	for v: CreatureView in views.values():
+		if v != mine:
+			v.visible = not stage.visible or v.position.distance_to(v.home) < 1.0
+			if v.visible: here.append(v)
+	if stage.visible:
+		stage.follow(camera.yaw, here)
 	var who: Array[PackedVector4Array] = []
 	for v: CreatureView in views.values():
 		if v.visible: who.append(v.footing())
@@ -207,6 +227,8 @@ func _unhandled_key_input(e: InputEvent) -> void:
 			hud.back()
 		elif key == KEY_Y or key == KEY_Z:
 			hud.forth()
+		elif key == KEY_S:
+			hud.save()
 	elif key in [KEY_DELETE, KEY_BACKSPACE]:
 		hud.editor.throw_away()
 	elif key == KEY_ESCAPE:

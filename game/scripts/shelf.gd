@@ -138,7 +138,7 @@ func _start(id: int) -> Item:
 
 ## Цвета самого зверя, но поднятые: тёмное на тёмном не пропадёт.
 static func lift(c: Color) -> Color:
-	return c.lerp(Color(1, 1, 1), clampf(0.50 - c.get_luminance(), 0.0, 0.42) * 0.9)
+	return c.lerp(Color(1, 1, 1), clampf(0.58 - c.get_luminance(), 0.0, 0.46) * 0.9)
 
 
 func _dress(it: Item) -> void:

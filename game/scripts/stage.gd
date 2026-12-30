@@ -8,7 +8,7 @@ const COOL := Color(0.70, 0.80, 0.95)
 var env := Environment.new()
 var sky: ShaderMaterial
 var _lights := Node3D.new()
-var _floor := MeshInstance3D.new()
+var _floors: Array[MeshInstance3D] = []
 
 
 func _init() -> void:
@@ -21,12 +21,6 @@ func _init() -> void:
 	env.background_mode = Environment.BG_SKY
 	lit(_lights, 2)
 	add_child(_lights)
-	var p := PlaneMesh.new()
-	p.size = Vector2(16, 16)
-	_floor.mesh = p
-	_floor.material_override = ShaderMaterial.new()
-	_floor.material_override.shader = load("res://shaders/stage_floor.gdshader")
-	add_child(_floor)
 	visible = false
 
 
@@ -73,8 +67,20 @@ static func _light(dir: Vector3, color: Color, energy: float, wide: float, shado
 	return l
 
 
-## Каждый кадр: свет поворачивается вслед за взглядом, пол под зверем.
-func follow(at: Vector3, yaw: float, size: Vector3) -> void:
-	position = at
+## Каждый кадр: свет поворачивается вслед за взглядом, под каждым, кто лепит рядом, своё пятно пола.
+func follow(yaw: float, who: Array[CreatureView]) -> void:
 	_lights.rotation.y = yaw
-	_floor.material_override.set_shader_parameter("wide", clampf(size.length() * 0.40, 0.5, 3.0))
+	while _floors.size() < who.size():
+		var f := MeshInstance3D.new()
+		var p := PlaneMesh.new()
+		p.size = Vector2(16, 16)
+		f.mesh = p
+		f.material_override = ShaderMaterial.new()
+		f.material_override.shader = load("res://shaders/stage_floor.gdshader")
+		add_child(f)
+		_floors.append(f)
+	for i in _floors.size():
+		_floors[i].visible = i < who.size()
+		if _floors[i].visible:
+			_floors[i].position = who[i].position
+			_floors[i].material_override.set_shader_parameter("wide", clampf(who[i].box().size.length() * 0.40, 0.5, 3.0))
