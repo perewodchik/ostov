@@ -16,6 +16,8 @@ var yaw := 0.0
 var air := false
 ## Скорость вперёд, м/с.
 var speed := 0.0
+## Куда повернуться стоя, рад: так зверь доворачивается к тому, кого бьёт. NAN: никуда.
+var face := NAN
 ## Робот водит зверя сам: x вправо, y вперёд, z рывок, w прыжок.
 var puppet: Variant = null
 ## Твёрдое тело и чужие тела рядом.
@@ -33,6 +35,7 @@ var _was_space := false
 var _push := Vector3.ZERO # куда несёт помимо своей воли: толчки, отдача, осыпь
 var _grade := 0.0
 var _quiet := 0.0
+var _tossed := false # подбросило, хотя лапы ещё на земле
 var _jam := 0.0 # сколько секунд хочет идти, а не выходит
 
 
@@ -63,6 +66,7 @@ func start(at: Vector3, turn: float) -> void:
 	_spin = 0.0
 	_floor_y = at.y
 	air = false
+	face = NAN
 
 
 ## Толчок в м/с, каким он вышел бы для зверя в 150 кг: лёгкий отлетит дальше, тяжёлый едва качнётся.
@@ -72,6 +76,7 @@ func shove(v: Vector3) -> void:
 	if v.y > 0.0:
 		velocity.y = maxf(velocity.y, minf(v.y * k, 6.0))
 		if velocity.y > 1.0:
+			_tossed = true
 			_ground = 0.0
 			floor_snap_length = 0.0
 
@@ -103,7 +108,7 @@ func _process(dt: float) -> void:
 	var w := _wish()
 	var way := Vector2(w.x, w.y)
 	# камера смотрит на зверя, значит «вперёд» от неё
-	var toward := camera.yaw + PI - atan2(way.x, way.y) if way else yaw
+	var toward := camera.yaw + PI - atan2(way.x, way.y) if way else yaw if is_nan(face) else face
 	# шагом, бегом и рывком: насколько отклонён стик или зажат Ctrl
 	var top := 0.0
 	if way:
@@ -146,11 +151,12 @@ func _process(dt: float) -> void:
 		_want_jump = 0.0
 		_ground = 0.0
 		floor_snap_length = 0.0
-	elif is_on_floor():
+	elif is_on_floor() and not _tossed:
 		velocity.y = -0.5
 	else:
 		# вода держит и тормозит падение
 		velocity.y = (velocity.y - GRAVITY * (1.0 - 0.7 * sunk) * dt) * exp(-dt * 2.5 * sunk)
+	_tossed = false
 	velocity = _stay_ashore(velocity, f)
 	if velocity.y <= 0.0:
 		floor_snap_length = 0.35

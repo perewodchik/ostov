@@ -4,8 +4,10 @@ use creature::Genome;
 use serde::{Deserialize, Serialize};
 
 /// Меняется, когда старая и новая сборки перестают понимать друг друга.
-pub const PROTOCOL: u16 = 5;
+pub const PROTOCOL: u16 = 6;
 pub const PLAYERS: u8 = 4;
+/// Сильнее чужой удар никого не толкнёт, м/с.
+pub const SHOVE: f32 = 12.0;
 const MAGIC: [u8; 4] = *b"OSTV";
 const MAX: usize = 9000;
 
@@ -24,6 +26,10 @@ pub enum Message {
     Move { who: u8, ms: u32, at: [f32; 3], yaw: f32, vel: [f32; 3], how: How },
     /// Зверь подал голос: 2 рык, остальное то же, что в `Sounds`.
     Cry { who: u8, what: u8 },
+    /// Ударил. `n`: который по счёту, от него зависит, какой рукой. `aim`: куда, сотые доли радиана, и высота цели по 3 см, -128 без цели.
+    Blow { who: u8, ms: u32, n: u8, aim: [i8; 2] },
+    /// Попал в игрока `whom`. Решает тот, кто бил: он видел, как рука дошла. `push`: толчок, м/с, `power`: сотые доли.
+    Hit { who: u8, ms: u32, whom: u8, at: [f32; 3], push: [f32; 3], power: u8 },
 }
 
 /// На столе редактора, бежит по земле или в прыжке.
@@ -66,6 +72,8 @@ pub fn open(b: &[u8]) -> Option<Opened> {
             Message::Bye { who } => *who < PLAYERS,
             Message::Cry { who, what } => *who < PLAYERS && *what < 6,
             Message::Move { who, at, yaw, vel, .. } => *who < PLAYERS && yaw.is_finite() && yaw.abs() < 1e4 && at.iter().all(|v| v.abs() < 300.0) && vel.iter().all(|v| v.abs() < 60.0),
+            Message::Blow { who, .. } => *who < PLAYERS,
+            Message::Hit { who, whom, at, push, power, .. } => *who < PLAYERS && *whom < PLAYERS && who != whom && *power <= 100 && at.iter().all(|v| v.abs() < 300.0) && push.iter().all(|v| v.abs() <= SHOVE),
         };
     ok.then_some(Opened::Fine(m))
 }
@@ -83,6 +91,8 @@ mod tests {
             Message::Bye { who: 2 },
             Message::Move { who: 1, ms: 123_456, at: [1.0, -0.2, 7.5], yaw: -2.0, vel: [0.0, 3.0, 6.0], how: How::Air },
             Message::Cry { who: 3, what: 2 },
+            Message::Blow { who: 1, ms: 123_460, n: 250, aim: [-90, 40] },
+            Message::Hit { who: 1, ms: 123_700, whom: 0, at: [1.0, 0.6, 8.0], push: [0.5, 1.0, 4.0], power: 64 },
         ]
     }
 
@@ -113,6 +123,10 @@ mod tests {
             assert_eq!(open(&seal(&Message::Move { who: 1, ms: 1, at: [0.0, v, 0.0], yaw: 0.0, vel: [0.0; 3], how: How::Ground })), None);
             assert_eq!(open(&seal(&Message::Move { who: 1, ms: 1, at: [0.0; 3], yaw: v, vel: [0.0; 3], how: How::Ground })), None);
         }
+        for push in [f32::NAN, f32::INFINITY, 40.0] {
+            assert_eq!(open(&seal(&Message::Hit { who: 1, ms: 1, whom: 0, at: [0.0; 3], push: [push, 0.0, 0.0], power: 10 })), None);
+        }
+        assert_eq!(open(&seal(&Message::Hit { who: 1, ms: 1, whom: 1, at: [0.0; 3], push: [0.0; 3], power: 10 })), None);
         assert_eq!(open(&[0; 20_000]), None);
     }
 

@@ -17,6 +17,7 @@ var _ring := 0
 var _spray := _swarm(1400, 0.95, "drop")
 var _sheet := _swarm(180, 0.75, "spray")
 var _dust := _swarm(160, 1.6, "puff")
+var _leaves := _swarm(90, 1.8, "leaf")
 var _time := 0.0
 
 
@@ -26,6 +27,7 @@ func _ready() -> void:
 	add_child(_sheet)
 	add_child(_spray)
 	add_child(_dust)
+	add_child(_leaves)
 
 
 ## Запас летящих частиц. Полёт считает шейдер по мигу рождения, скрипт только запускает.
@@ -75,6 +77,20 @@ func step(at: Vector3, yaw: float, r: float, kind: int, force: float, way: Vecto
 		var c := Color(0.60, 0.50, 0.37, 0.55 * sand + 0.08)
 		for i in int(1 + 7 * force * force * sand):
 			_throw(_dust, at + Vector3(randf_range(-r, r), 0.03, randf_range(-r, r)), -way * randf_range(0.05, 0.25) + Vector3(randf_range(-0.5, 0.5), randf_range(0.15, 0.7), randf_range(-0.5, 0.5)) * force, maxf(r, 0.09) * randf_range(1.6, 3.2), c)
+
+
+## Облачко от удара: пыль с песка, крошка с камня, пух со шкуры.
+func burst(at: Vector3, out: Vector3, n: int, r: float, c: Color) -> void:
+	for i in n:
+		var any := Vector3(randf_range(-1, 1), randf_range(-0.3, 1), randf_range(-1, 1))
+		_throw(_dust, at + any * r * 0.5, (out * randf_range(0.3, 1.0) + any * 0.8) * randf_range(0.8, 2.4), maxf(r, 0.05) * randf_range(0.7, 1.9), c)
+
+
+## Листья с куста, размахом `r` метров.
+func leaves(at: Vector3, way: Vector3, n: int, r: float) -> void:
+	for i in n:
+		var any := Vector3(randf_range(-1, 1), randf_range(-0.2, 1), randf_range(-1, 1))
+		_throw(_leaves, at + any * r * 0.5, way * randf_range(0.6, 2.6) + any * 1.6, randf_range(0.020, 0.045), Color(0.20, 0.33, 0.08).lerp(Color(0.42, 0.48, 0.14), randf()))
 
 
 func splash(at: Vector3, r: float, force: float, way: Vector3) -> void:
@@ -169,7 +185,7 @@ func _print(at: Vector3, yaw: float, r: float, kind: int, sand: float) -> void:
 
 func _process(dt: float) -> void:
 	_time += dt
-	for swarm: MultiMeshInstance3D in [_spray, _sheet, _dust]:
+	for swarm: MultiMeshInstance3D in [_spray, _sheet, _dust, _leaves]:
 		swarm.multimesh.mesh.material.set_shader_parameter("now", _time)
 	if water:
 		water.set_shader_parameter("rings", _rings)
