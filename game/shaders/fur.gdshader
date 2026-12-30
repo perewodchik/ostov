@@ -1,8 +1,10 @@
 shader_type spatial;
 render_mode cull_disabled, diffuse_lambert_wrap, specular_schlick_ggx;
 #include "hide.gdshaderinc"
+#include "touch.gdshaderinc"
 uniform float wind = 1.0;
 varying vec3 tint;
+varying vec3 lit;
 
 void vertex() {
 	float t = UV.x, seed = UV.y;
@@ -12,6 +14,8 @@ void vertex() {
 	c = mix(c, mix(c, vec3(1.0, 0.96, 0.90), 0.22), step(0.90, fract(seed * 13.7)) * smoothstep(0.3, 1.0, t));
 	float root = mix(0.30, 1.0, smoothstep(0.0, 0.55, t));
 	tint = c * root * mix(0.6, 1.0, COLOR.r) * (1.0 + 0.22 * t * t);
+	lit = warm(UV2.x, clamp(dot(NORMAL, normalize((inverse(MODEL_MATRIX) * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz - VERTEX)), 0.0, 1.0), VERTEX) * (0.4 + 0.6 * t);
+	VERTEX = plop(VERTEX, NORMAL);
 	vec3 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	VERTEX += vec3(sin(TIME * 1.7 + w.z * 5.0 + w.y * 3.0), 0.0, cos(TIME * 1.3 + w.x * 6.0)) * 0.0035 * t * t * wind;
 }
@@ -24,4 +28,5 @@ void fragment() {
 	BACKLIGHT = tint * 0.55;
 	RIM = 0.25;
 	RIM_TINT = 0.7;
+	EMISSION = lit * 0.7;
 }

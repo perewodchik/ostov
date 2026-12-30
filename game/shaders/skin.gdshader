@@ -1,20 +1,27 @@
 shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx;
 #include "hide.gdshaderinc"
+#include "touch.gdshaderinc"
 
 varying vec4 rest;
 varying vec4 more;
 varying vec3 obj_n;
+varying vec3 at;
+varying flat float owner;
 
 void vertex() {
 	rest = CUSTOM0;
 	more = CUSTOM2;
 	obj_n = NORMAL;
+	owner = UV2.x;
+	at = VERTEX;
+	VERTEX = plop(VERTEX, NORMAL);
 	// голая кожа под шерстью чуть глубже, чтобы не просвечивала между пучками
 }
 
 void fragment() {
 	vec3 p = rest.xyz;
+	if (only >= 0.0 && owner < 0.5 && distance(p, crop.xyz) > crop.w) discard;
 	vec3 n = normalize(obj_n);
 	float bare = COLOR.a, wet = more.y, flesh = more.w, open = COLOR.r;
 	float limb = clamp(-rest.w, 0.0, 1.0), head = clamp(rest.w, 0.0, 1.0);
@@ -91,4 +98,5 @@ void fragment() {
 	BACKLIGHT = vec3(0.85, 0.28, 0.18) * more.z * 0.8;
 	RIM = 0.12;
 	RIM_TINT = 0.6;
+	EMISSION = warm(owner, clamp(dot(NORMAL, VIEW), 0.0, 1.0), at);
 }

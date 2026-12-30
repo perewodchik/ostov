@@ -246,6 +246,14 @@ fn strike(b: &Built, bones: &[Affine3A], o: Vec3, d: Vec3, skip: &[bool]) -> Opt
 }
 
 impl Sculptor {
+    fn pose(&self, skeleton: &mut Gd<Skeleton3D>) {
+        for (i, b) in self.walker.bones.iter().enumerate() {
+            let (x, y, z) = (b.matrix3.x_axis, b.matrix3.y_axis, b.matrix3.z_axis);
+            let c = |v: creature::glam::Vec3A| Vector3::new(v.x, v.y, v.z);
+            skeleton.set_bone_pose(i as i32, Transform3D::new(Basis::from_cols(c(x), c(y), c(z)), c(b.translation)));
+        }
+    }
+
     /// Перекрашенному телу новая сетка не нужна.
     fn repaint_or_rebuild(&self) {
         let same = self.sent.borrow().as_ref().is_some_and(|g| g.same_shape(self.studio.genome()));
@@ -689,6 +697,20 @@ impl Sculptor {
         c
     }
 
+    /// Примеряет стопу или кисть, пока её несут. `i` меньше нуля: снимает примерку.
+    #[func]
+    fn try_end(&mut self, i: i64, look: i64) -> bool {
+        self.change(|g| if i < 0 { g.clone() } else { g.with_end(i as usize, look as u8) })
+    }
+
+    /// Возвращает тело к началу жеста: примерка не понравилась.
+    #[func]
+    fn revert(&mut self) {
+        self.carry = None;
+        self.change(|g| g.clone());
+        self.studio.release();
+    }
+
     /// Ближайшая к лучу конечность: её номер или -1.
     #[func]
     fn limb_near(&self, from: Vector3, dir: Vector3) -> i64 {
@@ -889,6 +911,7 @@ impl Sculptor {
         put(&mut a, ArrayType::CUSTOM0, four(&mut (0..m.pos.len()).map(|i| [m.pos[i].x, m.pos[i].y, m.pos[i].z, m.skin[i].part])).to_variant());
         put(&mut a, ArrayType::CUSTOM1, four(&mut m.normal.iter().map(|v| [v.x, v.y, v.z, 0.0])).to_variant());
         put(&mut a, ArrayType::CUSTOM2, four(&mut (0..m.pos.len()).map(more)).to_variant());
+        put(&mut a, ArrayType::TEX_UV2, m.skin.iter().map(|k| Vector2::new(k.owner.part as f32, 0.0)).collect::<PackedVector2Array>().to_variant());
         put(&mut a, ArrayType::INDEX, index(&m.index));
         hold(&mut a, &mut m.skin.iter().map(|k| &k.bind));
         d.set("skin", &a);
@@ -899,6 +922,7 @@ impl Sculptor {
             put(&mut a, ArrayType::NORMAL, points(&h.normal));
             put(&mut a, ArrayType::TEX_UV, h.uv.iter().map(|u| Vector2::new(u[0], u[1])).collect::<PackedVector2Array>().to_variant());
             put(&mut a, ArrayType::COLOR, h.kind.iter().zip(&h.seed).map(|(k, s)| Color::from_rgb(k * 0.25, *s, 0.0)).collect::<PackedColorArray>().to_variant());
+            put(&mut a, ArrayType::TEX_UV2, b.hard_owner.iter().map(|o| Vector2::new(o.part as f32, 0.0)).collect::<PackedVector2Array>().to_variant());
             put(&mut a, ArrayType::INDEX, index(&h.index));
             hold(&mut a, &mut b.hard_bind.iter());
             d.set("hard", &a);
@@ -911,6 +935,7 @@ impl Sculptor {
             put(&mut a, ArrayType::COLOR, f.at.iter().map(|i| paint(*i as usize)).collect::<PackedColorArray>().to_variant());
             put(&mut a, ArrayType::CUSTOM0, four(&mut f.root.iter().zip(&f.at).map(|(r, i)| [r.x, r.y, r.z, m.skin[*i as usize].part])).to_variant());
             put(&mut a, ArrayType::CUSTOM2, four(&mut f.at.iter().map(|i| more(*i as usize))).to_variant());
+            put(&mut a, ArrayType::TEX_UV2, f.at.iter().map(|i| Vector2::new(m.skin[*i as usize].owner.part as f32, 0.0)).collect::<PackedVector2Array>().to_variant());
             put(&mut a, ArrayType::INDEX, index(&f.index));
             hold(&mut a, &mut f.at.iter().map(|i| &m.skin[*i as usize].bind));
             d.set("fur", &a);
@@ -925,13 +950,16 @@ impl Sculptor {
     #[func]
     #[allow(clippy::too_many_arguments)]
     fn stride(&mut self, dt: f32, pos: Vector3, yaw: f32, vel: Vector3, air: bool, desk: bool, ground: PackedFloat32Array, mut skeleton: Gd<Skeleton3D>) {
-        let d = Drive { pos: inn(pos), yaw, vel: inn(vel), air, look: self.gaze, desk };
+        let d = Drive { pos: inn(pos), yaw, vel: inn(vel), air, look: self.gaze, desk, calm: false };
         self.walker.step(dt, &d, ground.as_slice());
-        for (i, b) in self.walker.bones.iter().enumerate() {
-            let (x, y, z) = (b.matrix3.x_axis, b.matrix3.y_axis, b.matrix3.z_axis);
-            let c = |v: creature::glam::Vec3A| Vector3::new(v.x, v.y, v.z);
-            skeleton.set_bone_pose(i as i32, Transform3D::new(Basis::from_cols(c(x), c(y), c(z)), c(b.translation)));
-        }
+        self.pose(&mut skeleton);
+    }
+
+    /// Живёт на столе редактора: дышит, водит хвостом, смотрит. `calm`: его держат руками.
+    #[func]
+    fn idle(&mut self, dt: f32, calm: bool, mut skeleton: Gd<Skeleton3D>) {
+        self.walker.step(dt, &Drive { look: self.gaze, desk: true, calm, ..Default::default() }, &[]);
+        self.pose(&mut skeleton);
     }
 
     #[func]

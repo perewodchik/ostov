@@ -1,18 +1,22 @@
 shader_type spatial;
 render_mode specular_schlick_ggx;
 #include "noise.gdshaderinc"
-uniform vec3 iris : source_color = vec3(0.9, 0.6, 0.1);
-uniform int pupil = 0; // 0 круг, 1 щель, 2 полоса
+uniform vec3 back : source_color = vec3(0.3, 0.4, 0.5);
+uniform float blink = 0.0;
+varying flat vec4 own; // цвет радужки и зрачок: 0 круг, 1 щель, 2 полоса
 varying vec3 dir;
 varying vec3 eye;
 
 void vertex() {
 	dir = normalize(VERTEX);
+	own = INSTANCE_CUSTOM;
 	eye = (inverse(MODEL_MATRIX) * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz - VERTEX;
 }
 
 void fragment() {
 	vec3 d = normalize(dir);
+	vec3 iris = pow(own.rgb, vec3(2.2));
+	int pupil = int(own.a + 0.5);
 	// радужка лежит глубже роговицы: взгляд преломляется и доходит до неё со сдвигом
 	vec3 v = -normalize(eye);
 	vec3 r = refract(v, d, 1.0 / 1.34);
@@ -31,10 +35,14 @@ void fragment() {
 	col = mix(col, white, smoothstep(R, R + 0.05, rad));
 	// веко бросает тень на верх глаза
 	col *= mix(1.0, 0.35, smoothstep(0.10, 0.62, d.y));
+	// моргает: веко съезжает по шару
+	float lid = smoothstep(0.03, -0.03, mix(1.2, -0.75, blink) - d.y) + smoothstep(0.03, -0.03, d.y + mix(1.2, 0.72, blink));
+	lid = clamp(lid, 0.0, 1.0) * step(0.001, blink);
+	col = mix(col, back * 0.55, lid);
 	ALBEDO = col;
-	ROUGHNESS = 0.04;
+	ROUGHNESS = mix(0.04, 0.5, lid);
 	SPECULAR = 0.75;
-	CLEARCOAT = 1.0;
+	CLEARCOAT = 1.0 - lid;
 	CLEARCOAT_ROUGHNESS = 0.02;
 	EMISSION = col * 0.10;
 }

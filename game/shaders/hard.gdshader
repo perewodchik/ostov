@@ -1,16 +1,24 @@
 shader_type spatial;
 render_mode cull_disabled, specular_schlick_ggx;
 #include "noise.gdshaderinc"
+#include "touch.gdshaderinc"
 uniform vec3 accent : source_color = vec3(0.9, 0.4, 0.1);
 uniform vec3 mark : source_color = vec3(0.05, 0.05, 0.1);
 uniform vec3 belly : source_color = vec3(0.9, 0.85, 0.8);
-varying vec3 rest;
+varying vec3 at;
+varying flat float owner;
+varying flat float seed;
 
-void vertex() { rest = VERTEX; }
+void vertex() {
+	owner = UV2.x;
+	seed = COLOR.g;
+	at = VERTEX;
+	VERTEX = plop(VERTEX, NORMAL);
+}
 
 void fragment() {
-	float t = UV.x, kind = COLOR.r * 2.0;
-	float n1 = vnoise(vec3(UV.y * 22.0, t * 5.0, floor(rest.z * 9.0)));
+	float t = UV.x, kind = COLOR.r * 4.0;
+	float n1 = vnoise(vec3(UV.y * 22.0, t * 5.0, seed * 40.0));
 	vec3 c; float rough;
 	if (kind < 0.5) {
 		// рог, коготь, копыто: слоями, к кончику темнее и глаже
@@ -23,6 +31,11 @@ void fragment() {
 	} else if (kind < 1.5) {
 		c = mix(vec3(0.52, 0.36, 0.20), vec3(0.88, 0.82, 0.68), smoothstep(0.0, 0.35, t)) * (0.85 + 0.2 * n1);
 		rough = 0.22;
+	} else if (kind > 2.5) {
+		// клюв: роговой, тёплый, с глянцем и тёмным кончиком
+		c = mix(accent * 1.05 + 0.03, mix(accent, vec3(0.95, 0.80, 0.45), 0.45), smoothstep(0.1, 0.5, t));
+		c = mix(c, vec3(0.07, 0.05, 0.05), smoothstep(0.72, 0.98, t)) * (0.80 + 0.35 * n1);
+		rough = 0.30;
 	} else {
 		c = mix(mix(mark, accent, 0.30), accent, smoothstep(0.05, 0.55, t)) * (0.65 + 0.6 * n1);
 		c = mix(c, mix(accent, belly, 0.6), smoothstep(0.70, 1.0, t));
@@ -32,4 +45,5 @@ void fragment() {
 	ALBEDO = c;
 	ROUGHNESS = rough;
 	SPECULAR = 0.5;
+	EMISSION = warm(owner, clamp(dot(NORMAL, VIEW), 0.0, 1.0), at);
 }

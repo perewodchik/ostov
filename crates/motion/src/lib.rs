@@ -19,6 +19,8 @@ pub struct Drive {
     pub look: Vec2,
     /// Стоит на столе редактора: поза покоя, как её лепят.
     pub desk: bool,
+    /// Замри: его сейчас трогают руками.
+    pub calm: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -46,6 +48,7 @@ pub struct Walker {
     turn: f32,
     yaw: f32,
     look: Vec2,
+    calm: f32,
     /// Высота и наклон тела над землёй под ногами.
     rise: f32,
     pitch: f32,
@@ -99,6 +102,7 @@ impl Walker {
             turn: 0.0,
             yaw: 0.0,
             look: Vec2::ZERO,
+            calm: 0.0,
             rise: 0.0,
             pitch: 0.0,
             roll: 0.0,
@@ -149,7 +153,7 @@ impl Walker {
         // на бегу ноги сходятся под тело; в редакторе и стоя одна чуть впереди другой
         let run = smooth(0.8, 2.6, self.froude());
         let pair = self.rest.limbs[..i].iter().filter(|o| o.side == l.side && o.stand).count();
-        let step = if (pair % 2 == 0) ^ l.hind { 0.07 } else { -0.07 } * l.side * l.hip.y * (1.0 - smooth(0.1, 0.4, self.speed));
+        let step = if (pair % 2 == 0) ^ l.hind { 0.07 } else { -0.07 } * l.side * l.hip.y * (1.0 - smooth(0.1, 0.4, self.speed)) * f32::from(!d.desk);
         let p = Vec3::new(l.ball.x * (1.0 - 0.45 * run), 0.0, l.ball.z + step);
         d.pos + Quat::from_rotation_y(d.yaw) * p
     }
@@ -223,8 +227,10 @@ impl Walker {
         let turn = if dt > 0.0 { (wrap(d.yaw - self.yaw) / dt).clamp(-6.0, 6.0) } else { 0.0 };
         self.yaw = d.yaw;
         follow(&mut self.turn, turn, 7.0, dt);
-        follow(&mut self.look.x, d.look.x, 6.0, dt);
-        follow(&mut self.look.y, d.look.y, 6.0, dt);
+        follow(&mut self.calm, f32::from(d.calm), 9.0, dt);
+        let gaze = d.look * (1.0 - self.calm);
+        follow(&mut self.look.x, gaze.x, 6.0, dt);
+        follow(&mut self.look.y, gaze.y, 6.0, dt);
 
         let landed = self.air > 0.05 && !d.air;
         follow(&mut self.air, f32::from(d.air), if d.air { 14.0 } else { 30.0 }, dt);
@@ -258,6 +264,10 @@ impl Walker {
         for i in 0..self.feet.len() {
             let l = self.rest.limbs[i];
             if !l.stand {
+                continue;
+            }
+            if d.desk {
+                self.feet[i] = Foot { plant: self.neutral(i, d).with_y(d.pos.y), swing: None, roll: 0.0, lift: 0.0, taut: false, yaw: d.yaw };
                 continue;
             }
             let to = self.goal(i, d).with_y(ground.get(i).copied().unwrap_or(d.pos.y));
@@ -367,7 +377,8 @@ impl Walker {
         let flex = 0.16 * gallop * (beat + 0.7).sin();
         let wag = 0.055 * walk * beat.sin() + 0.03 * run * (1.0 - gallop) * beat.sin();
         let bend = (self.turn * 0.11).clamp(-0.4, 0.4);
-        let desk = f32::from(d.desk);
+        // на столе хвост ходит чуть-чуть, под рукой замирает
+        let hush = if d.desk { 0.40 } else { 1.0 } * (1.0 - self.calm);
         // углы хребта у позвонка `u`: вбок и вверх
         let angles = |u: f32| -> (f32, f32) {
             if u <= mid {
@@ -383,7 +394,7 @@ impl Walker {
                 // хвост опаздывает за поворотом и подхватывает качку
                 let late = (self.turn * 0.20 * t).clamp(-0.7, 0.7);
                 let up = -flex * core + t * (0.10 * run + 0.10 * gallop * (beat - 1.2 - t * 1.8).sin()) + 0.015 * breath * t * (1.0 - go);
-                (-wag * core - bend * core + quiet * (1.0 - 0.0 * desk) + swing + late, up)
+                (-wag * core - bend * core + quiet * hush + swing + late, up)
             }
         };
 
@@ -445,6 +456,12 @@ impl Walker {
 
         for i in 0..SPINE {
             self.bones[i] = back.get(i).copied().unwrap_or(Affine3A::IDENTITY);
+            // грудь дышит: раздаётся вширь вокруг своего позвонка
+            if let Some(n) = nodes.get(i).filter(|_| i > 0) {
+                let chest = (-((i as f32 - r.chest - 0.4) / 1.3).powi(2)).exp();
+                let s = 1.0 + 0.022 * chest * breath * (1.0 - 0.6 * self.calm);
+                self.bones[i] = self.bones[i] * Affine3A::from_translation(*n) * Affine3A::from_scale(Vec3::new(s, s, 1.0)) * Affine3A::from_translation(-*n);
+            }
         }
         // череп держится за первый позвонок, но сам остаётся ровнее шеи
         let n0 = nodes[0];
