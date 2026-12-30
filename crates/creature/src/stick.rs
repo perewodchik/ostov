@@ -135,13 +135,14 @@ impl Genome {
 
     /// Переставляет часть `i` на новое место. Основа может оказаться позже в списке,
     /// поэтому порядок наводится заново: сначала основы, потом то, что на них.
-    pub fn moved(&self, i: usize, on: u8, u: f32, dir: Vec3, twin: bool) -> (Genome, usize) {
+    pub fn moved(&self, i: usize, to: Spot, twin: bool) -> (Genome, usize) {
         let mut g = self.clone();
+        let on = to.on;
         if i >= g.pieces.len() || on as usize > g.pieces.len() || on > 0 && (g.family_of(i)[on as usize - 1] || !g.pieces[on as usize - 1].hosts()) {
             return (g, i);
         }
         let p = &mut g.pieces[i];
-        (p.on, p.u, p.dir, p.twin) = (on, u, dir, twin);
+        (p.on, p.u, p.dir, p.out, p.twin) = (on, to.u, to.dir, to.out, twin);
         let at = g.sort_pieces(i);
         g.fix(self.nodes.len() / 2);
         (g, at)
@@ -280,6 +281,7 @@ pub struct Spot {
     pub on: u8,
     pub u: f32,
     pub dir: Vec3,
+    pub out: f32,
     pub centred: bool,
 }
 
@@ -294,12 +296,12 @@ impl Creature {
         let host = (on > 0).then(|| &self.grown[on as usize - 1]);
         let central = host.is_none_or(|h| h.flips == [false] && h.seat.p.x.abs() < 1e-4);
         let q = if central { p } else { flip(p, owner.flip) };
-        let (u, mut dir) = self.place(on, q);
+        let (u, mut dir, out) = self.place(on, q);
         let centred = central && both && dir.x.abs() < SNAP;
         if centred {
             dir.x = 0.0;
         }
-        Spot { on, u, dir: dir.normalize_or(Vec3::Y), centred }
+        Spot { on, u, out, dir: dir.normalize_or(Vec3::Y), centred }
     }
 
     /// Сустав тянут в точку `to` (в покое, для той стороны, за которую взялись).

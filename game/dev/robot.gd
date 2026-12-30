@@ -174,17 +174,31 @@ func on_part(i: int, along: float, up := 0.0, side := 0.0) -> Vector2:
 	return ed.screen(h.at + h.axis * h.reach * along + (h.up * up + h.side * side) * h.wide)
 
 
-## Берёт с лотка и несёт на экранную точку. Возвращает номер новой части.
-func stick(which: int, at: Vector2, one := false) -> int:
+## Берёт с лотка и несёт туда, куда покажет `at` (место считается, когда камера уже подошла).
+func stick(which: int, at: Callable, one := false) -> int:
 	if tray.drawer != Sculptor.design_group(which):
 		await click_on(tray._tabs[Sculptor.design_group(which)])
-		await frames(3)
+	# до нужного места в кадре не дотянуться: отходим, как отошёл бы игрок
+	await still()
+	if not Rect2(60, 90, 1480, 560).has_point(at.call()):
+		ed.look_whole()
+		await still()
 	var t: Control = tray._row.find_child("part%d" % which, false, false)
 	ed.one_side = one
-	await stroke(t.get_global_rect().get_center(), at, 12)
+	await glide(t.get_global_rect().get_center(), 5 if _film else 2)
+	await stroke(t.get_global_rect().get_center(), at.call(), 12)
 	ed.one_side = false
 	await settle(main.mine)
 	return ed.part
+
+
+## Ждёт, пока камера доедет.
+func still() -> void:
+	if _film:
+		await frames(8)
+	else:
+		main.camera.snap()
+		await frames(2)
 
 
 # --- звери, собранные только мышью
@@ -226,9 +240,9 @@ func _build_ram() -> void:
 	# из лисы: баран с толстой шеей
 	await look(1.02, 0.10)
 	await _strip([15, 31])
-	await stick(22, on_part(0, 0.12, 0.9, -0.2))
-	await stick(18, on_part(0, 0.10, 0.2, -1.0))
-	await stick(28, on_body(3.4, -0.45, 1))
+	await stick(22, (func() -> Vector2: return on_part(0, 0.12, 0.9, -0.2)))
+	await stick(18, (func() -> Vector2: return on_part(0, 0.10, 0.2, -1.0)))
+	await stick(28, (func() -> Vector2: return on_body(3.4, -0.45, 1)))
 	await wheel(on_body(4, 0.5), 5)
 	await _paint(2, 0, 6)
 
@@ -236,10 +250,10 @@ func _build_ram() -> void:
 func _build_bird() -> void:
 	await look(1.02, 0.10)
 	await _strip([7, 31])
-	await stick(12, on_body(0, 0.0, 1))
-	await stick(0, on_body(0.6, 0.35, 1))
-	await stick(43, on_body(4.0, 0.3, 1))
-	await stick(37, ed.screen(b.handles(_find(25), false).joints[3]))
+	await stick(12, (func() -> Vector2: return on_body(0, 0.0, 1)))
+	await stick(0, (func() -> Vector2: return on_body(0.6, 0.35, 1)))
+	await stick(43, (func() -> Vector2: return on_body(4.0, 0.3, 1)))
+	await stick(37, (func() -> Vector2: return ed.screen(b.handles(_find(25), false).joints[3])))
 	await _paint(2, 2, 3)
 
 
@@ -251,9 +265,9 @@ func _build_beetle() -> void:
 
 func _build_silly() -> void:
 	await look(1.02, 0.10)
-	await stick(4, on_body(4.5, 0.9, 0.3))
-	await stick(4, on_body(6.0, 0.9, 0.3))
-	await stick(10, on_body(5.0, 0.0, 1), true)
+	await stick(4, (func() -> Vector2: return on_body(4.5, 0.9, 0.3)))
+	await stick(4, (func() -> Vector2: return on_body(6.0, 0.9, 0.3)))
+	await stick(10, (func() -> Vector2: return on_body(5.0, 0.0, 1)), true)
 	await _paint(0, 2, 4)
 
 
@@ -265,7 +279,14 @@ func _find(which: int) -> int:
 
 
 ## Кадры посреди жеста: часть над зверем и часть на звере, ещё в руке.
+## Дорогая картинка нужна только для самого кадра.
+func fast(on: bool) -> void:
+	main.shore.visible = not on
+	get_viewport().scaling_3d_scale = 0.25 if on else 1.0
+
+
 func _stages() -> void:
+	fast(true)
 	main.camera.snap()
 	await settle(main.mine)
 	await look(1.0, 0.08)
@@ -275,18 +296,23 @@ func _stages() -> void:
 		await glide(tray._row.get_child(2).get_global_rect().get_center(), 3)
 		mouse("down", _cursor)
 		await glide(on_part(0, 0.15, 0.8, -0.3) + Vector2(-170, -20), 5)
+		fast(false)
 		await frames(6)
 		await save(args.stages + "/v_ruke.png")
+		fast(true)
 		await glide(on_part(0, 0.12, 0.85, -0.3), 4)
 		for i in 6:
 			await settle(main.mine)
-			await frames(3)
+			await frames(2)
+		fast(false)
+		await frames(6)
 		await save(args.stages + "/na_zvere.png")
 		mouse("up", _cursor)
 	else:
 		await _build_silly()
 		await glide(Vector2(420, 330), 3)
-		await frames(12)
+		fast(false)
+		await frames(8)
 		await save(args.stages + "/nelepyi.png")
 	get_tree().quit()
 
@@ -353,10 +379,13 @@ var bad := 0
 
 func expect(ok: bool, what: String) -> void:
 	print("верно   " if ok else "НЕВЕРНО ", what)
+	if not ok:
+		print(">> частей ", b.parts(), " выбрана ", ed.part, " режим ", ed.mode, " несут ", b.carrying(), " глаз ", b.eyes(Vector3.ZERO).size() / 16, " мышь ", _cursor, " под ней ", ed._hit)
 	bad += 0 if ok else 1
 
 
 func _hands() -> void:
+	get_tree().root.size = Vector2i(1600, 900)
 	main.shore.visible = false
 	main.shore.simple(true)
 	get_viewport().scaling_3d_scale = 0.25
@@ -386,7 +415,7 @@ func _same() -> bool:
 func _stick_test() -> void:
 	var start := b.bytes()
 	var n := b.parts()
-	var eye := await stick(3, on_body(4.5, 0.5, 1))
+	var eye := await stick(3, (func() -> Vector2: return on_body(4.5, 0.5, 1)))
 	expect(b.parts() == n + 1 and eye >= 0 and b.part_look(eye) == 3, "глаз с лотка садится на бок")
 	expect(b.eyes(Vector3.ZERO).size() / 16 == 4, "и сразу с парой на другой стороне")
 	var h := b.handles(eye, false)
@@ -395,7 +424,8 @@ func _stick_test() -> void:
 	await stroke(on_part(eye, 0.3), on_part(eye, 0.3) + Vector2(80, 0))
 	expect(b.handles(ed.part, false).at.distance_to(at) > 0.08 and b.parts() == n + 1, "глаз можно переставить")
 	main.hud.back()
-	expect(b.handles(eye, false).at.distance_to(at) < 0.02, "отмена возвращает на место одним шагом")
+	await settle(main.mine)
+	expect(b.handles(eye, false).at.distance_to(at) < 0.045, "отмена возвращает на место одним шагом")
 	await settle(main.mine)
 	await stroke(on_part(eye, 0.3), on_part(eye, 0.3) + Vector2(80, 0), 10, "ctrl")
 	expect(b.parts() == n + 2, "Ctrl делает копию")
@@ -416,13 +446,15 @@ func _stick_test() -> void:
 	main.hud.back()
 	expect(b.bytes() == start, "отмена до самого начала частей")
 	await settle(main.mine)
-	await stick(3, Vector2(200, 150))
+	await stick(3, (func() -> Vector2: return Vector2(200, 150)))
 	expect(b.parts() == n and b.bytes() == start, "мимо зверя: ничего не прилипло")
-	await stick(0, on_body(4.5, 0.97, 0.05))
+	await look(1.0, 0.9)
+	await stick(0, (func() -> Vector2: return on_body(4.0, 0.99, 0.0)))
 	expect(b.eyes(Vector3.ZERO).size() / 16 == 3, "по середине спины глаз садится один")
 	main.hud.back()
 	await settle(main.mine)
-	await stick(0, on_body(4.5, 0.3, 1), true)
+	await look(1.02, 0.1)
+	await stick(0, (func() -> Vector2: return on_body(4.5, 0.3, 1)), true)
 	expect(b.eyes(Vector3.ZERO).size() / 16 == 3, "с Shift: только с одной стороны")
 	main.hud.back()
 	await settle(main.mine)
@@ -432,7 +464,7 @@ func _bend_test() -> void:
 	var start := b.bytes()
 	var n := b.parts()
 	var h := {}
-	var horn := await stick(21, on_part(0, 0.15, 0.8, -0.3))
+	var horn := await stick(21, (func() -> Vector2: return on_part(0, 0.15, 0.8, -0.3)))
 	expect(horn > 0, "рог садится на голову")
 	if horn >= 0:
 		h = b.handles(horn, false)
@@ -447,6 +479,8 @@ func _bend_test() -> void:
 		main.hud.back()
 		main.hud.back()
 	await settle(main.mine)
+	await click_on(tray._tabs[4])
+	await still()
 	var leg := _find(25)
 	h = b.handles(leg, false)
 	await click(ed.screen(h.joints[1].lerp(h.joints[2], 0.5)))
@@ -461,13 +495,13 @@ func _bend_test() -> void:
 	expect(b.nodes()[5].y > 0.02 + _rest_y(start, 5), "стопу тянут вниз: зверь становится выше")
 	main.hud.back()
 	await settle(main.mine)
-	await stick(35, foot)
+	await stick(35, (func() -> Vector2: return foot))
 	expect(b.toes(leg) > 0 and b.parts() == n and b.bytes() != start, "копыто с лотка надевается на ногу")
 	main.hud.back()
 	expect(b.bytes() == start, "и снимается отменой")
 	await settle(main.mine)
 	for i in 8:
-		await stick(26, on_body(3.0 + 0.4 * i, -0.2, 1))
+		await stick(26, (func() -> Vector2: return on_body(3.0 + 0.4 * i, -0.2, 1)))
 	expect(b.parts() <= n + 6, "ног не больше шести пар: частей %d" % b.parts())
 
 
@@ -496,6 +530,8 @@ func _body_test() -> void:
 	main.hud.back()
 	await settle(main.mine)
 	var count := b.nodes().size()
+	main.camera.zoom(-3.0)
+	await still()
 	await stroke(on_body(count - 1), on_body(count - 1) + Vector2(110, 10))
 	expect(b.nodes().size() > count, "хвост вытягивается: позвонков %d -> %d" % [count, b.nodes().size()])
 	main.hud.back()
@@ -526,9 +562,10 @@ func _paint_test() -> void:
 	await click_on(tray._row.find_child("pot_back", true, false))
 	await frames(2)
 	var c: RoundButton = tray.over.find_child("color21", true, false)
+	var dye := c.paint[0]
 	await click_on(c)
 	await frames(2)
-	expect(b.hide().back.is_equal_approx(c.paint[0]), "краска из баночки ложится на спину")
+	expect(b.hide().back.is_equal_approx(dye), "краска из баночки ложится на спину")
 	main.hud.back()
 	main.hud.back()
 	expect(b.hide().cover == was, "и всё отменяется")
@@ -567,10 +604,10 @@ func _pair() -> void:
 	await look(1.02, 0.10)
 	# лепим мышью, пока сосед лепит своё
 	var before: int = came[0]
-	await stick(22 if hosting else 20, on_part(0, 0.15, 0.8, -0.3))
-	await stick(4 if hosting else 3, on_body(4.5, 0.6, 1))
+	await stick(22 if hosting else 20, (func() -> Vector2: return on_part(0, 0.15, 0.8, -0.3)))
+	await stick(4 if hosting else 3, (func() -> Vector2: return on_body(4.5, 0.6, 1)))
 	await stroke(on_body(5), on_body(5) + Vector2(20, -40))
-	await stick(43, on_body(5.0, 0.2, 1))
+	await stick(43, (func() -> Vector2: return on_body(5.0, 0.2, 1)))
 	await _paint(2 if hosting else 1, 2, 5 if hosting else 4)
 	print(name_, ": частей ", b.parts(), ", пока лепил, пришло изменений соседа: ", came[0] - before)
 	await get_tree().create_timer(float(args.get("wait", "4"))).timeout

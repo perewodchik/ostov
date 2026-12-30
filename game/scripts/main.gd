@@ -62,6 +62,7 @@ func _take_place(slot: int) -> void:
 	mine.position = Shore.place(slot)
 	camera.home = mine.position + Vector3(0, 0.95, -0.1)
 	camera.target = camera.home
+	hud.editor.look_whole()
 	camera.yaw = 1.02
 	net.offer(mine.body.bytes())
 

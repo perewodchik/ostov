@@ -138,7 +138,8 @@ impl Genome {
         for p in &mut self.pieces {
             let d = p.design();
             let (lo, hi) = (d.min, d.max);
-            v.extend([(&mut p.u, 0.0, if p.on == 0 { last } else { 4.0 }), (&mut p.size, lo, hi), (&mut p.spin, -7.0, 7.0), (&mut p.lean.x, -2.6, 2.6), (&mut p.lean.y, -2.6, 2.6)]);
+            v.extend([(&mut p.u, 0.0, if p.on == 0 { last } else { 12.0 }), (&mut p.size, lo, hi), (&mut p.spin, -7.0, 7.0), (&mut p.lean.x, -2.6, 2.6), (&mut p.lean.y, -2.6, 2.6)]);
+            v.push((&mut p.out, 0.0, 30.0));
             v.extend([&mut p.dir.x, &mut p.dir.y, &mut p.dir.z].map(|k| (k, -1.0, 1.0)));
             v.extend(p.tune.iter_mut().map(|t| (t, 0.0, 1.0)));
             if let Some(l) = &mut p.limb {

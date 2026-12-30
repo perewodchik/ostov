@@ -1,7 +1,7 @@
 //! Всё, что лепится на поверхность и не рот и не нога: глаза, уши, рога, шипы, плавники, хоботы.
 //! Каждая часть строится для правой стороны, левую даёт отражение.
 use crate::design::{Family, Pupil};
-use crate::form::{Hard, Part, smax, smin, smooth};
+use crate::form::{Form, Hard, Part, smax, smin, smooth};
 use crate::plan::Piece;
 use glam::{Mat3, Quat, Vec3};
 use std::f32::consts::TAU;
@@ -323,6 +323,31 @@ impl Lump {
         (self.k, self.fine) = (z * 0.3, 0.6);
     }
 
+    /// Ось части из её конусов: номер и доля.
+    pub fn axis_at(&self, u: f32) -> (Vec3, Vec3) {
+        let k = (u.max(0.0) as usize).min(self.parts.len().saturating_sub(1));
+        match self.parts.get(k).map(|q| q.form) {
+            Some(Form::Cone { a, b, .. }) => (a.lerp(b, (u - k as f32).clamp(0.0, 1.0)), (b - a).normalize_or(self.axis)),
+            Some(Form::Ball { c, .. }) => (c, self.axis),
+            None => (self.centre, self.axis),
+        }
+    }
+
+    pub fn along(&self, p: Vec3) -> f32 {
+        let mut best = (f32::MAX, 0.0);
+        for (k, q) in self.parts.iter().enumerate() {
+            let t = match q.form {
+                Form::Cone { a, b, .. } => ((p - a).dot(b - a) / a.distance_squared(b).max(1e-8)).clamp(0.0, 0.99),
+                Form::Ball { .. } => 0.0,
+            };
+            let d = q.dist(p);
+            if d < best.0 {
+                best = (d, k as f32 + t);
+            }
+        }
+        best.1
+    }
+
     /// Накладывает часть на уже готовое поле `d` тела под ней.
     pub fn over(&self, body: f32, p: Vec3) -> f32 {
         let mut d = body;
@@ -354,7 +379,8 @@ impl Lump {
             return 0.0;
         }
         let own = self.parts.iter().fold(1e9, |d, q| smin(d, q.dist(p), q.k));
-        smooth(0.4 * self.k, -0.3 * self.k, own - body)
+        // второе ухо далеко, хоть и ближе к точке, чем череп: оно не в счёт
+        smooth(0.4 * self.k, -0.3 * self.k, own - body) * smooth(1.0 * self.k + 0.004, 0.4 * self.k + 0.002, own)
     }
 
     pub fn mark(&self, p: Vec3) -> Mark {

@@ -39,6 +39,13 @@ func zoom(steps: float, to: Variant = null) -> void:
 	target = home + (target - home).limit_length(clampf(4.0 - dist * 0.4, 0.0, 2.6))
 
 
+## Показывает место `at` целиком: `r` метров вверх и вниз от него, над лотком.
+func frame(at: Vector3, r: float) -> void:
+	target = at
+	var high := maxf(get_viewport().get_visible_rect().size.y, 1.0)
+	dist = clampf(r / (tan(deg_to_rad(fov * 0.5)) * (1.0 - covered / high)), 0.9, 16.0)
+
+
 func slide(by: Vector2) -> void:
 	var k := 2.0 * tan(deg_to_rad(fov * 0.5)) * dist / maxf(get_viewport().get_visible_rect().size.y, 1.0)
 	target += (-global_basis.x * by.x + global_basis.y * by.y) * k

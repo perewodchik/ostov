@@ -53,6 +53,30 @@ func _ready() -> void:
 	over.draw.connect(_draw_over)
 
 
+## Отойти и показать всего зверя.
+func look_whole() -> void:
+	var box := view.box()
+	var high := box.position.y + box.size.y
+	camera.frame(view.position + Vector3(0, high * 0.5, box.get_center().z), maxf(high * 0.58, box.size.z * 0.40))
+
+
+## Ящик открыли: глаза и рты лепят на голове, стопы на ногах, туда камера и подходит.
+func look_for(drawer: int) -> void:
+	var n := body().nodes()
+	if drawer in [0, 1, 2, 3]:
+		var head := n[0]
+		var size := 0.0
+		for i in body().parts():
+			if Sculptor.design_group(body().part_look(i)) == 1:
+				var h := body().handles(i, false)
+				size = maxf(size, h.reach)
+				head = h.at + h.axis * h.reach * 0.3
+				break
+		camera.frame(view.position + Vector3(0, head.y - 0.06, head.z - 0.12), clampf(maxf(size * 1.25, n[0].distance_to(n[3]) * 0.8), 0.30, 1.2))
+	else:
+		look_whole()
+
+
 func body() -> Sculptor:
 	return view.body
 
@@ -157,6 +181,13 @@ func _button(e: InputEventMouseButton) -> void:
 			_end_wheel()
 			_point()
 			_was = _mouse
+			if e.double_click:
+				mode = IDLE
+				if _hit:
+					camera.frame(view.position + _hit.pos, 0.42)
+				else:
+					look_whole()
+				return
 			_press()
 		MOUSE_BUTTON_LEFT:
 			_release()

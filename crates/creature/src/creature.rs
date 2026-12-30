@@ -182,7 +182,21 @@ impl Creature {
                 let z = across(Vec3::Z, d, Vec3::Y);
                 (c, Mat3::from_cols((-d).cross(z), -d, z))
             }
-            Body::Lump(l) => (l.centre, Mat3::IDENTITY),
+            Body::Lump(l) => {
+                let (c, d) = l.axis_at(u);
+                let z = across(Vec3::Z, d, Vec3::Y);
+                (c, Mat3::from_cols((-d).cross(z), -d, z))
+            }
+        }
+    }
+
+    /// Своя мерка толщины у каждой основы: растёт основа, растёт и мерка.
+    fn girth(&self, on: u8, u: f32) -> f32 {
+        match on.checked_sub(1).map(|h| &self.grown[h as usize].body) {
+            Some(Body::Limb(r)) => [r.limb.thick, r.limb.thin, r.limb.foot * 0.5, r.limb.foot * 0.5][(u as usize).min(3)],
+            Some(Body::Jaws(s)) => 0.15 * s.l,
+            Some(Body::Lump(l)) => l.reach * 0.3,
+            None => self.torso.section_at(u).1.x,
         }
     }
 
@@ -209,7 +223,8 @@ impl Creature {
     }
 
     /// Где поверхность основы пересекает луч от её оси.
-    fn surface(&self, on: u8, u: f32, dir: Vec3) -> (Vec3, Vec3) {
+    /// `out`: на каком расстоянии от оси её видели, в толщинах основы; ноль, если всё равно.
+    fn surface(&self, on: u8, u: f32, dir: Vec3, out: f32) -> (Vec3, Vec3) {
         let (c, f) = self.axis_of(on, u);
         let d = (f * dir).normalize_or(Vec3::Y);
         let far = match on.checked_sub(1).map(|h| &self.grown[h as usize].body) {
@@ -226,14 +241,31 @@ impl Creature {
             }
             t += (-v * 0.75).max(0.0015);
         }
-        let p = c + d * t;
         let e = 0.004;
-        let g = |a: Vec3| self.skin_dist(on, p + a * e) - self.skin_dist(on, p - a * e);
-        (p, Vec3::new(g(Vec3::X), g(Vec3::Y), g(Vec3::Z)).normalize_or(d))
+        let slope = |p: Vec3| {
+            let g = |a: Vec3| self.skin_dist(on, p + a * e) - self.skin_dist(on, p - a * e);
+            Vec3::new(g(Vec3::X), g(Vec3::Y), g(Vec3::Z)).normalize_or(d)
+        };
+        let mut p = c + d * t;
+        if out > 0.0 {
+            // за первой кожей есть ещё одна: спускаемся на неё с того расстояния, где её видели
+            let mut q = c + d * self.girth(on, u) * out;
+            for _ in 0..14 {
+                let v = self.skin_dist(on, q);
+                if v.abs() < 0.0008 {
+                    break;
+                }
+                q -= slope(q) * v.clamp(-0.05, 0.05) * 0.9;
+            }
+            if self.skin_dist(on, q).abs() < 0.006 {
+                p = q;
+            }
+        }
+        (p, slope(p))
     }
 
     /// Обратное действие: куда на основе приходится точка кожи. `p` уже для правой стороны.
-    pub fn place(&self, on: u8, p: Vec3) -> (f32, Vec3) {
+    pub fn place(&self, on: u8, p: Vec3) -> (f32, Vec3, f32) {
         let u = if on == 0 {
             self.torso.node_at(self.torso.nearest(p))
         } else {
@@ -243,11 +275,13 @@ impl Creature {
                     let (k, t) = r.bone_at(p);
                     k as f32 + t
                 }
-                Body::Lump(_) => 0.0,
+                Body::Lump(l) => l.along(p),
             }
         };
         let (c, f) = self.axis_of(on, u);
-        (u, (f.transpose() * (p - c)).normalize_or(Vec3::Y))
+        let dir = (f.transpose() * (p - c)).normalize_or(Vec3::Y);
+        let far = self.surface(on, u, dir, 0.0).0.distance(p);
+        (u, dir, if far < 0.004 { 0.0 } else { (p.distance(c) / self.girth(on, u)).max(1e-3) })
     }
 
     /// Собственная ось части до наклона.
@@ -257,7 +291,7 @@ impl Creature {
     }
 
     fn seat(&self, piece: &Piece, dir: Vec3) -> Seat {
-        let (p, n) = self.surface(piece.on, piece.u, dir);
+        let (p, n) = self.surface(piece.on, piece.u, dir, piece.out);
         // рот на переднем конце смотрит вперёд, а не туда, куда кончик шеи
         let n = if piece.on == 0 && matches!(piece.design().family, Family::Jaws { .. } | Family::Beak { .. }) && dir.z > 0.6 { (n + Vec3::Z * 1.6).normalize() } else { n };
         let a = Self::rest_axis(piece, n);
@@ -324,7 +358,7 @@ impl Creature {
             }
             _ => {
                 let surf = |u: f32| -> Option<(Vec3, Vec3, Vec3)> {
-                    let (p, n) = self.surface(piece.on, u, dir);
+                    let (p, n) = self.surface(piece.on, u, dir, 0.0);
                     let back = -self.axis_of(piece.on, u).1.z_axis;
                     let lean = Quat::from_axis_angle(back, piece.lean.x * 0.5) * n;
                     p.is_finite().then_some((p, lean, (back - lean * back.dot(lean)).normalize_or(back)))
@@ -479,8 +513,14 @@ impl Creature {
                 }
             }
         }
-        for (i, ids) in &near.solids {
-            let (sol, Body::Limb(r)) = self.body(*i) else { continue };
+        // точка принадлежит одной ноге, самой близкой: соседняя рядом, но не при чём
+        let leg = near
+            .solids
+            .iter()
+            .filter_map(|(i, ids)| if let (s, Body::Limb(r)) = self.body(*i) { Some((i, ids, r.dist(flip(p, s.flip), ids))) } else { None })
+            .min_by(|a, b| a.2.total_cmp(&b.2));
+        if let Some((i, ids, _)) = leg {
+            let (sol, Body::Limb(r)) = self.body(*i) else { unreachable!() };
             let (q, m) = (flip(p, sol.flip), flip(n, sol.flip));
             let d = r.dist(q, ids);
             let w = smooth(0.55 * r.root_k, -0.35 * r.root_k, d - body);

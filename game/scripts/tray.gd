@@ -4,6 +4,7 @@ extends PanelContainer
 
 signal taken(look: int, tile: Tile, at: Vector2)
 signal coat_wanted
+signal opened(drawer: int)
 
 const PAINT := 9
 ## Какая часть нарисована на ящике.
@@ -75,6 +76,7 @@ func open(i: int) -> void:
 	if i == drawer:
 		return
 	drawer = i
+	opened.emit(i)
 	for k in _tabs.size():
 		_tabs[k].on = k == i
 	for c in _row.get_children():

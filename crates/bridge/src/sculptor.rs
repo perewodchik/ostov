@@ -14,7 +14,7 @@ use godot::prelude::*;
 use motion::{Drive, Walker};
 use rayon::prelude::*;
 use std::cell::{Cell, RefCell};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
@@ -22,6 +22,8 @@ use std::time::Duration;
 const PAUSE: Duration = Duration::from_millis(90);
 /// Пучков шерсти на зверя.
 const TUFTS: usize = 150_000;
+/// Насколько часть в руке сама тянется к телу: около тридцати точек экрана.
+const REACH: f32 = 0.02;
 
 fn out(p: Vec3) -> Vector3 {
     Vector3::new(p.x, p.y, p.z)
@@ -112,8 +114,10 @@ struct Carry {
     shape: Creature,
     /// Номера частей голого тела в прежнем.
     back: Vec<usize>,
-    canvas: Option<Built>,
+    canvas: Option<Arc<Built>>,
     waiting: Option<Receiver<Built>>,
+    /// Последний луч: если отпустили раньше, чем холст готов, доделаем по нему.
+    ray: Option<(Vec3, Vec3, bool)>,
     grown: f32,
     /// Обычно с парой на другой стороне или ровно посередине.
     pairs: bool,
@@ -127,7 +131,7 @@ struct Sculptor {
     studio: Studio,
     jobs: Sender<Genome>,
     done: Receiver<Built>,
-    shown: Option<Built>,
+    shown: Option<Arc<Built>>,
     /// Последнее тело, отданное строителю.
     sent: RefCell<Option<Genome>>,
     /// Форма прежняя, поменялась только краска.
@@ -196,7 +200,8 @@ fn ray_tri(o: Vec3, d: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<(f32, f32, f32
 }
 
 /// Куда попал луч в показанную сетку, со всеми изгибами позы. `skip`: части, которых будто нет.
-fn strike(b: &Built, bones: &[Affine3A], o: Vec3, d: Vec3, skip: &[bool]) -> Option<Struck> {
+/// `loose`: на сколько радиан луч может промахнуться мимо тонкой лапы и всё равно попасть.
+fn strike(b: &Built, bones: &[Affine3A], o: Vec3, d: Vec3, skip: &[bool], loose: f32) -> Option<Struck> {
     let hidden = |w: Owner| w.part > 0 && skip.get(w.part as usize - 1).copied().unwrap_or(false);
     let m = &b.mesh;
     let pos: Vec<Vec3> = m.pos.par_iter().zip(&m.skin).map(|(p, k)| moved(bones, &k.bind, *p)).collect();
@@ -205,7 +210,8 @@ fn strike(b: &Built, bones: &[Affine3A], o: Vec3, d: Vec3, skip: &[bool]) -> Opt
         .par_chunks(3)
         .filter_map(|t| {
             let t = [t[0] as usize, t[1] as usize, t[2] as usize];
-            if hidden(m.skin[t[0]].owner) {
+            // изнанка не в счёт: сквозь тело не лепят
+            if hidden(m.skin[t[0]].owner) || t.iter().all(|i| m.normal[*i].dot(d) > 0.15) {
                 return None;
             }
             ray_tri(o, d, pos[t[0]], pos[t[1]], pos[t[2]]).map(|h| (h, t))
@@ -244,6 +250,19 @@ fn strike(b: &Built, bones: &[Affine3A], o: Vec3, d: Vec3, skip: &[bool]) -> Opt
                 best = Some((t, Struck { rest: e.c + e.look * e.r, pos: o + d * t, normal: (o + d * t - c).normalize_or(-d), owner: e.owner }));
             }
         }
+    }
+    if best.is_none() && loose > 0.0 {
+        let near = (0..pos.len())
+            .into_par_iter()
+            .filter(|i| !hidden(m.skin[*i].owner))
+            .filter_map(|i| {
+                let v = pos[i] - o;
+                let along = v.dot(d);
+                let miss = (v - d * along).length() / along.max(0.05);
+                (along > 0.0 && miss < loose).then_some((miss, i))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        return near.map(|(_, i)| Struck { rest: m.pos[i], pos: pos[i], normal: turned(bones, &m.skin[i].bind, m.normal[i]).normalize_or(Vec3::Y), owner: m.skin[i].owner });
     }
     best.map(|b| b.1)
 }
@@ -303,18 +322,18 @@ impl Sculptor {
         };
         let bare = if gone.iter().any(|g| *g) { full.without(from.unwrap()) } else { full.clone() };
         let back = (0..full.pieces.len()).filter(|k| !gone[*k]).collect();
-        let waiting = if gone.iter().any(|g| *g) {
+        // целимся в тело без этой части: иначе она закрывала бы место под собой
+        let canvas = self.shown.clone().filter(|b| b.genome.same_shape(&bare));
+        let waiting = canvas.is_none().then(|| {
             let (tx, rx) = channel();
             let g = bare.clone();
             rayon::spawn(move || {
                 let _ = tx.send(build(&g, true, false, &mut Cache::default()));
             });
-            Some(rx)
-        } else {
-            None
-        };
+            rx
+        });
         let shape = Creature::new(&bare, 0.02);
-        self.carry = Some(Carry { piece, from: from.filter(|_| !copy), bare, shape, back, canvas: None, waiting, grown: 1.0, pairs: from.is_none() || piece.twin || piece.dir.x.abs() < 1e-3, now: None });
+        self.carry = Some(Carry { piece, from: from.filter(|_| !copy), bare, shape, back, canvas, waiting, ray: None, grown: 1.0, pairs: from.is_none() || piece.twin || piece.dir.x.abs() < 1e-3, now: from.filter(|_| !copy) });
     }
 
     fn solid_of(&self, c: &Creature, part: usize, flipped: bool) -> Option<Bind> {
@@ -453,7 +472,7 @@ impl Sculptor {
     fn pick(&self, from: Vector3, dir: Vector3) -> VarDictionary {
         let mut d = VarDictionary::new();
         let Some(b) = &self.shown else { return d };
-        let Some(s) = strike(b, self.bones(), inn(from), inn(dir).normalize_or(Vec3::Z), &[]) else { return d };
+        let Some(s) = strike(b, self.bones(), inn(from), inn(dir).normalize_or(Vec3::Z), &[], 0.005) else { return d };
         // пока строится новое тело, показано прежнее: номера частей могли сдвинуться
         let known = b.genome.pieces.len() == self.studio.genome().pieces.len();
         d.set("part", if known { s.owner.part as i64 - 1 } else { -1 });
@@ -462,7 +481,7 @@ impl Sculptor {
         d.set("normal", out(s.normal));
         if s.owner.part == 0 {
             let c = self.shape();
-            let (u, v) = c.place(0, s.rest);
+            let (u, v, _) = c.place(0, s.rest);
             d.set("node", u);
             d.set("up", v.y.clamp(-1.0, 1.0));
         }
@@ -514,26 +533,17 @@ impl Sculptor {
         if let Some(rx) = &c.waiting
             && let Ok(b) = rx.try_recv()
         {
-            (c.canvas, c.waiting) = (Some(b), None);
+            (c.canvas, c.waiting) = (Some(Arc::new(b)), None);
         }
         let (o, d) = (inn(from), inn(dir).normalize_or(Vec3::Z));
+        c.ray = Some((o, d, other));
         let full = self.studio.start().clone();
-        let gone = c.from.map(|i| full.family_of(i)).unwrap_or_default();
-        // пока холста без части нет, целимся в показанное тело сквозь неё
-        let hit = match (&c.canvas, &self.shown) {
-            (Some(b), _) => strike(b, self.bones(), o, d, &[]),
-            (None, Some(b)) if b.genome.pieces.len() == full.pieces.len() => strike(b, self.bones(), o, d, &gone).map(|mut s| {
-                if s.owner.part > 0 {
-                    s.owner.part = c.back.iter().position(|k| *k == s.owner.part as usize - 1).map_or(0, |k| k as u8 + 1);
-                }
-                s
-            }),
-            (None, Some(b)) => c.now.and_then(|n| strike(b, self.bones(), o, d, &b.genome.family_of(n.min(b.genome.pieces.len().saturating_sub(1))))).map(|mut s| {
-                s.owner.part = s.owner.part.min(c.bare.pieces.len() as u8);
-                s
-            }),
-            _ => None,
+        let Some(canvas) = c.canvas.clone() else {
+            let on = c.now.is_some();
+            self.carry = Some(c);
+            return on;
         };
+        let hit = strike(&canvas, self.bones(), o, d, &[], REACH);
         let grown = c.grown;
         let on_body = hit.is_some();
         c.now = None;
@@ -546,13 +556,13 @@ impl Sculptor {
                     Some(i) => {
                         // едет вместе со всем, что на ней сидит
                         let on = if s.on == 0 { 0 } else { c.back[s.on as usize - 1] as u8 + 1 };
-                        let (g, at) = full.moved(i, on, s.u, s.dir, twin);
+                        let (g, at) = full.moved(i, Spot { on, ..s }, twin);
                         c.now = Some(at);
                         if grown == 1.0 { g } else { g.scaled(at, grown) }
                     }
                     None => {
                         let size = if c.piece.size > c.piece.design().min { c.piece.size } else { c.bare.natural_size(c.piece.look, s.on, s.u) };
-                        let p = Piece { on: s.on, u: s.u, dir: s.dir, twin, size, ..c.piece };
+                        let p = Piece { on: s.on, u: s.u, dir: s.dir, out: s.out, twin, size, ..c.piece };
                         let g = c.bare.with_piece(p, c.bare.nodes.len() / 2);
                         c.now = (g.pieces.len() > c.bare.pieces.len()).then(|| g.pieces.len() - 1);
                         match c.now {
@@ -571,6 +581,13 @@ impl Sculptor {
     /// Отпускает часть там, где она сейчас. Возвращает её номер или -1, если её выбросили.
     #[func]
     fn carry_end(&mut self) -> i64 {
+        if let Some(c) = &mut self.carry
+            && let (Some(rx), Some((o, d, other))) = (&c.waiting, c.ray)
+            && let Ok(b) = rx.recv()
+        {
+            (c.canvas, c.waiting) = (Some(Arc::new(b)), None);
+            self.carry_to(out(o), out(d), other);
+        }
         let now = self.carry.take().and_then(|c| c.now);
         self.studio.release();
         if now.is_some() {
@@ -955,7 +972,7 @@ impl Sculptor {
         }
         d.set("draft", b.draft);
         self.walker.adopt(b.rest.clone());
-        self.shown = Some(b);
+        self.shown = Some(Arc::new(b));
         d
     }
 

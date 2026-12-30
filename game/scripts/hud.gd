@@ -48,6 +48,7 @@ func _ready() -> void:
 	tray.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	tray.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	tray.taken.connect(editor.take)
+	tray.opened.connect(editor.look_for)
 	tray.coat_wanted.connect(func() -> void:
 		editor.select(-1)
 		card.show_coat())
@@ -60,13 +61,15 @@ func _ready() -> void:
 	for i in 3:
 		var b := _round(left, "", func() -> void:
 			_fresh()
-			body.preset(i))
+			body.preset(i)
+			_refit())
 		b.picture = Look.thumb("beast%d" % i)
 		b.zoom = 0.92
 		b.name = "beast%d" % i
 	_round(left, "dice", func() -> void:
 		_fresh()
-		body.surprise(randi()))
+		body.surprise(randi())
+		_refit())
 
 	# справа вверху: сосед по сети и картинка
 	var right := _bar(root, Control.PRESET_TOP_RIGHT)
@@ -169,6 +172,12 @@ func _toggle(which: PanelContainer) -> void:
 func _fresh() -> void:
 	editor.let_go()
 	editor.select(-1)
+
+
+## Новый зверь может быть вдвое выше прежнего: дождаться его и отойти.
+func _refit() -> void:
+	await editor.view.changed
+	editor.look_whole()
 
 
 func back() -> void:
