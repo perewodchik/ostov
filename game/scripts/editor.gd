@@ -246,11 +246,13 @@ func _point() -> void:
 				best = d
 				_grip = "joint%d" % j
 		if joints.is_empty():
-			var d := screen(_tip()).distance_to(_mouse)
+			var d := _tip_bead().distance_to(_mouse)
 			if d < best:
 				best = d
 				_grip = "tip"
-			if _grip == "" and _ring_near() < 9.0:
+			# кольцо видно с ребра прямо поперёк части: посередине берут саму часть, а не кольцо
+			var on_it: bool = _hit.get("part", -1) == part and _mouse.distance_to(screen(_waist())) < _ring_wide() * 0.65
+			if _grip == "" and not on_it and _ring_near() < 9.0:
 				_grip = "ring"
 	if _grip == "" and _hit.get("part", -1) < 0:
 		var nodes := body().nodes()
@@ -265,12 +267,39 @@ func _tip() -> Vector3:
 	return _handles.at + _handles.axis * _handles.reach
 
 
+## Середина части: вокруг неё кольцо.
+func _waist() -> Vector3:
+	return _handles.at + _handles.axis * _handles.reach * 0.30
+
+
+## Кольцо не бывает мельче, чем можно ухватить.
+func _ring_grow() -> float:
+	var c := _waist()
+	var px := screen(c).distance_to(screen(c + camera.global_basis.x * view.global_basis * _handles.wide))
+	return maxf(1.0, 30.0 / maxf(px, 1.0))
+
+
+func _ring_wide() -> float:
+	var c := _waist()
+	return screen(c).distance_to(screen(c + camera.global_basis.x * view.global_basis * _handles.wide)) * _ring_grow()
+
+
+## Бусина кончика на экране. У короткой части, например у глаза, кончик лежал бы прямо на ней,
+## и взять её было бы не за что, поэтому бусина отъезжает за кольцо.
+func _tip_bead() -> Vector2:
+	var c := screen(_waist())
+	var by := screen(_tip()) - c
+	var least := _ring_wide() + 20.0
+	return c + by if by.length() > least else c + (by.normalized() if by.length() > 4.0 else Vector2.UP) * least
+
+
 func _ring() -> PackedVector3Array:
 	var v := PackedVector3Array()
-	var c: Vector3 = _handles.at + _handles.axis * _handles.reach * 0.30
+	var c := _waist()
+	var k := _ring_grow()
 	for i in 41:
 		var a := i * TAU / 40.0
-		v.append(c + (_handles.up * cos(a) + _handles.side * sin(a)) * _handles.wide)
+		v.append(c + (_handles.up * cos(a) + _handles.side * sin(a)) * _handles.wide * k)
 	return v
 
 
@@ -294,6 +323,7 @@ func _press() -> void:
 		mode = TIP
 		_plane = -(_ray(_mouse)[1] as Vector3)
 		_from = _tip()
+		_off = screen(_from) - _mouse
 		b.grab()
 	elif _grip == "ring":
 		mode = RING
@@ -322,6 +352,7 @@ func _lift(copy: bool, turn: bool) -> void:
 			mode = TIP
 			_plane = -(_ray(_mouse)[1] as Vector3)
 			_from = _tip()
+			_off = screen(_from) - _mouse
 			_was = _mouse
 			body().grab()
 		return
@@ -439,7 +470,7 @@ func _drag() -> void:
 		NODE: _drag_node()
 		SKIN: _drag_skin()
 		TIP:
-			var to := _on_plane(_from, _plane)
+			var to := _on_plane(_from, _plane, _mouse + _off)
 			b.aim(part, part_flip, to, to.distance_to(_handles.at) / maxf(_from.distance_to(_handles.at), 0.01))
 		RING: b.spin(part, (_ring_angle() - _angle) * (-1.0 if part_flip else 1.0))
 		JOINT: b.bend(part, part_flip, int(_grip.substr(5)), _on_plane(_from, _plane) - _from)
@@ -626,7 +657,7 @@ func _draw() -> void:
 		for p in _ring():
 			ring.append(screen(p))
 		_pencil(ring, Color(Look.OCHRE if _grip == "ring" else Look.PAPER, 0.95 * _seen), 3.4 if _grip == "ring" else 2.2)
-		var tip := screen(_tip())
+		var tip := _tip_bead()
 		_pencil(PackedVector2Array([screen(_handles.at), tip]), Color(Look.PAPER, 0.6 * _seen), 1.8)
 		_bead(tip, 10.0 if _grip == "tip" else 8.0, true)
 
