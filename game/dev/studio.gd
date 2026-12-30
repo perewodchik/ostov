@@ -397,6 +397,7 @@ func _make(look: int, up_front := false) -> Dictionary:
 		v._mats[part].set_shader_parameter("root", 0.075 if g == 3 else 0.0)
 		v._mats[part].set_shader_parameter("crop", Vector4(h.at.x, h.at.y, h.at.z, {0: h.wide * 0.50, 1: h.reach * (0.36 if look > 11 else 0.0), 3: h.wide * (0.62 if look in [24, 46] else 0.46)}.get(g, 0.0)))
 	var way: Vector3 = (WAY[g] as Vector3).normalized()
+	if look == 4: way = Vector3(1.0, 0.25, -0.05).normalized()
 	if look == 43: way = Vector3(0.25, 1.0, 0.45).normalized()
 	var side := Vector3.UP.cross(way).normalized()
 	var up := way.cross(side)
@@ -406,7 +407,7 @@ func _make(look: int, up_front := false) -> Dictionary:
 	var mid := side * (b.reach_to(side) - b.reach_to(-side)) * 0.5 + up * (b.reach_to(up) - b.reach_to(-up)) * 0.5 + way * (b.reach_to(way) - b.reach_to(-way)) * 0.5
 	if g == 0:
 		# у глаза видно только шар с веками: по нему и размер
-		mid = h.at
+		mid = h.at if look != 4 else h.at - side * h.wide * 0.12
 		w = h.wide * 1.16
 		tall = w
 	return { v = v, axes = Basis(side, up, way), mid = mid, w = w, tall = tall }
@@ -440,7 +441,8 @@ func _parts(ui: Control, pose: String) -> void:
 			_land(ui, c.unproject_position(beast.global_transform * (beast.body.nodes()[4] + Vector3(0, 0.185, 0.02))) / float(args.get("ss", "1")))
 		elif i == hover:
 			_put(t, at, 172, -0.30)
-			_word(Look.part_name(set_[i]), Vector2(at.x, at.y + 108), 28, ink, ui, false, 1)
+			# имя стоит у заголовка: под деталью оно налезало бы на соседнюю
+			_word(Look.part_name(set_[i]), Vector2(168, 134), 28, soft, ui, false)
 			print("кадр мышь ", at)
 		else:
 			_put(t, at, 146)

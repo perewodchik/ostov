@@ -396,6 +396,17 @@ pub enum Change {
 }
 
 impl Genome {
+    /// Сидит ли часть `i` там же, где в теле `old`: та же основа и то же место на ней.
+    pub fn stays(&self, i: usize, old: &Genome) -> bool {
+        let p = &self.pieces[i];
+        let Some(q) = old.piece(p.tag.0).map(|k| &old.pieces[k]) else { return false };
+        self.changed(i, old) == Change::Same || {
+            let host = |g: &Genome, p: &Piece| if p.on == 0 { 0 } else { g.pieces[p.on as usize - 1].tag.0 };
+            let slack = if self.nodes.len() == old.nodes.len() { 0.01 } else { 1.1 * self.nodes.len().abs_diff(old.nodes.len()) as f32 };
+            (p.u - q.u).abs() <= slack && p.dir.distance(q.dir) <= 0.01 && (p.out - q.out).abs() <= 0.05 && p.twin == q.twin && host(self, p) == host(old, q)
+        }
+    }
+
     /// Что стало с частью `i` по сравнению с телом `old`.
     pub fn changed(&self, i: usize, old: &Genome) -> Change {
         let p = &self.pieces[i];

@@ -31,8 +31,11 @@ vec3 coat(vec4 rest, vec4 skin, vec4 more, vec3 n) {
 	float m = 0.0;
 	if (pattern == 1) {
 		float warp = (vnoise(p * vec3(2.6, 3.4, 2.6) / (scale * 4.0) + 2.0) - 0.5) * 1.5 + soft * 0.7;
-		float s = mix(more.x / scale, skin.b * 5.5, limb) + warp;
-		float w = abs(fract(s) - 0.5) * 2.0;
+		// на теле полосы идут вдоль хребта, на лапе вдоль лапы. Смешиваются сами полосы, а не их счёт:
+		// иначе вокруг бедра набегают кольца, все полосы между двумя счётами сразу
+		vec2 s = vec2(more.x / scale, skin.b * 5.5) + warp;
+		vec2 two = abs(fract(s) - 0.5) * 2.0;
+		float w = mix(two.x, two.y, smoothstep(0.25, 0.75, limb));
 		float thick = mix(0.50, 0.74, smoothstep(0.0, 0.8, skin.g)) - 0.12 * limb;
 		m = smoothstep(thick, thick + 0.10, w + fine * 0.16);
 		m *= 1.0 - smoothstep(0.45, 0.85, skin.g);

@@ -4,12 +4,12 @@
 use crate::layer::{Kind, Layer, SHAPE, Whose, moved, posed, turned};
 use creature::creature::{Creature, Owner, flip};
 use creature::design::{Family, Group, count, design};
-use creature::fit::{Frames, Hold};
+use creature::fit::{Frames, Hold, Sewn};
 use creature::glam::{Affine3A, Vec2, Vec3};
 use creature::plan::{Cover, End, Pattern, Piece};
 use creature::rig::{BONES, Bind, Rest};
 use creature::stick::{Change, Joint, Spot, fresh_tag};
-use creature::{Genome, Studio, mesh::Cache, zoo};
+use creature::{Genome, Studio, mesh::{Cache, Cling}, zoo};
 use godot::classes::RenderingServer;
 use godot::prelude::*;
 use motion::{Drive, Walker};
@@ -38,7 +38,7 @@ fn inn(p: Vector3) -> Vec3 {
 enum Job {
     /// Весь зверь, наспех или начисто. Номер: чтобы бросить, когда попросят другого.
     Whole(Genome, bool, u64),
-    Some(Genome, Vec<u16>, f32),
+    Some(Genome, Vec<u16>, f32, Cling),
 }
 
 /// Готовое тело или `None`, если работу бросили.
@@ -70,7 +70,7 @@ fn worker(jobs: Receiver<Job>, done: Sender<Done>, wanted: Arc<AtomicU64>) {
                 let stop = || wanted.load(Ordering::Relaxed) != id;
                 Done { whole: true, id, layer: Layer::whole(&g, draft, &mut cache[usize::from(draft)], &stop) }
             }
-            Job::Some(g, tags, per) => Done { whole: false, id: 0, layer: Layer::some(&g, &tags, per, creature::mesh::NEVER) },
+            Job::Some(g, tags, per, cling) => Done { whole: false, id: 0, layer: Layer::some(&g, &tags, per, cling, creature::mesh::NEVER) },
         });
         if std::env::var_os("OSTOV_JOBS").is_some() {
             godot_print!(">> работа целиком={} готово={} за {:.0} мс, в начале {:?}", d.whole, d.layer.is_some(), t.elapsed().as_secs_f32() * 1e3, t);
@@ -142,8 +142,11 @@ struct Sculptor {
     layers: [Option<Arc<Layer>>; 2],
     coming: [Option<Arc<Layer>>; 2],
     holds: [Vec<Hold>; 2],
-    /// Бирки изменившихся частей.
+    /// Бирки частей, которым нужен свой слой: изменились или вот-вот изменятся.
     dirty: Vec<u16>,
+    /// Те из них, что уже не такие, как на теле. Только они и видны отдельно: пока часть просто взяли,
+    /// показывать её вторым слоем поверх такой же незачем.
+    moved: Vec<u16>,
     now: Shown,
     /// Зверь уже совсем другой: прежнего не гнём, а ждём нового.
     frozen: bool,
@@ -176,7 +179,7 @@ impl IRefCounted for Sculptor {
         let studio = Studio::default();
         let now = Shown::new(studio.genome(), None);
         Sculptor {
-            studio, whole_jobs, some_jobs, done, wanted, building: None, busy_some: false, layers: [None, None], coming: [None, None], holds: [vec![], vec![]], dirty: vec![],
+            studio, whole_jobs, some_jobs, done, wanted, building: None, busy_some: false, layers: [None, None], coming: [None, None], holds: [vec![], vec![]], dirty: vec![], moved: vec![],
             now, frozen: true, quiet: 1.0, wet_paint: Cell::new(true), walker: Walker::new(Rest::default()), carry: None, held: 0, strain: 0.0, gaze: Vec2::ZERO, start: RefCell::new(None),
         }
     }
@@ -240,16 +243,22 @@ impl Sculptor {
             self.now = Shown::new(g, Some(&self.now.shape));
         }
         self.dirty.clear();
+        self.moved.clear();
         if let Some(b) = &self.layers[0] {
             for (i, p) in g.pieces.iter().enumerate() {
-                let with = p.on > 0 && self.dirty.contains(&g.pieces[p.on as usize - 1].tag.0);
-                if with || p.tag.0 == self.held || g.changed(i, &b.genome) != Change::Same {
+                let on = |all: &[u16]| p.on > 0 && all.contains(&g.pieces[p.on as usize - 1].tag.0);
+                if on(&self.moved) || g.changed(i, &b.genome) != Change::Same {
+                    self.moved.push(p.tag.0);
+                }
+                if on(&self.dirty) || p.tag.0 == self.held || self.moved.contains(&p.tag.0) {
                     self.dirty.push(p.tag.0);
                 }
             }
         }
         if let Some(c) = &self.carry {
-            self.dirty.extend(c.family.iter().filter(|t| !self.dirty.contains(t)).copied().collect::<Vec<_>>());
+            for all in [&mut self.dirty, &mut self.moved] {
+                all.extend(c.family.iter().filter(|t| !all.contains(t)).copied().collect::<Vec<_>>());
+            }
         }
         if self.dirty.is_empty() {
             self.layers[1] = None;
@@ -259,11 +268,40 @@ impl Sculptor {
             (rest.kilos, rest.heart, rest.nose) = (b.rest.kilos, b.rest.heart, b.rest.nose);
         }
         self.walker.adopt(rest);
-        let (now, dirty) = (&self.now, &self.dirty);
-        let apart = self.layers[1].as_ref().map_or(&[][..], |l| &l.tags);
-        self.holds[0] = self.layers[0].as_ref().map_or(vec![], |l| now.shape.fit(&now.frames, &l.frames, true, &|t| dirty.contains(&t) && apart.contains(&t)));
+        for k in 0..2 {
+            self.holds[k] = self.layers[k].as_ref().map_or(vec![], |l| self.worn_by(k, l, &[]));
+        }
         self.strain = self.layers[0].as_ref().map_or(0.0, |l| Creature::strain(&self.holds[0], &l.frames));
-        self.holds[1] = self.layers[1].as_ref().map_or(vec![], |l| now.shape.fit(&now.frames, &l.frames, false, &|t| !dirty.contains(&t)));
+    }
+
+    /// Надевает слой `k` на нынешнее тело. Каждую часть рисует только один слой. `family` не рисует никто.
+    fn worn_by(&self, k: usize, l: &Layer, family: &[u16]) -> Vec<Hold> {
+        let (now, moved) = (&self.now, &self.moved);
+        let apart = self.layers[1].as_ref().map_or(&[][..], |l| &l.tags);
+        if k == 0 {
+            now.shape.fit(&now.frames, &l.frames, Sewn::Whole, &|t| family.contains(&t) || moved.contains(&t) && apart.contains(&t))
+        } else if l.cling == Cling::Sewn {
+            // кромка держится и за соседей: их кости остаются на месте, хотя самих соседей в этом слое нет
+            now.shape.fit(&now.frames, &l.frames, Sewn::Rim, &|t| family.contains(&t) || l.tags.contains(&t) && !moved.contains(&t))
+        } else {
+            now.shape.fit(&now.frames, &l.frames, Sewn::No, &|t| family.contains(&t) || !moved.contains(&t))
+        }
+    }
+
+    /// Как сейчас держать за тело части, которые строятся отдельно.
+    fn cling(&self, here: &[u16]) -> Cling {
+        let (g, base) = (self.studio.genome(), self.layers[0].as_ref());
+        // у ноги кромка широкая: пока её несут, построенная для прошлого места торчала бы пластиной
+        let long = here.iter().any(|t| g.piece(*t).is_some_and(|i| g.pieces[i].limb.is_some()));
+        let light = if long { Cling::Air } else { Cling::Laid };
+        match &self.carry {
+            Some(c) if c.now.is_none() => Cling::Air,
+            Some(_) => if self.quiet > STILL { Cling::Laid } else { light },
+            // просто взяли: чаще всего её сейчас понесут
+            None if here.iter().all(|t| !self.moved.contains(t)) => light,
+            None if base.is_some_and(|b| here.iter().all(|t| g.piece(*t).is_some_and(|i| g.stays(i, &b.genome)))) => Cling::Sewn,
+            None => Cling::Laid,
+        }
     }
 
     fn order_whole(&mut self) {
@@ -314,9 +352,14 @@ impl Sculptor {
         // нога на новом месте другой длины, её подгоняем на ходу; мелочь едет сама, а кромку поправим, когда встанет
         let long = here.iter().any(|t| g.pieces[g.piece(*t).unwrap()].limb.is_some());
         let drift = old.is_some_and(|l| l.genome != *g);
-        if need == Change::Reshaped || need == Change::Moved && long || (need == Change::Moved || drift) && self.quiet > STILL && self.carry.as_ref().is_none_or(|c| c.now.is_some()) {
+        let cling = self.cling(&here);
+        // пришитую кромку переезд порвал бы, а у той, что только прилетела, её ещё нет: такие меняем сразу
+        let other = old.is_some_and(|l| l.cling != cling) && (need != Change::Same || cling != Cling::Air && self.quiet > STILL && !self.moved.is_empty());
+        // пришитую поворачивают на месте: кожа между ней и телом каждый раз другая
+        let sewn = cling == Cling::Sewn && need == Change::Moved;
+        if need == Change::Reshaped || other || sewn || need == Change::Moved && long || (need == Change::Moved || drift) && self.quiet > STILL && self.carry.as_ref().is_none_or(|c| c.now.is_some()) {
             self.busy_some = true;
-            let _ = self.some_jobs.send(Job::Some(g.clone(), here, base.per));
+            let _ = self.some_jobs.send(Job::Some(g.clone(), here, base.per, cling));
         }
     }
 
@@ -326,17 +369,12 @@ impl Sculptor {
         let mut all = vec![];
         for (k, l) in self.layers.iter().enumerate() {
             let Some(l) = l else { continue };
-            if self.holds[k].is_empty() {
+            if self.holds[k].is_empty() || k == 1 && !self.apart() {
                 continue;
             }
             let own;
             let hold = if family.is_empty() { &self.holds[k] } else {
-                let (dirty, apart) = (&self.dirty, self.layers[1].as_ref().map_or(&[][..], |l| &l.tags));
-                own = if k == 0 {
-                    self.now.shape.fit(&self.now.frames, &l.frames, true, &|t| family.contains(&t) || dirty.contains(&t) && apart.contains(&t))
-                } else {
-                    self.now.shape.fit(&self.now.frames, &l.frames, false, &|t| family.contains(&t) || !dirty.contains(&t))
-                };
+                own = self.worn_by(k, l, family);
                 &own
             };
             let bones = posed(hold, self.bones());
@@ -640,7 +678,7 @@ impl Sculptor {
         for (k, l) in self.layers.iter().enumerate() {
             let k0 = k;
             let Some(l) = l else { continue };
-            if self.holds[k].is_empty() {
+            if self.holds[k].is_empty() || k == 1 && !self.apart() {
                 continue;
             }
             let bones = posed(&self.holds[k], self.bones());
@@ -1227,7 +1265,7 @@ impl Sculptor {
     /// Нужен ли сейчас слой изменившихся частей.
     #[func]
     fn apart(&self) -> bool {
-        self.layers[1].is_some()
+        self.layers[1].as_ref().is_some_and(|l| l.tags.iter().any(|t| self.moved.contains(t)))
     }
 
     fn pose(&self, skeletons: Array<Rid>) {

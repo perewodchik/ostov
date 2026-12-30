@@ -199,7 +199,28 @@ func _water() -> void:
 	s.material_override = _material("water")
 	traces.water = s.material_override
 	s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	s.layers = 4 # следы и тени под лапами ложатся на дно, а не на саму воду
 	add_child(s)
+
+
+## Кто где стоит: трава под ним приминается. По списку из `CreatureView.footing` на каждого, не больше четырёх.
+func trample(who: Array[PackedVector4Array]) -> void:
+	var near := PackedVector4Array()
+	var pads := PackedVector4Array()
+	var trunks := PackedVector4Array()
+	for f in who.slice(0, 4):
+		near.append(f[0])
+		pads.append_array(f.slice(1, 9))
+		trunks.append_array(f.slice(9, 19))
+	near.resize(4)
+	pads.resize(32)
+	trunks.resize(40)
+	# стволы и листва пальм высоко, их зверь не гнёт
+	for m: ShaderMaterial in _green.slice(0, 4):
+		m.set_shader_parameter("beasts", mini(who.size(), 4))
+		m.set_shader_parameter("beast", near)
+		m.set_shader_parameter("pad", pads)
+		m.set_shader_parameter("trunk", trunks)
 
 
 ## Растения рядом с местом удара качнулись.

@@ -6,7 +6,7 @@ use creature::fur::{POINTS, TRIS, Tuft, grow, grow_like, thick};
 use creature::glam::{Affine3A, Vec3};
 use creature::plan::Cover;
 use creature::rig::{Bind, LIMB, LOOSE, OWN, Rest};
-use creature::{Genome, Mesh, mesh::{Cache, Stop, cell_for}};
+use creature::{Genome, Mesh, mesh::{Cache, Cling, Stop, cell_for}};
 use rayon::prelude::*;
 use std::sync::Mutex;
 
@@ -59,6 +59,8 @@ pub struct Layer {
     pub draft: bool,
     /// Какие части здесь есть.
     pub tags: Vec<u16>,
+    /// Чем их кромка держится за тело.
+    pub cling: Cling,
     /// Густота шерсти: отдельным частям нужна такая же.
     pub per: f32,
     pub lo: Vec3,
@@ -276,24 +278,25 @@ impl Layer {
         let furry = g.hide.cover == Cover::Fur;
         let count = if draft { TUFTS / 3 } else { TUFTS };
         let (fur, per) = if furry { (grow(&m, g.hide.grain, count), thick(&m, TUFTS)) } else { (vec![], 0.0) };
-        (!stop()).then(|| Layer::pack(g, c, m, fur, per, draft, None))
+        (!stop()).then(|| Layer::pack(g, c, m, fur, per, draft, None, Cling::Sewn))
     }
 
     /// Только части с этими бирками.
-    pub fn some(g: &Genome, tags: &[u16], per: f32, stop: Stop) -> Option<Layer> {
+    pub fn some(g: &Genome, tags: &[u16], per: f32, cling: Cling, stop: Stop) -> Option<Layer> {
         let cell = cell_for(g.length(), false);
         let c = Creature::new(g, cell);
-        let m = Mesh::parts(&c, cell, &|i| tags.contains(&g.pieces[i].tag.0), stop);
+        let m = Mesh::parts(&c, cell, &|i| tags.contains(&g.pieces[i].tag.0), cling, stop);
         let furry = g.hide.cover == Cover::Fur && per > 0.0 && !m.pos.is_empty();
         let fur = if furry { grow_like(&m, g.hide.grain, per) } else { vec![] };
         (!stop()).then(|| {
-            let mut l = Layer::pack(g, c, m, fur, per, false, Some(tags));
+            let mut l = Layer::pack(g, c, m, fur, per, false, Some(tags), cling);
             l.tags.retain(|t| tags.contains(t));
             l
         })
     }
 
-    fn pack(g: &Genome, mut c: Creature, mut m: Mesh, fur: Vec<Tuft>, per: f32, draft: bool, only: Option<&[u16]>) -> Layer {
+    #[allow(clippy::too_many_arguments)]
+    fn pack(g: &Genome, mut c: Creature, mut m: Mesh, fur: Vec<Tuft>, per: f32, draft: bool, only: Option<&[u16]>, cling: Cling) -> Layer {
         let parts = only.is_some();
         // рамки всегда с одной и той же грубой формы: у одинаковых тел они совпадут точно
         let plain = Creature::new(g, SHAPE);
@@ -301,7 +304,7 @@ impl Layer {
         let (kilos, heart, nose) = if parts { (0.0, Vec3::ZERO, own.nose) } else { m.weigh(&c) };
         let rest = Rest { kilos, heart, nose, ..own };
         let mut ready = vec![];
-        if parts {
+        if cling != Cling::Sewn {
             // часть строится отдельно и ни за что вокруг не держится: только за свои кости
             for (k, p) in m.skin.iter_mut().zip(&m.pos) {
                 k.bind = c.lone(k.owner, *p).unwrap_or(k.bind);
@@ -362,7 +365,7 @@ impl Layer {
             (Kind::Fur, p.done())
         }).collect::<Vec<_>>());
         ready.reverse();
-        Layer { genome: g.clone(), frames: plain.frames(), rest, skin, hard: hard_net, draft, tags, per, lo, hi, lots: ready.len(), ready: Mutex::new(ready) }
+        Layer { genome: g.clone(), frames: plain.frames(), rest, skin, hard: hard_net, draft, tags, cling, per, lo, hi, lots: ready.len(), ready: Mutex::new(ready) }
     }
 }
 
