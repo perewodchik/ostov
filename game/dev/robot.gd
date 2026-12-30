@@ -404,6 +404,9 @@ func _shots() -> void:
 			c.pitch = a[1]
 			c.target = main.mine.position + (Vector3(0, eye.y, eye.z) if near else box.get_center())
 			c.dist = a[2] * (1.0 if near else maxf(box.size.y * 1.6, box.size.length() * 0.9) / 4.6)
+			if "ui" in args and not near:
+				# так камеру ставит сама игра
+				ed.look_whole()
 			c.snap()
 			await frames(int(args.get("frames", "14")))
 			await save("%s/%s_%s.png" % [args.shots, who, view])
