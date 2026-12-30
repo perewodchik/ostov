@@ -1,0 +1,70 @@
+//! Стыки: сустав не разрезан, отдельная часть закрывает всё, что за неё держится, ноги не срастаются.
+use creature::creature::{Body, flip};
+use creature::glam::Vec3;
+use creature::mesh::{Cling, NEVER, cell_for};
+use creature::rig::{LIMB, LOOSE, PER_LIMB};
+use creature::stick::Joint;
+use creature::surprise::Dice;
+use creature::{Creature, Genome, Mesh, zoo};
+use rayon::prelude::*;
+
+/// Внутри колена и щиколотки сплошное мясо: щель сложенной ноги начинается дальше от сустава.
+#[test]
+fn joints_are_not_cut() {
+    let all = zoo::all().iter().cloned().chain((0..60).map(Genome::surprise));
+    for g in all {
+        let c = Creature::new(&g, 0.012);
+        for s in &c.solids {
+            let Body::Limb(r) = &c.grown[s.piece].body else { continue };
+            for p in [r.knee, r.ankle] {
+                let p = flip(p, s.flip);
+                let d = c.field(p, &c.near(p, 0.02, 0.012));
+                assert!(d < -0.35 * r.limb.thin, "сустав разрезан: поле {d:.4} при толщине {:.3}, {:?}", r.limb.thin, r.limb);
+            }
+        }
+    }
+}
+
+/// Пока часть меняют, тело прячет всё, что держится за её кости. Там, где спрятано, должна лежать кожа самой части.
+#[test]
+fn a_shell_covers_what_the_body_hides() {
+    for g in zoo::all().iter().cloned().chain([7, 11, 33].map(Genome::surprise)) {
+        let cell = cell_for(g.length(), false);
+        let c = Creature::new(&g, cell);
+        let m = Mesh::build(&c, cell, false);
+        for i in 0..g.pieces.len() {
+            let shell = Mesh::parts(&c, cell, &|k| k == i, Cling::Sewn, NEVER);
+            for s in c.solids.iter().filter(|s| s.piece == i) {
+                let bare = m.pos.par_iter().zip(&m.skin).step_by(7).filter(|(_, k)| c.share(s, &k.bind) > 0.06).filter(|(p, _)| !shell.pos.iter().any(|q| q.distance_squared(**p) < (2.0 * cell).powi(2))).count();
+                assert!(bare == 0, "часть {i} (облик {}) не закрыла {bare} точек", g.pieces[i].look);
+            }
+        }
+    }
+}
+
+/// Ноги, поставленные крест-накрест, не срастаются вдали от корней: на ходу кожа между ними тянулась бы треугольниками.
+#[test]
+fn crossed_legs_stay_apart() {
+    let bad: usize = (0..60u64)
+        .into_par_iter()
+        .map(|seed| {
+            let mut d = Dice::new(seed + 900);
+            let mut g = zoo::all()[d.pick(3)].clone();
+            for i in 0..g.pieces.len() {
+                let c = Creature::new(&g, 0.03);
+                let Body::Limb(r) = &c.grown[i].body else { continue };
+                let (j, from) = [(Joint::Knee, r.knee), (Joint::Foot, r.ball)][d.pick(2)];
+                g = c.bend(&g, i, j, from + Vec3::new(d.range(-0.35, 0.05), d.range(-0.2, 0.2), d.range(-0.3, 0.3)));
+            }
+            let cell = cell_for(g.length(), true);
+            let m = Mesh::build(&Creature::new(&g, cell), cell, true);
+            let limb = |i: u32| {
+                let b = &m.skin[i as usize].bind;
+                (0..4).find(|k| b.share[*k] > 0.9 && (LIMB..LOOSE).contains(&(b.bone[*k] as usize))).map(|k| (b.bone[k] as usize - LIMB) / PER_LIMB)
+            };
+            let n = m.index.chunks(3).filter(|t| { let l: Vec<_> = t.iter().filter_map(|i| limb(*i)).collect(); l.iter().any(|a| *a != l[0]) }).count();
+            usize::from(n > 0)
+        })
+        .sum();
+    assert!(bad <= 3, "срослись у {bad} из 60");
+}

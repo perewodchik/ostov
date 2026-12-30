@@ -211,6 +211,34 @@ func _ground(p: Vector3, near: float) -> float:
 	return maxf(hit.position.y, land) if hit else clampf(land, near - 0.6, near + 0.5)
 
 
+## Что трава должна знать о звере: x, y, z в мире и радиус. Сперва он весь, потом восемь стоп и десять мест туловища.
+func footing() -> PackedVector4Array:
+	var out := PackedVector4Array()
+	out.resize(19)
+	var big := maxf(scale.x, 0.01)
+	var reach := 0.5
+	var s := body.soles()
+	for i in mini(s.size() / 7, 8):
+		var r := (s[i * 7 + 4] * 1.5 + 0.05) * big
+		var at := global_transform * (Vector3(s[i * 7], s[i * 7 + 1] + s[i * 7 + 5], s[i * 7 + 2]) + Basis(Vector3.UP, s[i * 7 + 3]) * Vector3(0, 0, s[i * 7 + 4] * 0.45))
+		out[1 + i] = Vector4(at.x, at.y, at.z, r)
+		reach = maxf(reach, Vector2(at.x - global_position.x, at.z - global_position.z).length() + r)
+	var n := body.nodes()
+	var w := body.sections()
+	var fluff := 0.04 if _furry else 0.015
+	for i in 10:
+		var u := i * (n.size() - 1) / 9.0
+		var k := mini(int(u), n.size() - 2)
+		var p := n[k].lerp(n[k + 1], u - k)
+		var q := w[k].lerp(w[k + 1], u - k)
+		var at := global_transform * Vector3(p.x, p.y + q.z - q.y - fluff, p.z)
+		var r := (q.x + fluff) * 1.12 * big
+		out[9 + i] = Vector4(at.x, at.y, at.z, r)
+		reach = maxf(reach, Vector2(at.x - global_position.x, at.z - global_position.z).length() + r)
+	out[0] = Vector4(global_position.x, global_position.y, global_position.z, reach)
+	return out
+
+
 ## Мягкая тень там, где лапа почти касается земли: без неё зверь будто парит.
 func _shade(air: bool) -> void:
 	var s := body.soles()

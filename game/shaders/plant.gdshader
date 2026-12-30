@@ -11,10 +11,46 @@ uniform float stiff = 0.0;
 // удары рядом: место xz, сколько прошло и сила; без них считать нечего
 uniform int knocks = 0;
 uniform vec4 knock[4];
+// звери рядом: середина и докуда достают. У каждого восемь стоп и десять кусков туловища: место и радиус
+uniform int beasts = 0;
+uniform vec4 beast[4];
+uniform vec4 pad[32];
+uniform vec4 trunk[40];
 varying vec3 tint;
 varying float leaf;
 varying vec3 at;
 varying vec3 lean;
+
+// Трава под лапой примята, а под животом пригнута: иначе стебли протыкали бы зверя насквозь.
+vec3 yield_to(vec3 p, float ground) {
+	for (int b = 0; b < beasts; b++) {
+		if (distance(p.xz, beast[b].xz) > beast[b].w) continue;
+		for (int i = b * 10; i < b * 10 + 10; i++) {
+			vec4 s = trunk[i];
+			vec2 off = p.xz - s.xz;
+			float q = length(off) / max(s.w, 0.001);
+			if (q >= 1.0) continue;
+			// снизу туловище круглое: у края под ним выше, чем посередине
+			float roof = max(s.y + s.w * (1.0 - sqrt(1.0 - q * q)) * 0.8, ground + 0.03);
+			float over = p.y - roof;
+			if (over <= 0.0) continue;
+			p.y = roof - min(over, 0.4) * 0.06;
+			p.xz += off / max(length(off), 0.01) * min(over, 0.5) * 0.35;
+		}
+		for (int i = b * 8; i < b * 8 + 8; i++) {
+			vec4 f = pad[i];
+			vec2 off = p.xz - f.xz;
+			float q = length(off) / max(f.w, 0.001);
+			if (q >= 1.0) continue;
+			// лапа в воздухе траву отпускает
+			float much = (1.0 - smoothstep(0.62, 1.0, q)) * smoothstep(0.16, 0.02, f.y - ground);
+			float high = max(p.y - ground, 0.0);
+			p.y -= high * 0.94 * much;
+			p.xz += off / max(length(off), 0.01) * min(high, f.w) * 0.6 * much;
+		}
+	}
+	return p;
+}
 
 void vertex() {
 	vec3 root = MODEL_MATRIX[3].xyz;
@@ -33,6 +69,10 @@ void vertex() {
 		float much = knock[i].w * exp(-t0 * 4.5 * slow) * sin(t0 * 26.0 * slow + 0.5) * smoothstep(1.5, 0.2, length(off));
 		vec3 go = vec3(off.x, 0.0, off.y) / max(length(off), 0.05);
 		VERTEX += (back * go) * much * mix(0.30 * min(h, 1.0), 0.030 * h * h * 0.5, stiff);
+	}
+	if (beasts > 0) {
+		vec3 now = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+		VERTEX += back * (yield_to(now, root.y) - now);
 	}
 	float patch_ = fbm(vec3(root.xz * 0.45, 3.0));
 	vec3 g = mix(dark, light, clamp(t * 0.85 + 0.12 + (patch_ - 0.5) * 0.5, 0.0, 1.0));

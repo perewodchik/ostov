@@ -11,6 +11,8 @@ struct Part {
     /// Чем держится и где корень на коже.
     root: Bind,
     seat: Vec3,
+    /// Куда стянуть её кожу, когда её рисует кто-то другой: у глаза внутрь шара, чтобы стянутое не видно было между век.
+    sunk: Vec3,
     first: usize,
     bones: Vec<Affine3A>,
     loose: Option<usize>,
@@ -22,6 +24,17 @@ pub struct Frames {
     /// Концы, грудь и таз: по ним позвонки двух тел находят друг друга.
     knots: [f32; 4],
     parts: Vec<Part>,
+}
+
+/// Срослись ли части сетки с кожей вокруг.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sewn {
+    /// Нет, каждая сама по себе.
+    No,
+    /// Только кромкой: повернуться на месте такая может, а переехать нет.
+    Rim,
+    /// Со всем зверем.
+    Whole,
 }
 
 /// Кость старой сетки на новом теле: за какими костями ехать и какой поправкой.
@@ -150,6 +163,7 @@ impl Creature {
                     flip: s.flip,
                     root: s.bind,
                     seat: flip(at.p, s.flip),
+                    sunk: flip(match &g.body { Body::Lump(l) => l.eye.map_or(at.p, |e| e.c - e.look * e.r * 0.4), _ => at.p }, s.flip),
                     first: s.own.bone[0] as usize,
                     bones: bones.into_iter().map(|b| mirror(b, s.flip)).collect(),
                     loose: s.loose.map(|k| crate::rig::LOOSE + k),
@@ -163,7 +177,7 @@ impl Creature {
     /// они и те, кого больше нет, собираются в точку на своём прежнем месте.
     /// `sewn`: части срослись с телом. Если такую переставили далеко, кожа между ними порвалась бы через весь экран,
     /// поэтому она прячется, пока не построится на новом месте.
-    pub fn fit(&self, now: &Frames, old: &Frames, sewn: bool, hide: &dyn Fn(u16) -> bool) -> Vec<Hold> {
+    pub fn fit(&self, now: &Frames, old: &Frames, sewn: Sewn, hide: &dyn Fn(u16) -> bool) -> Vec<Hold> {
         let mut out = vec![Hold::default(); BONES];
         let same = old.spine.len() == now.spine.len();
         for (i, f) in old.spine.iter().enumerate() {
@@ -183,18 +197,32 @@ impl Creature {
                 q / w.max(1e-6)
             };
             // корень уехал или часть сильно выросла: кожа вокруг неё порвалась бы
-            let torn = |n: &&Part| {
-                let most = if p.bones.len() > 1 { 0.10 } else { 0.06 };
-                let map = n.bones[0] * p.bones[0].inverse();
+            let torn = |map: &Affine3A, most: f32| {
                 let m = p.bones[0].matrix3;
-                carried(&out, p.seat).distance(n.seat) > most
+                map.transform_point3(p.seat).distance(carried(&out, p.seat)) > most
                     || [m.x_axis, -m.x_axis, m.z_axis, -m.z_axis].into_iter().any(|e| { let q = p.seat + Vec3::from(e); map.transform_point3(q).distance(carried(&out, q)) > most })
             };
-            let new = new.filter(|n| !sewn || !torn(n));
+            let root = |n: &Part| n.bones[0] * p.bones[0].inverse();
+            let whole = |n: &&Part| {
+                let most = if p.bones.len() > 1 { 0.10 } else { 0.06 };
+                carried(&out, p.seat).distance(n.seat) <= most && !torn(&root(n), most)
+            };
+            let new = new.filter(|n| sewn != Sewn::Whole || whole(n));
+            // пришитая кромкой не прячется, а отстаёт от руки ровно настолько, чтобы кромка не порвалась:
+            // новая уже строится и придёт через мгновение
+            let base = (0..4).filter(|i| p.root.share[*i] > 0.0).fold(Affine3A { matrix3: glam::Mat3A::ZERO, translation: Vec3A::ZERO }, |mut m, i| {
+                let h = out[p.root.bone[i] as usize].map;
+                m.matrix3 += h.matrix3 * p.root.share[i];
+                m.translation += h.translation * p.root.share[i];
+                m
+            });
+            let part = |a: Affine3A, t: f32| Affine3A { matrix3: base.matrix3 * (1.0 - t) + a.matrix3 * t, translation: base.translation * (1.0 - t) + a.translation * t };
+            let lag = new.filter(|_| sewn == Sewn::Rim).and_then(|n| [1.0, 0.75, 0.5, 0.25, 0.0].into_iter().find(|t| !torn(&part(root(n), *t), 0.09))).unwrap_or(if sewn == Sewn::Rim { 0.0 } else { 1.0 });
             let mut set = |k: usize, h: Hold| out[p.first + k] = h;
             if let Some(n) = new {
                 for (k, (a, b)) in p.bones.iter().zip(&n.bones).enumerate() {
-                    set(k, Hold { to: Bind::one(n.first + k), map: if a == b { Affine3A::IDENTITY } else { *b * a.inverse() } });
+                    let map = if a == b { Affine3A::IDENTITY } else { *b * a.inverse() };
+                    set(k, Hold { to: Bind::one(n.first + k), map: if lag < 1.0 { part(map, lag) } else { map } });
                 }
                 if let Some(l) = p.loose {
                     out[l] = Hold { to: Bind::one(n.loose.unwrap_or(n.first)), map: out[p.first].map };
@@ -203,7 +231,7 @@ impl Creature {
                 let (mut to, mut q, mut w) = (Bind::one(0), Vec3::ZERO, 0.0);
                 for i in (0..4).filter(|i| p.root.share[*i] > 0.0) {
                     let (h, s) = (out[p.root.bone[i] as usize], p.root.share[i]);
-                    q += h.map.transform_point3(p.seat) * s;
+                    q += h.map.transform_point3(p.sunk) * s;
                     w += s;
                     to = if w == s { h.to } else { to.mix(h.to, s / w) };
                 }

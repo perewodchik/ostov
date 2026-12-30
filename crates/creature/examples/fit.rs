@@ -12,7 +12,7 @@ fn main() {
     let s = c.spot(&g, seat + Vec3::new(0.0, 0.0, 0.25), Owner::default(), true);
     for (name, h) in [("рост", g.scaled(leg, 1.4)), ("перенос", g.moved(leg, s, true).0), ("толще", g.tweak(leg, |p| p.limb.as_mut().unwrap().thick *= 1.4))] {
         let d = Creature::new(&h, 0.02);
-        let hold = d.fit(&d.frames(), &c.frames(), true, &|_| false);
+        let hold = d.fit(&d.frames(), &c.frames(), creature::fit::Sewn::Whole, &|_| false);
         let mut worst = std::collections::BTreeMap::new();
         for (p, k) in m.pos.iter().zip(&m.skin) {
             let q = (0..4).filter(|i| k.bind.share[*i] > 0.0).fold(Vec3::ZERO, |s, i| s + hold[k.bind.bone[i] as usize].map.transform_point3(*p) * k.bind.share[i]);
