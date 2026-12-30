@@ -91,6 +91,11 @@ pub struct Walker {
     now: Stance,
     feet: Vec<Foot>,
     phase: f32,
+    /// Высота земли под каждым позвонком и насколько зверь на ней лежит.
+    bed: Vec<f32>,
+    lay: f32,
+    /// На сколько туловище сейчас ниже покоя.
+    sag: f32,
     /// Сколько извивов прополз лежачий.
     crawl: f32,
     time: f32,
@@ -178,6 +183,9 @@ impl Walker {
             now: Stance::default(),
             feet: vec![],
             phase: 0.0,
+            bed: vec![],
+            lay: 0.0,
+            sag: 0.0,
             crawl: 0.0,
             time: 0.0,
             speed: 0.0,
@@ -257,9 +265,10 @@ impl Walker {
         self.speed * self.speed / (GRAVITY * self.hip_height())
     }
 
-    /// Точки, под которыми походке нужна высота земли. Порядок тот же, что у ног.
+    /// Точки, под которыми походке нужна высота земли: сперва по одной на ногу и руку, потом под брюхом у того, кто лежит.
     pub fn probes(&self, d: &Drive) -> Vec<Vec3> {
-        (0..self.rest.limbs.len()).map(|i| self.goal(i, d)).collect()
+        let bed = self.rest.nodes.iter().filter(|_| self.stance.fall > 0.35).map(|n| d.pos + Quat::from_rotation_y(d.yaw) * Vec3::new(0.0, 0.0, n.z));
+        (0..self.rest.limbs.len()).map(|i| self.goal(i, d)).chain(bed).collect()
     }
 
     /// Доля цикла, когда стопа на земле, и длительность цикла.
@@ -371,6 +380,18 @@ impl Walker {
         for (now, to) in [(&mut self.now.under, to.under), (&mut self.now.tip, to.tip), (&mut self.now.list, to.list), (&mut self.now.fall, to.fall), (&mut self.now.drop, to.drop)] {
             follow(now, to, 3.5, dt);
         }
+
+        let under = ground.get(self.rest.limbs.len()..).unwrap_or(&[]);
+        if under.len() != self.bed.len() {
+            self.bed = under.to_vec();
+        }
+        // камешек под брюхом сглаживается с соседями: тело не ломается о него углом
+        for i in 0..under.len() {
+            let near = |k: usize| under[k.min(under.len() - 1)];
+            follow(&mut self.bed[i], (near(i.saturating_sub(1)) + 2.0 * under[i] + near(i + 1)) * 0.25, 24.0, dt);
+        }
+        let lies = if d.air || d.desk || self.bed.is_empty() { 0.0 } else { smooth(0.35, 0.75, self.now.fall) };
+        follow(&mut self.lay, lies, if d.air { 6.0 } else { 14.0 }, dt);
 
         self.feet_step(dt, d, ground, landed);
         self.body(dt, d);
@@ -487,6 +508,24 @@ impl Walker {
         if d.air {
             (pitch, roll) = ((d.vel.y * 0.05).clamp(-0.3, 0.3), 0.0);
         }
+        // лежачий повторяет землю: сколько нужно поднять каждый позвонок и насколько наклонить каждый кусок хребта
+        let lay = if self.bed.len() == r.nodes.len() { self.lay } else { 0.0 };
+        let (mut rest_on, mut fold) = (vec![], vec![]);
+        if lay > 1e-3 {
+            let (a, b) = (r.chest as usize, r.hip as usize);
+            rest_on = (0..r.nodes.len()).map(|i| self.bed[i] - d.pos.y + r.girth[i].y - 0.015).collect::<Vec<f32>>();
+            let slope = ((rest_on[a] - r.girth[a].y) - (rest_on[b] - r.girth[b].y)) / (r.nodes[a].z - r.nodes[b].z).max(0.1);
+            // шея держится сама, но в гору не зарывается
+            for i in 0..a {
+                let own = rest_on[a] + r.nodes[i].y - r.nodes[a].y + slope * (r.nodes[i].z - r.nodes[a].z);
+                rest_on[i] = own.max(rest_on[i]);
+            }
+            pitch += (slope.atan().clamp(-0.6, 0.6) - pitch) * lay;
+            fold = r.nodes.windows(2).enumerate().map(|(i, w)| {
+                let dz = (w[0].z - w[1].z).max(0.02);
+                ((rest_on[i] - rest_on[i + 1]) / dz).atan() - ((w[0].y - w[1].y) / dz).atan()
+            }).collect();
+        }
         let ground = if d.air { 0.0 } else { mean.0 / mean.1.max(1.0) };
         follow(&mut self.rise, ground, 12.0, dt);
         follow(&mut self.pitch, pitch, 8.0, dt);
@@ -504,7 +543,7 @@ impl Walker {
         let mut lift = self.rise + self.dip + bob * (1.0 - 0.7 * self.now.fall) + crouch + 0.004 * breath * (1.0 - go) - self.now.drop * on_feet;
         // тяжёлая сторона покачивается: зверь всё время ловит равновесие
         let teeter = self.now.fall * 0.03 * (self.time * 2.3).sin();
-        let (tip, list) = ((self.now.tip + teeter) * on_feet, self.now.list * on_feet);
+        let (tip, list) = ((self.now.tip + teeter) * on_feet * (1.0 - lay), self.now.list * on_feet);
 
         let nodes = &r.nodes;
         let last = nodes.len() as f32 - 1.0;
@@ -512,6 +551,26 @@ impl Walker {
         let flex = 0.16 * gallop * (beat + 0.7).sin();
         let wag = 0.055 * walk * beat.sin() + 0.03 * run * (1.0 - gallop) * beat.sin();
         let bend = (self.turn * 0.11).clamp(-0.4, 0.4);
+        if lay > 1e-3 {
+            let (i, f) = (mid as usize, mid.fract());
+            let on = |v: &dyn Fn(usize) -> f32| v(i) * (1.0 - f) + v((i + 1).min(nodes.len() - 1)) * f;
+            let down = on(&|k| rest_on[k]) - on(&|k| nodes[k].y) + 0.004 * breath * (1.0 - go) + 0.3 * self.dip.min(0.0);
+            lift += (down - lift) * lay;
+            self.sag = self.now.drop + self.sink + (-down - self.now.drop - self.sink) * lay;
+        } else {
+            self.sag = self.now.drop + self.sink;
+        }
+        let tilt = self.pitch;
+        // сколько ещё наклонить хребет у позвонка `u`, чтобы он лёг
+        let drape = |u: f32| -> f32 {
+            if fold.is_empty() {
+                return 0.0;
+            }
+            let k = (u - 0.5).clamp(0.0, fold.len() as f32 - 1.0);
+            let i = k as usize;
+            let own = fold[i] + (fold[(i + 1).min(fold.len() - 1)] - fold[i]) * k.fract();
+            (own - tilt) * lay
+        };
         // на столе хвост ходит чуть-чуть, под рукой замирает
         let hush = if d.desk { 0.40 } else { 1.0 } * (1.0 - self.calm);
         // кто лежит, тот ползёт извиваясь: волна бежит от головы к хвосту и цепляется за землю
@@ -524,7 +583,7 @@ impl Walker {
                 let t = ((mid - u) / mid).clamp(0.0, 1.0);
                 let neck = smooth(r.chest, r.chest * 0.12, u);
                 let core = smooth(mid, r.chest, u);
-                (bend * t + wag * core + self.look.x * neck + wave, flex * core + self.look.y * 0.6 * neck - 0.05 * gallop * neck + 0.028 * walk * neck * (2.0 * beat + 0.8).sin())
+                (bend * t + wag * core + self.look.x * neck + wave, flex * core + self.look.y * 0.6 * neck - 0.05 * gallop * neck + 0.028 * walk * neck * (2.0 * beat + 0.8).sin() + drape(u))
             } else {
                 let core = smooth(mid, r.hip, u);
                 let t = ((u - r.hip) / (last - r.hip)).clamp(0.0, 1.0);
@@ -535,14 +594,14 @@ impl Walker {
                 let up = -flex * core + t * (0.10 * run + 0.17 * run * (1.0 - gallop) * (2.0 * beat - 0.8 - t * 2.4).sin() + 0.24 * gallop * (beat - 1.2 - t * 2.2).sin()) + 0.015 * breath * t * (1.0 - go);
                 // пружина хвоста: у корня гнётся середина груза, к концу догоняет кончик
                 let own = whip[0].lerp(whip[1] * 1.5, t) * smooth(0.0, 0.35, t);
-                (-wag * core - bend * core + quiet * hush + swing + late + own.x + wave, up + own.y)
+                (-wag * core - bend * core + quiet * hush + swing + late + own.x + wave, (up + own.y) * (1.0 - lay) + drape(u))
             }
         };
 
         // бедро должно доставать до каждой опорной стопы: если нет, тело оседает
         let base = |lift: f32| -> (Vec3, Quat) {
             let m = nodes[mid as usize].lerp(nodes[(mid as usize + 1).min(nodes.len() - 1)], mid.fract());
-            (m + Vec3::new(sway, lift, 0.0), Quat::from_rotation_x(-self.pitch - rock - 0.55 * self.surge + tip) * Quat::from_rotation_z(-lean + self.roll - list - self.tilt))
+            (m + Vec3::new(sway, lift, 0.0), Quat::from_rotation_x(-self.pitch - (rock + 0.55 * self.surge) * (1.0 - lay) + tip) * Quat::from_rotation_z(-lean + self.roll - list - self.tilt))
         };
         let spine = |lift: f32, whip: [Vec2; 2]| -> Vec<Affine3A> {
             let (p0, q0) = base(lift);
@@ -587,7 +646,7 @@ impl Walker {
             // оседает быстро, но не рывком; что не достать и так, нога отпустит сама
             let to = drop.min(0.22 * h);
             let rate = if to > self.sink { 30.0 } else { 9.0 };
-            follow(&mut self.sink, to, rate, dt);
+            follow(&mut self.sink, to * (1.0 - lay), rate, dt);
         } else {
             follow(&mut self.sink, 0.0, 9.0, dt);
         }

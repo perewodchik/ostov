@@ -158,11 +158,20 @@ func _process(dt: float) -> void:
 	hull.at = position
 	hull.yaw = yaw - turn
 	hull.vel = velocity
+	hull.firm = _jam < 0.3
+	hull.slim = 1.0 - 0.25 * smoothstep(0.4, 0.9, _jam)
 	var go := hull.slide(get_world_3d().direct_space_state, velocity * dt, turn, dt, others.call())
 	velocity = Vector3(go[0].x / dt, falling, go[0].z / dt)
 	yaw = wrapf(hull.yaw + go[1], -PI, PI)
 	_knock(dt)
 	move_and_slide()
+	if go[2]:
+		hull.at = position
+		hull.yaw = yaw
+		var fix := hull.settle(get_world_3d().direct_space_state, dt)
+		if (fix[0] as Vector3).length() > 0.001:
+			move_and_collide(fix[0])
+		yaw = wrapf(yaw + fix[1], -PI, PI)
 	if position.y < Land.height(position.x, position.z) - 1.5:
 		position.y = Land.height(position.x, position.z) + 0.3
 	# упёрся в камень: скорость теряется, лапы не перебирают впустую

@@ -87,7 +87,7 @@ impl Walker {
         }
         let mid = r.nodes[((r.chest + r.hip) * 0.5) as usize];
         let q = Quat::from_rotation_x(-self.pitch + self.now.tip);
-        let down = self.now.drop + self.sink;
+        let down = self.sag;
         let pose = |p: Vec3, b: f32| {
             let p = mid + q * (p - mid) - Vec3::Y * down;
             p.with_y(p.y.max(b + 0.04))
