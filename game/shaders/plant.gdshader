@@ -1,10 +1,10 @@
 shader_type spatial;
 render_mode cull_disabled, diffuse_lambert_wrap, specular_schlick_ggx;
 #include "noise.gdshaderinc"
-uniform vec3 dark : source_color = vec3(0.045, 0.12, 0.030);
-uniform vec3 light : source_color = vec3(0.42, 0.55, 0.14);
-uniform vec3 dry : source_color = vec3(0.72, 0.62, 0.30);
-uniform vec3 bloom : source_color = vec3(0.93, 0.30, 0.42);
+uniform vec3 dark : source_color = vec3(0.030, 0.075, 0.022);
+uniform vec3 light : source_color = vec3(0.29, 0.39, 0.115);
+uniform vec3 dry : source_color = vec3(0.66, 0.55, 0.30);
+uniform vec3 bloom : source_color = vec3(0.86, 0.34, 0.52);
 uniform vec3 bark : source_color = vec3(0.20, 0.15, 0.12);
 uniform float sway = 0.06;
 uniform float stiff = 0.0;
@@ -34,5 +34,5 @@ void fragment() {
 	NORMAL = normalize(mix(n, (VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz, 0.45 * leaf));
 	ROUGHNESS = mix(0.9, 0.52, leaf);
 	SPECULAR = 0.30;
-	BACKLIGHT = tint * 0.95 * leaf;
+	BACKLIGHT = tint * vec3(0.75, 0.80, 0.45) * leaf;
 }

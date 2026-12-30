@@ -4,6 +4,9 @@ render_mode specular_schlick_ggx, cull_back, depth_draw_always;
 uniform sampler2D screen : hint_screen_texture, filter_linear_mipmap, repeat_disable;
 uniform sampler2D depth : hint_depth_texture, filter_nearest, repeat_disable;
 uniform vec3 deep : source_color = vec3(0.015, 0.16, 0.20);
+uniform vec3 hills : source_color = vec3(0.30, 0.40, 0.42);
+uniform vec3 horizon : source_color = vec3(0.70, 0.78, 0.84);
+uniform vec3 zenith : source_color = vec3(0.20, 0.42, 0.72);
 uniform vec3 absorb = vec3(1.35, 0.40, 0.30);
 varying vec3 world;
 
@@ -67,6 +70,10 @@ void fragment() {
 			}
 		}
 	}
+	// за краем экрана отражаются те же горы и небо, иначе видна граница
+	vec3 rw = (INV_VIEW_MATRIX * vec4(r, 0.0)).xyz;
+	vec3 away = mix(hills, mix(horizon, zenith, smoothstep(0.16, 0.75, rw.y)), smoothstep(0.10, 0.20, rw.y + (vnoise(vec3(rw.xz * 7.0, 0.0)) - 0.5) * 0.10));
+	hit = mix(away, hit, got);
 	// пена у берега: полосы бегут к кромке
 	vec3 bw = (INV_VIEW_MATRIX * vec4(floor0, 1.0)).xyz;
 	float over = max(world.y - bw.y, 0.0);
@@ -76,9 +83,9 @@ void fragment() {
 	foam = clamp(foam, 0.0, 1.0);
 	vec3 white = vec3(0.86, 0.90, 0.90);
 	ALBEDO = mix(vec3(0.0), white, foam);
-	EMISSION = (below * (1.0 - fres) + hit * fres * got) * (1.0 - foam);
+	EMISSION = (below * (1.0 - fres) + hit * fres) * (1.0 - foam);
 	ROUGHNESS = mix(0.045 + 0.10 * (1.0 - calm), 0.8, foam);
-	SPECULAR = 0.5 * (1.0 - got * 0.9);
+	SPECULAR = mix(0.12, 0.4, foam);
 	METALLIC = 0.0;
 	// кромка тает, а не режет песок
 	ALPHA = smoothstep(0.0, 0.012, over);

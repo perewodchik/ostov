@@ -34,12 +34,20 @@ pub fn height(p: Vec2) -> f32 {
     // холмы за спиной и горы за водой
     h += smooth(12.0, 60.0, d) * (3.0 + 7.0 * noise(Vec3::new(p.x * 0.028, 0.0, p.y * 0.028), 11));
     let r = p.length();
-    let far = smooth(78.0, 190.0, r);
+    let far = smooth(85.0, 230.0, r);
     if far > 0.0 {
-        let q = Vec3::new(p.x * 0.0085, 0.0, p.y * 0.0085);
-        let ridge = 1.0 - (2.0 * noise(q, 12) - 1.0).abs();
-        let ridge = ridge * 0.55 + 0.3 * (1.0 - (2.0 * noise(q * 2.3, 13) - 1.0).abs()) + 0.15 * (1.0 - (2.0 * noise(q * 5.1, 14) - 1.0).abs());
-        h += far * (ridge.powf(1.8) * 88.0 - 6.0);
+        // хребты: каждая следующая октава сильнее там, где предыдущая уже подняла гребень
+        let (mut sum, mut amp, mut keep, mut f) = (0.0, 0.5, 1.0, 0.0062);
+        for o in 0..7 {
+            let q = Vec3::new(p.x * f + o as f32 * 3.7, 0.0, p.y * f);
+            let v = 1.0 - (2.0 * noise(q, 12 + o) - 1.0).abs();
+            let v = v * v * keep;
+            sum += v * amp;
+            keep = (v * 1.9).clamp(0.0, 1.0);
+            amp *= 0.52;
+            f *= 2.07;
+        }
+        h += far * (sum * 74.0 - 9.0);
     }
     h
 }
@@ -71,7 +79,7 @@ fn normal(p: Vec2, e: f32) -> Vec3 {
 pub fn terrain(n: usize) -> Terrain {
     let at = |i: usize| {
         let u = i as f32 * 2.0 / n as f32 - 1.0;
-        (u * 0.075 + u * u * u * 0.925) * SIZE * 0.5
+        (u * 0.075 + u.abs().powf(1.6) * u * 0.925) * SIZE * 0.5
     };
     let mut t = Terrain { pos: vec![], normal: vec![], kind: vec![], index: vec![] };
     let mid = Vec2::new(-1.0, -4.0);

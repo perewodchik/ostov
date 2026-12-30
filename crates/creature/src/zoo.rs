@@ -30,8 +30,8 @@ pub fn fluff() -> Genome {
             Limb { at: 6.0, hind: true, thick: 0.132, thin: 0.030, upper: 0.47, meta: 0.31, heel: 0.46, straight: 0.80, toes: 4, foot: 0.175, claw: 0.17, ..LEG },
         ],
         head: Head {
-            size: 0.335, pitch: -0.12, wide: 1.20, muzzle: 0.125, eye_at: 0.42, eye: 0.112, eye_side: 0.50, pupil: Pupil::Round, iris: [240, 150, 30],
-            brow: 0.25, jaw: 0.15, gape: 0.0, teeth: 0.0, ear: 0.92, ear_low: 0.16, ear_wide: 0.56, horn: 0.0, horn_curl: 0.0,
+            size: 0.310, pitch: -0.10, wide: 1.32, muzzle: 0.118, eye_at: 0.46, eye: 0.128, eye_side: 0.42, pupil: Pupil::Round, iris: [240, 150, 30],
+            brow: 0.25, jaw: 0.15, gape: 0.0, teeth: 0.0, ear: 0.86, ear_low: 0.22, ear_wide: 0.50, horn: 0.0, horn_curl: 0.0,
         },
         hide: Hide {
             cover: Cover::Fur, back: [74, 96, 128], belly: [242, 234, 218], accent: [236, 112, 40], mark: [22, 27, 42], pattern: Pattern::Stripes,
@@ -82,7 +82,7 @@ pub fn strider() -> Genome {
             Limb { at: 8.0, end: End::Hoof, hind: true, thick: 0.150, thin: 0.0335, upper: 0.47, meta: 0.29, heel: 0.88, straight: 0.92, foot: 0.082, ..LEG },
         ],
         head: Head {
-            size: 0.46, pitch: -0.30, wide: 0.82, muzzle: 0.148, eye_at: 0.36, eye: 0.080, eye_side: 0.95, pupil: Pupil::Bar, iris: [60, 200, 190],
+            size: 0.46, pitch: -0.30, wide: 0.82, muzzle: 0.148, eye_at: 0.36, eye: 0.080, eye_side: 0.95, pupil: Pupil::Bar, iris: [236, 178, 60],
             brow: 0.55, jaw: 0.20, gape: 0.0, teeth: 0.0, ear: 0.46, ear_low: 0.70, ear_wide: 0.42, horn: 0.62, horn_curl: -1.25,
         },
         hide: Hide {

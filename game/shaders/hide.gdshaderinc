@@ -51,18 +51,19 @@ vec3 coat(vec4 rest, vec4 skin, vec4 more, vec3 n) {
 	}
 	c = mix(c, mark * (0.9 + 0.5 * soft), m * contrast);
 
-	// акцент: загривок, темя, кончик хвоста, щёки
-	float mane = (1.0 - smoothstep(0.02, 0.20, skin.g + soft * 0.12)) * smoothstep(0.42, 0.10, along) * (1.0 - limb);
+	// акцент: загривок, темя, щёки. На голове рисунок остаётся виден
+	float mane = (1.0 - smoothstep(0.02, 0.17, skin.g + soft * 0.14)) * smoothstep(0.40, 0.10, along) * (1.0 - limb) * (1.0 - head);
 	float tip = smoothstep(0.86, 0.93, along + fine * 0.03) * (1.0 - limb) * (1.0 - head);
-	float cheek = head * smoothstep(0.55, 0.30, skin.b + soft * 0.1) * smoothstep(0.08, 0.35, skin.g + 0.25) * (1.0 - under * 0.8);
-	c = mix(c, accent * (0.85 + 0.6 * fine), clamp(mane * 0.85 + cheek * 0.75, 0.0, 1.0) * (1.0 - 0.6 * m));
+	float crown = head * smoothstep(0.52, 0.18, skin.b + soft * 0.25 + fine * 0.10) * (1.0 - under);
+	c = mix(c, accent * (0.80 + 0.7 * fine + 0.3 * soft), clamp(mane * 0.80 + crown * 0.80, 0.0, 1.0) * (1.0 - 0.65 * m));
 	c = mix(c, belly, tip);
-	// маска: тёмная полоса через глаз к носу, светлые губы
-	float mask = head * smoothstep(0.36, 0.44, skin.b) * smoothstep(0.95, 0.80, skin.b) * smoothstep(0.30, 0.18, abs(skin.g - 0.16) + fine * 0.05);
-	c = mix(c, mix(mark, back, 0.25), mask * 0.55);
+	// маска: тёмная полоса от носа через глаз к уху
+	float lane = abs(skin.g - 0.20 + fine * 0.08);
+	float mask = head * smoothstep(0.10, 0.30, skin.b) * smoothstep(0.98, 0.70, skin.b) * smoothstep(0.24, 0.10, lane);
+	c = mix(c, mix(mark, back, 0.15), mask * 0.75);
 	// носки на лапах
 	c = mix(c, mark * 1.3, limb * smoothstep(0.62, 0.90, skin.b + soft * 0.25) * 0.80);
-	// уши: внутри розовеют, край тёмный
-	c = mix(c, mix(accent, vec3(0.95, 0.55, 0.50), 0.55), more.z * 0.45);
+	// ушная раковина изнутри: тёплая тонкая кожа
+	c = mix(c, vec3(0.86, 0.50, 0.46), smoothstep(0.35, 0.9, more.z) * 0.85);
 	return c * (0.90 + 0.28 * fine + 0.10 * soft);
 }

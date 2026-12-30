@@ -9,7 +9,7 @@ void vertex() {
 	// цвет берётся у корня и один на весь пучок: так рисунок остаётся чётким
 	vec3 c = coat(CUSTOM0, COLOR, CUSTOM2, NORMAL);
 	c *= 0.78 + 0.44 * fract(seed * 7.13);
-	c = mix(c, mix(c, vec3(1.0, 0.96, 0.90), 0.5), step(0.93, fract(seed * 13.7)) * 0.8);
+	c = mix(c, mix(c, vec3(1.0, 0.96, 0.90), 0.22), step(0.90, fract(seed * 13.7)) * smoothstep(0.3, 1.0, t));
 	float root = mix(0.30, 1.0, smoothstep(0.0, 0.55, t));
 	tint = c * root * mix(0.6, 1.0, COLOR.r) * (1.0 + 0.22 * t * t);
 	vec3 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;

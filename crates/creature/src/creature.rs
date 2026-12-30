@@ -212,14 +212,15 @@ impl Creature {
                 let f = self.skull.face(p, n);
                 o.s *= 1.0 - w;
                 o.length *= 1.0 - w;
-                let chin = smooth(0.02, -0.12, f.u) * smooth(0.6, -0.4, n.y);
+                // низ морды и щёки светлые
+                let chin = smooth(0.075, -0.045, f.u) * smooth(0.75, -0.2, n.y);
                 o.belly += (chin - o.belly) * w;
                 o.flow = o.flow.lerp(self.skull.flow(p), w);
-                let len = 0.16 + 0.50 * smooth(0.62, 0.05, f.f) + 0.55 * smooth(0.22, 0.05, f.f) * smooth(0.10, -0.12, f.u);
-                o.fur += ((len * (1.0 - f.bare)).max(0.0) * (1.0 - 0.35 * f.ear) - o.fur) * w;
+                let len = 0.17 + 0.42 * smooth(0.62, 0.05, f.f) + 0.95 * smooth(0.34, 0.10, f.f) * smooth(0.12, -0.10, f.u);
+                o.fur += ((len * (1.0 - f.bare)).max(0.0) * (1.0 - 0.45 * f.ear) * (1.0 - 0.93 * f.cup) - o.fur) * w;
                 o.bare = f.bare * w;
                 o.wet = f.wet * w;
-                o.thin = f.ear * w;
+                o.thin = f.ear * (0.25 + 0.75 * f.cup) * w;
                 o.flesh = f.flesh * w;
                 o.part = w;
                 o.distal = f.f.clamp(0.0, 1.0) * w;

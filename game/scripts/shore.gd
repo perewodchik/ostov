@@ -27,9 +27,9 @@ func _material(which: String) -> ShaderMaterial:
 
 
 func _light() -> void:
-	_sun.look_at_from_position(Vector3(-0.35, 0.78, 0.95), Vector3.ZERO)
+	_sun.look_at_from_position(Vector3(-0.75, 0.72, 0.80), Vector3.ZERO)
 	_sun.light_color = Color(1.0, 0.89, 0.74)
-	_sun.light_energy = 2.9
+	_sun.light_energy = 3.5
 	_sun.light_angular_distance = 0.55
 	_sun.shadow_enabled = true
 	_sun.directional_shadow_max_distance = 60.0
@@ -48,7 +48,7 @@ func _light() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.95
+	env.ambient_light_energy = 0.72
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_white = 6.0
 	env.tonemap_exposure = 0.95
@@ -60,7 +60,7 @@ func _light() -> void:
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.66, 0.76, 0.86)
 	env.fog_sun_scatter = 0.12
-	env.fog_density = 0.0030
+	env.fog_density = 0.0036
 	env.fog_aerial_perspective = 0.55
 	env.fog_sky_affect = 0.0
 	env.volumetric_fog_enabled = true
@@ -74,8 +74,8 @@ func _light() -> void:
 	env.glow_bloom = 0.03
 	env.glow_hdr_threshold = 1.1
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.08
-	env.adjustment_contrast = 1.03
+	env.adjustment_saturation = 1.02
+	env.adjustment_contrast = 1.05
 	var w := WorldEnvironment.new()
 	w.environment = env
 	add_child(w)

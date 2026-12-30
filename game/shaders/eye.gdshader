@@ -25,7 +25,7 @@ void fragment() {
 	vec3 col = iris * (0.45 + 0.95 * fib);
 	col = mix(col, iris * vec3(1.35, 1.15, 0.7) + 0.05, smoothstep(0.48, 0.24, rad) * 0.7);
 	col *= 1.0 - 0.80 * smoothstep(R * 0.72, R, rad);
-	float hole = pupil == 0 ? length(q) / 0.33 : pupil == 1 ? length(q / vec2(0.105, 0.56)) : length(q / vec2(0.50, 0.17));
+	float hole = pupil == 0 ? length(q) / 0.43 : pupil == 1 ? length(q / vec2(0.105, 0.56)) : length(q / vec2(0.50, 0.17));
 	col = mix(vec3(0.004), col, smoothstep(0.92, 1.06, hole));
 	vec3 white = mix(vec3(0.16, 0.10, 0.08), iris * 0.10, 0.4);
 	col = mix(col, white, smoothstep(R, R + 0.05, rad));

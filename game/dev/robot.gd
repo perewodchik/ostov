@@ -40,7 +40,7 @@ func _shots() -> void:
 	c.set_process(false)
 	main.hud.visible = "ui" in args
 	var angles := {
-		head = [1.15, 0.05, 1.7], face = [0.62, 0.02, 1.7], hero = [0.86, 0.03, 5.3],
+		head = [1.15, 0.05, 1.7], face = [0.62, 0.02, 1.7], hero = [0.92, 0.02, 4.3],
 		side = [PI * 0.5, 0.05, 6.0], front = [0.18, 0.08, 6.0], threeq = [0.95, 0.10, 6.0], back = [2.5, 0.22, 6.0],
 		top = [1.2, 1.1, 6.0], close = [0.75, 0.12, 2.7], wide = [0.9, 0.09, 10.5], low = [1.25, -0.04, 5.0], belly = [1.9, 0.02, 3.2],
 	}

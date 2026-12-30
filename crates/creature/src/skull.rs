@@ -37,6 +37,8 @@ pub struct Face {
     pub bare: f32,
     pub wet: f32,
     pub ear: f32,
+    /// Внутренность ушной раковины.
+    pub cup: f32,
     pub flesh: f32,
     pub lid: f32,
 }
@@ -169,28 +171,31 @@ impl Skull {
             return;
         }
         let mut hard = std::mem::take(&mut self.hard);
-        let n = 13;
+        let n = 11;
         for s in [1.0f32, -1.0] {
             for i in 0..n {
                 let t = i as f32 / (n - 1) as f32;
-                let a = 0.40 + 0.49 * t;
-                // клык длиннее соседей
-                let big = 0.85 + 1.35 * (-((t - 0.80) / 0.09).powi(2)).exp() - 0.30 * (1.0 - t) + 0.12 * (i % 2) as f32;
-                let len = h.teeth * 0.042 * self.l * big;
-                let r = len * 0.27 + 0.0006;
-                // ищем край губы: точку поверхности, смотрящую вниз и вбок
-                let wide = self.half_width(a, 0.0);
-                let x = s * (wide * 0.80);
-                let top = self.at(a, -0.004 - 0.030 * (1.0 - t), x);
-                hard.tube(&[top + self.u * r * 1.5, top - self.u * len * 0.5, top - self.u * len + self.f * -len * 0.18], &[r, r * 0.72, 0.0006], Vec3::X, 0.85, 1.0);
+                let a = 0.42 + 0.44 * t + 0.008 * ((i * 7 % 5) as f32 - 2.0);
+                // клыки ближе к носу, позади зубы мельчают
+                let fang = (-((t - 0.80) / 0.07).powi(2)).exp();
+                let len = h.teeth * self.l * (0.026 + 0.034 * fang + 0.006 * (i % 2) as f32) * (0.65 + 0.35 * t);
+                let r = len * 0.21 + 0.0008;
+                let x = s * self.half_width(a, -0.002) * 0.80;
+                let top = self.at(a, -0.006 - 0.030 * (1.0 - t), x);
+                hard.tube(&[top + self.u * r * 1.2, top - self.u * len * 0.45 + self.f * len * 0.05, top - self.u * len - self.f * len * 0.16], &[r, r * 0.74, 0.0005], self.f, 0.72, 1.0);
                 if h.gape > 0.12 {
-                    let b = a - 0.026;
-                    let low = turn(self.at(b, -0.052 - 0.03 * (1.0 - t), x * 0.86));
-                    let up = (turn(self.at(b, 0.1, x * 0.86)) - low).normalize();
-                    let len = len * 0.8;
-                    hard.tube(&[low - up * r * 1.5, low + up * len * 0.5, low + up * len - self.f * len * 0.15], &[r * 0.9, r * 0.65, 0.0006], Vec3::X, 0.85, 1.0);
+                    let b = a - 0.022;
+                    let low = turn(self.at(b, -0.056 - 0.03 * (1.0 - t), x * 0.84));
+                    let up = (turn(self.at(b, 0.1, x * 0.84)) - low).normalize();
+                    let len = len * 0.85;
+                    hard.tube(&[low - up * r * 1.2, low + up * len * 0.45 + self.f * len * 0.05, low + up * len - self.f * len * 0.14], &[r * 0.92, r * 0.68, 0.0005], self.f, 0.72, 1.0);
                 }
             }
+        }
+        if h.gape > 0.12 {
+            // язык лежит на нижней челюсти и приподнят к кончику
+            let p = |a: f32, b: f32| turn(self.at(a, b, 0.0));
+            hard.tube(&[p(0.24, -0.085), p(0.42, -0.062), p(0.58, -0.040), p(0.70, -0.030), p(0.77, -0.036)], &[0.050 * self.l, 0.048 * self.l, 0.040 * self.l, 0.028 * self.l, 0.004 * self.l], self.u, 0.36, 1.5);
         }
         self.hard = hard;
     }
@@ -278,6 +283,7 @@ impl Skull {
                 smooth(0.012 * self.l, 0.0, d) * smooth(0.12, 0.2, b)
             })
             .fold(0.0, f32::max);
+        let cup = self.ears.iter().map(|w| smooth(0.010 * self.l, 0.0, w[2].dist(p))).fold(0.0, f32::max) * ear;
         // внутренность пасти: поверхность между челюстями смотрит вверх или вниз
         let mut flesh = 0.0;
         if self.head.gape > 0.12 {
@@ -287,7 +293,7 @@ impl Skull {
             flesh = between * smooth(0.25, 0.32, a) * smooth(0.55, 0.25, n.x.abs());
         }
         let lips = if self.head.gape < 0.12 { smooth(0.030, 0.008, (b + 0.028 + 0.045 * (1.0 - smooth(0.25, 0.75, a))).abs()) * smooth(0.28, 0.4, a) } else { 0.0 };
-        Face { f: a, u: b, bare: nose.max(lid).max(lips * 0.9).max(flesh), wet: nose.max(lid * 0.8).max(flesh).max(lips * 0.5), ear, flesh, lid }
+        Face { f: a, u: b, bare: nose.max(lid).max(lips * 0.9).max(flesh), wet: nose.max(lid * 0.8).max(flesh).max(lips * 0.5), ear, cup, flesh, lid }
     }
 
     /// Направление шерсти: от носа назад, вокруг глаз расходится, вверх по ушам.

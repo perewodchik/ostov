@@ -17,6 +17,9 @@ void fragment() {
 		float rings = sin(t * 95.0 + n1 * 2.5) * 0.5 + 0.5;
 		c = mix(vec3(0.42, 0.36, 0.31), vec3(0.045, 0.040, 0.045), smoothstep(0.05, 0.75, t)) * (0.72 + 0.35 * n1 + 0.16 * rings * (1.0 - t));
 		rough = mix(0.58, 0.24, t);
+	} else if (kind > 1.4 && kind < 1.6) {
+		c = vec3(0.60, 0.20, 0.22) * (0.8 + 0.3 * n1);
+		rough = 0.25;
 	} else if (kind < 1.5) {
 		c = mix(vec3(0.52, 0.36, 0.20), vec3(0.88, 0.82, 0.68), smoothstep(0.0, 0.35, t)) * (0.85 + 0.2 * n1);
 		rough = 0.22;

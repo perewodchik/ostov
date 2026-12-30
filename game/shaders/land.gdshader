@@ -2,9 +2,9 @@ shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx;
 #include "noise.gdshaderinc"
 uniform float water = -0.32;
-uniform vec3 sand : source_color = vec3(0.70, 0.62, 0.49);
+uniform vec3 sand : source_color = vec3(0.60, 0.53, 0.43);
 uniform vec3 soil : source_color = vec3(0.27, 0.23, 0.17);
-uniform vec3 green : source_color = vec3(0.23, 0.34, 0.12);
+uniform vec3 green : source_color = vec3(0.17, 0.25, 0.09);
 uniform vec3 stone : source_color = vec3(0.36, 0.38, 0.41);
 uniform vec3 forest : source_color = vec3(0.13, 0.24, 0.13);
 varying vec3 world;
@@ -42,10 +42,18 @@ void fragment() {
 	vec3 turf = mix(soil, green, smoothstep(0.30, 0.62, fbm(p * 2.1) + 0.15 * small.w));
 	turf = mix(turf, vec3(0.50, 0.45, 0.24), smoothstep(0.55, 0.8, fbm(p * 5.3 + 3.0)) * 0.35) * (0.7 + 0.5 * small.w);
 	c = mix(c, turf, smoothstep(0.08, 0.55, grass + (small.w - 0.5) * 0.25));
-	// дальние склоны: лес, выше голый камень
+	// дальние склоны: кроны деревьев, осыпи, скальные выходы
+	vec3 q = p + vec3(0.0, p.y * 0.6, 0.0);
+	vec4 h0 = dnoise(q * 0.045), h1 = dnoise(q * 0.16), h2 = dnoise(q * 0.55), h3 = dnoise(q * 1.7);
 	float steep = 1.0 - normalize(up).y;
-	vec3 hill = mix(forest * (0.7 + 0.8 * fbm(p * 0.35)), stone * (0.7 + 0.6 * fbm(p * 0.12)), smoothstep(0.16, 0.34, steep + (fbm(p * 0.06) - 0.5) * 0.3 + smoothstep(18.0, 46.0, p.y) * 0.3));
-	c = mix(c, hill, far);
+	float bare_ = smoothstep(0.20, 0.42, steep + (h0.w - 0.5) * 0.35 + (h1.w - 0.5) * 0.25 + smoothstep(16.0, 44.0, p.y) * 0.30);
+	vec3 crowns = forest * (0.35 + 1.1 * h2.w * h2.w + 0.9 * h3.w * h1.w);
+	crowns = mix(crowns, green * 1.2, smoothstep(0.55, 0.75, h1.w) * 0.6);
+	float beds = vnoise(vec3(p.x * 0.05, p.y * 0.55 + h1.w * 3.0, p.z * 0.05));
+	vec3 cliff = stone * (0.45 + 0.55 * beds + 0.40 * h3.w);
+	cliff = mix(cliff, cliff * vec3(1.15, 1.0, 0.82), h0.w);
+	c = mix(c, mix(crowns, cliff, bare_), far);
+	slope = mix(slope, h0.xyz * 0.25 + h1.xyz * 0.34 + h2.xyz * mix(0.55, 0.28, bare_) + h3.xyz * mix(0.45, 0.22, bare_), far);
 	// мокрый песок у кромки
 	float wet = smoothstep(0.10, -0.02, p.y - water + (fbm(p * 1.7) - 0.5) * 0.09);
 	c *= mix(1.0, 0.50, wet);
@@ -58,7 +66,7 @@ void fragment() {
 		rough = 0.8;
 	}
 	ALBEDO = c;
-	vec3 n = normalize(up - (slope - dot(slope, up) * up) * (1.0 - far * 0.7));
+	vec3 n = normalize(up - (slope - dot(slope, up) * up));
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 	ROUGHNESS = rough;
 	SPECULAR = mix(0.25, 0.5, wet);
