@@ -67,8 +67,8 @@ func _ready() -> void:
 		n.robot = self
 		n.args = args
 		add_child(n)
-	elif "plant" in args or "storm" in args or "cost" in args or "count" in args or "round" in args or "wall" in args or "studio" in args or "looks" in args:
-		var n: Node = load("res://dev/%s.gd" % ("plant" if "plant" in args else "storm" if "storm" in args else "cost" if "cost" in args or "count" in args else "round" if "round" in args else "wall" if "wall" in args else "studio" if "studio" in args else "looks")).new()
+	elif "plant" in args or "storm" in args or "cost" in args or "count" in args or "round" in args or "wall" in args or "studio" in args or "looks" in args or "fists" in args:
+		var n: Node = load("res://dev/%s.gd" % ("plant" if "plant" in args else "storm" if "storm" in args else "cost" if "cost" in args or "count" in args else "round" if "round" in args else "wall" if "wall" in args else "studio" if "studio" in args else "fists" if "fists" in args else "looks")).new()
 		n.main = main
 		n.args = args
 		add_child(n)

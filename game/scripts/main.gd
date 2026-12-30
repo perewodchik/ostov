@@ -11,6 +11,7 @@ var views := {} # камень -> CreatureView
 var mine: CreatureView
 var walk := Walk.new()
 var meter := Meter.new()
+var strikes := Strikes.new()
 var far := {} # камень -> FarWalk
 var sounds := Sounds.new()
 
@@ -37,6 +38,8 @@ func _ready() -> void:
 			all.append(f.hull)
 		return all
 	add_child(walk)
+	strikes.main = self
+	add_child(strikes)
 	hud.walk_wanted.connect(go)
 	meter.still = not OS.get_cmdline_user_args().is_empty()
 	meter.picked.connect(func(level: int) -> void:
@@ -55,8 +58,13 @@ func _ready() -> void:
 			if slot not in far:
 				far[slot] = FarWalk.new()
 				far[slot].view = views[slot]
+				far[slot].due.connect(strikes.far_event)
 				add_child(far[slot])
 			far[slot].take(m))
+	net.strike_came.connect(func(slot: int, m: Dictionary) -> void:
+		if slot in far:
+			m.who = slot
+			far[slot].later(m))
 	net.player_gone.connect(func(slot: int) -> void:
 		if views.get(slot) and views[slot] != mine:
 			_forget(slot))
@@ -70,18 +78,15 @@ func _ready() -> void:
 			add_child(robot)
 
 
-## Пыль и вода от ударов и столкновений. Удар лежит в своей ветке, поэтому его может ещё не быть.
+## Пыль и вода от ударов и столкновений. Брызги от удара по воде рисуются здесь, остальное добавляет сам удар.
 func _kick_up() -> void:
 	walk.bumped.connect(func(at: Vector3, speed: float, what: int) -> void:
 		if what == 0:
 			shore.traces.hit(at, Vector3.ZERO, clampf(speed / 9.0, 0.0, 1.0), 2))
-	var strikes: Variant = get("strikes")
-	if strikes is Object and strikes.has_signal("landed"):
-		strikes.landed.connect(func(_who: Variant, at: Vector3, way: Vector3, power: float, what: int) -> void:
-			# порядок из docs/07-strike.md: тело, камень, дерево, куст, песок, вода
-			var sort: int = {1: 2, 4: 0, 5: 1}.get(what, -1)
-			if sort >= 0:
-				shore.traces.hit(at, way, power, sort))
+	strikes.landed.connect(func(_who: CreatureView, at: Vector3, way: Vector3, power: float, what: int) -> void:
+		var sort: int = {Strikes.STONE: 2, Strikes.SAND: 0, Strikes.WATER: 1}.get(what, -1)
+		if sort >= 0:
+			shore.traces.hit(at, way, power, sort))
 
 
 func _view(slot: int) -> CreatureView:
@@ -164,6 +169,8 @@ func _input(e: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif walk.on and e is InputEventMouseMotion:
 		camera.turn(e.relative)
+	elif walk.on and e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
+		strikes.press(e.pressed)
 	elif walk.on and e is InputEventMouseButton and e.pressed and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		camera.dist = clampf(camera.dist * (0.9 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 1.11), 1.6, 12.0)
 

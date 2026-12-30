@@ -155,11 +155,8 @@ func _live(dt: float) -> void:
 		_blink = 1.0
 	_blink = move_toward(_blink, 0.0, dt * 5.5)
 	_mats.eye.set_shader_parameter("blink", sin(_blink * PI))
-	var e := body.eyes(_look)
-	if _eyes.multimesh.instance_count != e.size() / 16:
-		_eyes.multimesh.instance_count = e.size() / 16
-	if e:
-		_eyes.multimesh.buffer = e
+	if not _walks:
+		_see()
 
 	_pop += dt
 	_much = move_toward(_much, 1.0 if hot >= 0 else 0.0, dt * 7.0)
@@ -168,6 +165,15 @@ func _live(dt: float) -> void:
 		_mats[part].set_shader_parameter("hot_much", _much)
 		if hot >= 0:
 			_mats[part].set_shader_parameter("hot", float(body.tag_of(hot)))
+
+
+## Глаза встают на череп. Только после того, как поставлены кости: иначе на рывке они отстают на кадр и висят в воздухе.
+func _see() -> void:
+	var e := body.eyes(_look)
+	if _eyes.multimesh.instance_count != e.size() / 16:
+		_eyes.multimesh.instance_count = e.size() / 16
+	if e:
+		_eyes.multimesh.buffer = e
 
 
 ## Бежит: место, поворот и скорость решает тот, кто его ведёт, а лапы сами находят землю.
@@ -179,6 +185,7 @@ func stride(dt: float, at: Vector3, yaw: float, vel: Vector3, air: bool) -> void
 	for p in body.probes(at, yaw, vel):
 		ground.append(_ground(p, at.y))
 	body.stride(dt, at, yaw, vel, air, ground, _skeletons)
+	_see()
 	_way = Vector3(vel.x, 0, vel.z)
 	_brisk = clampf(_way.length() / maxf(body.paces().z, 0.1), 0.0, 1.0)
 	_fall = maxf(_fall * 0.9, -vel.y) if air else _fall
@@ -262,6 +269,12 @@ static func _blot() -> GradientTexture2D:
 ## Сколько кусков такого вида сейчас показано.
 func count(kind: int) -> int:
 	return _layers[0].parts.filter(func(n: MeshInstance3D) -> bool: return n.get_meta("kind", -1) == kind).size()
+
+
+## Зажмурился от удара.
+func wince() -> void:
+	_blink = 1.0
+	_blink_in = randf_range(1.5, 4.0)
 
 
 ## Волна по коже от места, куда прилепили.

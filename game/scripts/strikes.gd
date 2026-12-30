@@ -1,0 +1,314 @@
+class_name Strikes
+extends Node3D
+# Удар на берегу: левая кнопка мыши, X на геймпаде. Держишь кнопку, зверь бьёт подряд.
+# Движение рук считает crates/motion/src/strike.rs, здесь решается, когда бить, куда и во что попал.
+# В соседа попадает тот, кто бил: он видел, как рука дошла. Остальным об этом говорит сеть.
+
+## Рука пошла вперёд. `how`: 0 рука, 1 обе руки сверху, 2 голова.
+signal swung(view: CreatureView, at: Vector3, power: float, how: int)
+## Попал. `way`: куда шёл удар.
+signal landed(view: CreatureView, at: Vector3, way: Vector3, power: float, what: int)
+
+enum { BODY, STONE, TREE, BUSH, SAND, WATER }
+
+const SOLID := 1 | 4 | 8
+
+var main: Node3D
+var last := [] # куда бил в прошлый раз, для проверок
+var _held := false
+var _pad := false
+var _want := 0.0 # щелчок помнится, пока не кончился прошлый удар
+var _wait := 0.0
+var _rest := 9.0
+var _count := 0
+var _live := {} # кто бьёт прямо сейчас -> что уже задел
+var _late: Array[Dictionary] = [] # попадания, до которых рука соседа на моём экране ещё не дошла
+var _bushes := {} # клетка 2 на 2 м -> [место и размер]
+
+
+func _ready() -> void:
+	for kind in [1, 3]:
+		var b := Land.plant(kind)
+		for k in range(0, b.size(), 16):
+			var c := Vector2i(floori(b[k + 3] * 0.5), floori(b[k + 11] * 0.5))
+			if c not in _bushes:
+				_bushes[c] = []
+			_bushes[c].append(Vector4(b[k + 3], b[k + 7], b[k + 11], b[k + 13] * (0.75 if kind == 3 else 0.35)))
+
+
+func press(on: bool) -> void:
+	_held = on
+	if on:
+		_want = 0.30
+
+
+## Окно ушло из-под рук: отпущенную там кнопку игра уже не увидит.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		press(false)
+		_want = 0.0
+
+
+func _process(dt: float) -> void:
+	dt = minf(dt, 0.05)
+	var walk: Walk = main.walk
+	_want -= dt
+	_wait -= dt
+	_rest += dt
+	if walk.on:
+		var x := Input.is_joy_button_pressed(0, JOY_BUTTON_X)
+		if x != _pad:
+			_pad = x
+			press(x)
+		if (_held or _want > 0.0) and _wait <= 0.0:
+			_strike()
+	else:
+		_held = false
+		_want = 0.0
+	if _wait < -0.05:
+		walk.face = NAN
+	for v: Variant in _live.keys(): # сосед мог уйти посреди удара, поэтому без типа
+		if not is_instance_valid(v) or v.body.blow() < 0:
+			_live.erase(v)
+		else:
+			_follow(v, _live[v], dt)
+	for m: Dictionary in _late.duplicate():
+		m.wait -= dt
+		var v: CreatureView = main.views.get(m.who)
+		if v == null or m.wait <= 0.0 or v not in _live or _live[v].seen:
+			_late.erase(m)
+			_far_hit(m)
+
+
+## Куда бить: в соседа перед носом, а если его нет, туда, куда смотрит камера.
+func _strike() -> void:
+	var walk: Walk = main.walk
+	var body: Sculptor = main.mine.body
+	var size := body.frame()
+	_count = 0 if _rest > 1.4 else (_count + 1) % 252
+	_rest = 0.0
+	var ahead: float = main.camera.yaw + PI
+	# камера заглянула зверю в морду: бьёт туда, куда смотрит сам
+	if absf(angle_difference(walk.yaw, ahead)) > 1.9:
+		ahead = walk.yaw
+	# камера смотрит круто вниз или вверх: бьёт по тому, что под ногами или над головой
+	var up := 0.2 if main.camera.pitch > 0.45 else size.z * 1.25 if main.camera.pitch < 0.0 else NAN
+	var gap := 9.0
+	var best := 1.0
+	for f: FarWalk in main.far.values():
+		if f.home:
+			continue
+		var to: Vector3 = f.view.position - walk.position
+		var far := Vector2(to.x, to.z).length()
+		var thick: float = f.view.body.frame().x
+		var off := absf(angle_difference(ahead, atan2(to.x, to.z)))
+		if off > best or far > body.reach_out(NAN) + f.view.box().size.length() * 0.5 + 1.3:
+			continue
+		var spot := _spot(f.view, atan2(to.x, to.z), far)
+		if spot.y < 1.3:
+			best = off
+			gap = spot.y
+			ahead = atan2(to.x, to.z)
+			up = spot.x
+	var side := angle_difference(walk.yaw, ahead)
+	# стоя поворачивается к цели всем телом и делает короткий шаг, на бегу доводит рукой
+	if walk.speed < 0.35 * body.paces().y:
+		walk.face = ahead
+		side -= clampf(side, -0.6, 0.6)
+		# столько не хватает руке: зверь срывается с места ровно на это расстояние
+		var step := clampf(gap + 0.24, 0.0, 0.9) if gap < 9.0 else 0.04 * size.y
+		walk.speed = maxf(walk.speed, sqrt(32.0 * step))
+	else:
+		walk.face = NAN
+	var aim := Vector2(clampf(side, -1.1, 1.1), up)
+	last = [aim, gap]
+	_want = 0.0
+	_wait = begin(main.mine, _count, aim)
+	main.net.blow(_count, aim)
+
+
+## Куда в соседа проще попасть: на какой высоте и сколько до этого места не хватает руке.
+func _spot(foe: CreatureView, yaw: float, far: float) -> Vector2:
+	var into: Transform3D = foe.global_transform.affine_inverse()
+	var from: Vector3 = main.walk.position
+	var way := Vector3(sin(yaw), 0, cos(yaw))
+	var body: Sculptor = main.mine.body
+	var middle: float = foe.position.y - from.y + foe.body.frame().z * 0.75
+	var best := Vector2(NAN, 9.0)
+	var worth := 9.0
+	for i in 11:
+		var y := 0.25 + 0.22 * i
+		var d := 0.0
+		for k in 14:
+			var near: float = foe.body.touch(into * (from + way * d + Vector3.UP * y)).w
+			if near < 0.04 or d > far + 1.0:
+				break
+			d += near
+		if d > far + 1.0:
+			continue
+		# при прочих равных бьёт в середину, а не по ногам
+		var gap := d - body.reach_out(y)
+		var cost := maxf(gap, 0.0) + 0.25 * absf(y - middle)
+		if cost < worth:
+			worth = cost
+			best = Vector2(y, gap)
+	return best
+
+
+## Зверь начинает удар: свой или соседский.
+func begin(v: CreatureView, n: int, aim: Vector2) -> float:
+	_live[v] = {seen = false, touched = {}, wet = false, sand = false}
+	return v.body.hit_out(n, aim)
+
+
+func _follow(v: CreatureView, e: Dictionary, dt: float) -> void:
+	var c := v.body.cuts()
+	if c.is_empty():
+		return
+	var power := v.body.punch()
+	var mine: bool = v == main.mine
+	if not e.seen:
+		e.seen = true
+		swung.emit(v, Vector3(c[7], c[8], c[9]), power, v.body.blow())
+	for k in range(0, c.size(), 12):
+		var limb := int(c[k])
+		if limb in e.touched:
+			continue
+		var root := Vector3(c[k + 1], c[k + 2], c[k + 3])
+		var from := Vector3(c[k + 4], c[k + 5], c[k + 6])
+		var to := Vector3(c[k + 7], c[k + 8], c[k + 9])
+		var r := c[k + 10]
+		var way := (to - from).normalized()
+		if mine and _players(v, e, limb, from, to, r, way, power, dt):
+			continue
+		_things(v, e, limb, root, to, r, way, power, c[k + 11] > 0.5)
+
+
+func _players(v: CreatureView, e: Dictionary, limb: int, from: Vector3, to: Vector3, r: float, way: Vector3, power: float, dt: float) -> bool:
+	# большой зверь не обязан попадать с точностью до пальца
+	var slack: float = 0.03 + 0.04 * v.body.frame().z
+	for slot: int in main.views:
+		var o: CreatureView = main.views[slot]
+		if o == v or o.position.distance_to(to) > o.box().size.length() + 0.5:
+			continue
+		var into := o.global_transform.affine_inverse()
+		for i in 6:
+			var f := (i + 1) / 6.0
+			var p := from.lerp(to, f)
+			var t := o.body.touch(into * p)
+			if t.w > r + slack:
+				continue
+			e.touched[limb] = 1
+			var at := p - o.global_basis * Vector3(t.x, t.y, t.z) * t.w
+			power = minf(power * (1.0 + 0.4 * main.walk.speed / main.walk.view.body.paces().z), 1.0)
+			v.body.bounce(limb, (1.0 - f) * dt, 0.04 + 0.05 * power)
+			if slot + 100 not in e.touched:
+				# вторая рука того же удара уже ничего не добавляет
+				e.touched[slot + 100] = 1
+				var out := o.position - v.position
+				var push := (Vector3(out.x, 0, out.z).normalized() * 0.8 + Vector3(way.x, 0, way.z) * 0.45).normalized()
+				var lift: float = [0.22, 0.10, 0.34][v.body.blow()] + 0.15 * power
+				push = (push + Vector3.UP * lift) * (1.4 + 4.6 * power)
+				if not (slot in main.far and main.far[slot].home):
+					main.net.hit(slot, at, push, power)
+				feel(o, at, push, power)
+			landed.emit(v, at, way, power, BODY)
+			main.camera.bump(2.0 + 5.0 * power)
+			return true
+	return false
+
+
+## Камни, стволы, кусты, песок и вода. Они у всех одинаковые, поэтому каждый считает их сам.
+func _things(v: CreatureView, e: Dictionary, limb: int, root: Vector3, to: Vector3, r: float, way: Vector3, power: float, low: bool) -> void:
+	var traces: Traces = main.shore.traces
+	var arm := to - root
+	var q := PhysicsRayQueryParameters3D.create(root, to + arm.normalized() * r * 0.5, SOLID)
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	var slam: bool = v.body.blow() == 1
+	if hit:
+		var p: Vector3 = hit.position
+		var ground: bool = hit.normal.y > 0.6 and absf(p.y - Land.height(p.x, p.z)) < 0.06 and not hit.collider is RigidBody3D
+		if not ground:
+			e.touched[limb] = 1
+			v.body.bounce(limb, 0.0, 0.03 + 0.04 * power)
+			var wood: bool = hit.collider is CollisionObject3D and hit.collider.collision_layer & 8 != 0
+			if hit.collider is RigidBody3D:
+				hit.collider.apply_impulse((way + Vector3.UP * 0.3) * power * 60.0, p - hit.collider.global_position)
+			traces.burst(p, hit.normal, 5 + int(9 * power), r, Color(0.34, 0.27, 0.20, 0.5) if wood else Color(0.62, 0.60, 0.56, 0.6))
+			if wood:
+				main.shore.shake(p, power)
+			landed.emit(v, p, way, power, TREE if wood else STONE)
+			if v == main.mine:
+				main.camera.bump(1.5 + 3.5 * power)
+			return
+	var land := Land.height(to.x, to.z)
+	if to.y - r < Land.water() and land < Land.water() - 0.04:
+		if not e.wet:
+			e.wet = true
+			landed.emit(v, Vector3(to.x, Land.water(), to.z), way, power, WATER)
+	elif low and slam:
+		e.touched[limb] = 1
+		v.body.bounce(limb, 0.0, 0.03 + 0.05 * power)
+		if not e.sand:
+			e.sand = true
+			var p := Vector3(to.x, land, to.z)
+			var sand := 1.0 - Land.grass(p.x, p.z)
+			traces.burst(p, Vector3.UP, 8 + int(18 * power), maxf(r, 0.08), Color(0.60, 0.50, 0.37, 0.25 + 0.45 * sand))
+			main.shore.shake(p, 0.5 * power)
+			landed.emit(v, p, way, power, SAND)
+			if v == main.mine:
+				main.camera.bump(2.0 + 5.0 * power)
+	if "bush" not in e:
+		var c := Vector2i(floori(to.x * 0.5), floori(to.z * 0.5))
+		for i in 9:
+			for b: Vector4 in _bushes.get(c + Vector2i(i % 3 - 1, i / 3 - 1), []):
+				if Vector2(b.x - to.x, b.z - to.z).length() < b.w * 0.8 + r and to.y < b.y + b.w * 1.2:
+					e.bush = true
+					var p := Vector3(b.x, b.y + b.w * 0.6, b.z)
+					main.shore.shake(Vector3(to.x, b.y, to.z), 0.4 + 0.6 * power)
+					traces.leaves(p, way, 4 + int(8 * power), b.w)
+					landed.emit(v, p, way, power, BUSH)
+					return
+
+
+## Зверь получил удар: качнулся, зажмурился, а если это мой, то и отлетел.
+func feel(v: CreatureView, at: Vector3, push: Vector3, power: float) -> void:
+	v.body.jolt(v.global_basis.inverse() * push, power)
+	v.wince()
+	var h := v.body.hide()
+	main.shore.traces.burst(at, push.normalized(), 6 + int(8 * power), 0.13, Color((h.back as Color).lerp(Color(0.72, 0.64, 0.52), 0.6), 0.6))
+	if v == main.mine and main.walk.on:
+		main.walk.shove(push)
+		main.camera.bump(2.5 + 5.0 * power)
+
+
+## Сосед ударил или попал, и это уже видно у меня на экране.
+func far_event(m: Dictionary) -> void:
+	var v: CreatureView = main.views.get(m.who)
+	if v == null or v == main.mine:
+		return
+	if m.kind == "blow":
+		begin(v, m.n, m.aim)
+		return
+	# удар мог задержаться в пути и начаться у меня позже: попадание ждёт руку, но недолго
+	if v in _live and not _live[v].seen:
+		m.wait = 0.30
+		_late.append(m)
+	else:
+		_far_hit(m)
+
+
+func _far_hit(m: Dictionary) -> void:
+	var v: CreatureView = main.views.get(m.who)
+	var o: CreatureView = main.views.get(m.whom)
+	if v == null or o == null:
+		return
+	# рука соседа останавливается там же, где у него
+	var c := v.body.cuts()
+	for k in range(0, c.size(), 12):
+		if Vector3(c[k + 7], c[k + 8], c[k + 9]).distance_to(m.at) < 0.9:
+			v.body.bounce(int(c[k]), 0.0, 0.04 + 0.05 * m.power)
+			if v in _live:
+				_live[v].touched[int(c[k])] = 1
+	feel(o, m.at, m.push, m.power)
+	landed.emit(v, m.at, (m.push as Vector3).normalized(), m.power, BODY)

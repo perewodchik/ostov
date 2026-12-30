@@ -11,6 +11,8 @@ var _shafts := MeshInstance3D.new()
 ## Подробное вблизи и простое вдали: [узел вблизи, узел вдали, узел для тени, граница, докуда тень].
 var _pairs: Array[Array] = []
 var _level := 2
+var _green: Array[ShaderMaterial] = []
+var _knocks: Array[Vector4] = []
 
 
 static func place(slot: int) -> Vector3:
@@ -200,6 +202,26 @@ func _water() -> void:
 	add_child(s)
 
 
+## Растения рядом с местом удара качнулись.
+func shake(at: Vector3, force: float) -> void:
+	_knocks.push_front(Vector4(at.x, at.z, 0.0, force))
+	if _knocks.size() > 4:
+		_knocks.pop_back()
+
+
+func _process(dt: float) -> void:
+	if _knocks.is_empty():
+		return
+	for i in _knocks.size():
+		_knocks[i].z += dt
+	_knocks = _knocks.filter(func(k: Vector4) -> bool: return k.z < 2.6)
+	var all := PackedVector4Array(_knocks)
+	all.resize(4)
+	for m in _green:
+		m.set_shader_parameter("knocks", _knocks.size())
+		m.set_shader_parameter("knock", all)
+
+
 func _solid(arrays: Array, material: Material) -> Node3D:
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
@@ -276,6 +298,7 @@ func _plants() -> void:
 		var near := _mesh(Land.plant_mesh(i, false))
 		var far := _mesh(Land.plant_mesh(i, true))
 		var m := _material("plant")
+		_green.append(m)
 		if i == 1:
 			m.set_shader_parameter("light", Color(0.41, 0.48, 0.20))
 		elif i >= 3:

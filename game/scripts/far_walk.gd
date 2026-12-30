@@ -5,6 +5,9 @@ extends AnimatableBody3D
 
 const LATE := 0.11
 
+## Дошла очередь показать его удар: он виден с той же задержкой, что и бег.
+signal due(m: Dictionary)
+
 var view: CreatureView
 ## Стоит ли он сейчас у себя на столе редактора.
 var home := true
@@ -12,6 +15,7 @@ var home := true
 var air := false
 var pace := 0.0
 var _path: Array[Dictionary] = []
+var _events: Array[Dictionary] = []
 var _clock := INF # насколько наши часы впереди его, с учётом дороги
 ## Его твёрдое тело: в него упирается мой зверь, и в него же метит удар.
 var hull := Hull.new()
@@ -37,6 +41,11 @@ func take(m: Dictionary) -> void:
 	_path.append({t = t, at = m.at, yaw = m.yaw, vel = m.vel, how = m.how})
 	if _path.size() > 40:
 		_path.pop_front()
+
+
+func later(m: Dictionary) -> void:
+	if _events.size() < 16:
+		_events.append(m)
 
 
 ## Где он был в миг `t` своих часов.
@@ -69,6 +78,7 @@ func _process(dt: float) -> void:
 	air = s.how == 2
 	pace = Vector2(s.vel.x, s.vel.z).length()
 	if home:
+		_events.clear()
 		view.at_home()
 	else:
 		view.stride(minf(dt, 0.05), s.at + hull.calm(dt), s.yaw, s.vel, s.how == 2)
@@ -80,6 +90,8 @@ func _process(dt: float) -> void:
 	global_position = view.position
 	rotation.y = view.rotation.y
 	_wear()
+	while _events and now() - _clock - LATE >= _events[0].ms / 1000.0:
+		due.emit(_events.pop_front())
 
 
 ## Те же капсулы для лучей и ударов.
