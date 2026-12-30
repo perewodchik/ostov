@@ -122,7 +122,8 @@ func _process(dt: float) -> void:
 	speed = move_toward(speed, top, (13.0 * heft.x if top > speed else 16.0 * lerpf(heft.x, 1.0, 0.4)) * grip * dt * clampf(pace.y / 4.0, 0.7, 1.6))
 	var limit := lerpf(5.5, 2.7, clampf(speed / pace.z, 0.0, 1.0)) * heft.y
 	_spin = lerpf(_spin, clampf(off * 6.0, -limit, limit) * grip, 1.0 - exp(-dt * 11.0))
-	yaw = wrapf(yaw + _spin * dt, -PI, PI)
+	var turn := _spin * dt
+	yaw = wrapf(yaw + turn, -PI, PI)
 
 	var space := w.w > 0.5
 	_want_jump = 0.14 if space and not _was_space else _want_jump - dt
@@ -151,11 +152,11 @@ func _process(dt: float) -> void:
 		floor_snap_length = 0.35
 	var falling := velocity.y
 	hull.at = position
-	hull.yaw = yaw
+	hull.yaw = yaw - turn
 	hull.vel = velocity
-	var go := hull.slide(get_world_3d().direct_space_state, velocity * dt, dt, others.call())
+	var go := hull.slide(get_world_3d().direct_space_state, velocity * dt, turn, dt, others.call())
 	velocity = Vector3(go[0].x / dt, falling, go[0].z / dt)
-	yaw = wrapf(yaw + go[1], -PI, PI)
+	yaw = wrapf(hull.yaw + go[1], -PI, PI)
 	_knock(dt)
 	move_and_slide()
 	if position.y < Land.height(position.x, position.z) - 1.5:

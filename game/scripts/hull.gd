@@ -47,8 +47,8 @@ func shape(body: Sculptor) -> void:
 		bones.append([a, b, c[i + 6]])
 
 
-## Куда зверь на самом деле уйдёт за кадр, если хочет пройти `way`. Отдаёт путь и доворот.
-func slide(space: PhysicsDirectSpaceState3D, way: Vector3, dt: float, others: Array[Hull]) -> Array:
+## Куда зверь на самом деле уйдёт за кадр, если хочет пройти `way` и повернуться на `spin`. Отдаёт путь и поворот.
+func slide(space: PhysicsDirectSpaceState3D, way: Vector3, spin: float, dt: float, others: Array[Hull]) -> Array:
 	hits.clear()
 	var flat := Vector3(way.x, 0, way.z)
 	var up := Vector3(0, way.y, 0)
@@ -60,18 +60,21 @@ func slide(space: PhysicsDirectSpaceState3D, way: Vector3, dt: float, others: Ar
 		if o.bones and Vector2(o.at.x - at.x, o.at.z - at.z).length() < reach + o.reach + flat.length() + 0.1:
 			near.append(o)
 	if not solid and near.is_empty():
-		return [way, 0.0]
+		return [way, spin]
 	# за один шажок тело не проходит больше трети своей толщины: так ничего не проскочит насквозь
 	var thin := 1.0
 	for b: Array in bones:
 		thin = minf(thin, b[2])
-	var steps := clampi(ceili(flat.length() / (thin * 0.7)), 1, 12)
+	var sweep := flat.length() + absf(spin) * reach
+	var steps := clampi(ceili(sweep / (thin * 0.7)), 1, 12)
 	var gone := Vector3.ZERO
 	var turned := 0.0
+	var most := 4.0 * dt
 	# чем длиннее зверь, тем охотнее он доворачивает, а не отъезжает
 	var arm2 := maxf(reach * reach * 0.30, 0.04)
 	for s in steps:
 		gone += (flat + up) / steps
+		turned += spin / steps
 		for again in (3 if s < steps - 1 else 6):
 			var free := true
 			var turn := Basis(Vector3.UP, yaw + turned)
@@ -87,16 +90,16 @@ func slide(space: PhysicsDirectSpaceState3D, way: Vector3, dt: float, others: Ar
 						var lever := r.z * n.x - r.x * n.z
 						var much: float = c.deep / (1.0 + lever * lever / arm2)
 						# быстрее зверя не раскрутить: чего не дал поворот, то добирает сдвиг
-						var spin := much * lever / arm2
-						var able := clampf(turned + spin, -4.0 * dt, 4.0 * dt) - turned
+						var twist := much * lever / arm2
+						var able := clampf(turned + twist, minf(spin, 0.0) - most, maxf(spin, 0.0) + most) - turned
 						turned += able
-						gone += n * (much + (spin - able) * lever)
+						gone += n * (much + (twist - able) * lever)
 						hits.append({at = c.point, normal = n, deep = c.deep, speed = -way.dot(n) / maxf(dt, 0.001), what = 1 if c.tree else 0})
 			if free:
 				break
 	# выталкивает живо, но не выстреливает
 	var back := Vector3(gone.x - flat.x, 0, gone.z - flat.z)
-	gone = Vector3(flat.x, gone.y, flat.z) + back.limit_length(flat.length() + 3.0 * dt)
+	gone = Vector3(flat.x, gone.y, flat.z) + back.limit_length(sweep + 3.0 * dt)
 	for o in near:
 		gone += _shoulder(o, gone, turned, way, dt)
 	return [gone, turned]

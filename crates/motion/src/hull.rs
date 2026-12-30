@@ -60,6 +60,24 @@ fn columns(r: &Rest, hip: f32) -> Vec<(Vec3, Vec3, f32)> {
     }).collect()
 }
 
+/// Руки от плеча почти до кисти. Прижатая к середине пара это одна капсула, растопыренная рука своя.
+fn arms(r: &Rest) -> Vec<(Vec3, Vec3, f32)> {
+    let mut out: Vec<(Vec3, Vec3, f32)> = vec![];
+    for l in r.limbs.iter().filter(|l| !l.stand && l.host.is_none()) {
+        let hand = l.hip.lerp(l.ankle, 0.9);
+        let wide = hand.x.abs().max(l.hip.x.abs());
+        let all = if wide < 0.30 {
+            (l.hip.with_x(0.0), hand.with_x(0.0), (hand.x.abs() + 0.04).max(0.08))
+        } else {
+            (l.hip, hand, (l.thick * 0.7).clamp(0.06, 0.25))
+        };
+        if out.len() < 4 && !out.iter().any(|o| o.1.distance(all.1) < 0.12) {
+            out.push(all);
+        }
+    }
+    out
+}
+
 impl Walker {
     /// Капсулы в осях зверя с нынешним наклоном тела: начало, конец, радиус. Поворот головы не в счёт: взглядом дерево не толкают.
     pub fn hull(&self) -> Vec<(Vec3, Vec3, f32)> {
@@ -82,6 +100,7 @@ impl Walker {
         if self.now.fall < 0.5 {
             out.extend(columns(r, self.hip_height()));
         }
+        out.extend(arms(r).into_iter().map(|(a, b, w)| (pose(a, w), pose(b, w), w)));
         out
     }
 }
