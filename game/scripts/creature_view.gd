@@ -30,6 +30,10 @@ var hot := -1
 
 ## Место, где он стоит на столе редактора.
 var home := Vector3.ZERO
+## Деталь в руке: туловище держится на одной высоте.
+var pinned := false
+var _pin := NAN
+var _sag := 0.0
 
 var _walks := false
 var _shades: Array[Decal] = []
@@ -147,6 +151,7 @@ func _live(dt: float) -> void:
 	body.look_at(_look)
 	if not _walks:
 		body.idle(dt, calm, _skeletons)
+		_stay(dt)
 		_shade(false)
 
 	_blink_in -= dt
@@ -167,6 +172,24 @@ func _live(dt: float) -> void:
 			_mats[part].set_shader_parameter("hot", float(body.tag_of(hot)))
 
 
+## Пока деталь в руке, туловище не уходит из-под мыши. Первая нога подняла бы лежачее тело на всю свою длину,
+## мышь оказалась бы мимо, нога отлипла бы, тело упало бы обратно, и так каждый кадр.
+## Поэтому тело стоит на месте, пол под ним опускается, а отпустил, и зверь плавно встаёт.
+func _stay(dt: float) -> void:
+	if not pinned: _pin = NAN
+	if not pinned and _sag == 0.0:
+		return
+	var n := body.nodes()
+	var mid: float = n[n.size() / 2].y
+	if pinned:
+		if is_nan(_pin): _pin = mid + _sag
+		_sag = _pin - mid
+	else:
+		_sag *= exp(-dt * 7.0)
+		if absf(_sag) < 0.001: _sag = 0.0
+	position.y = home.y + _sag
+
+
 ## Глаза встают на череп. Только после того, как поставлены кости: иначе на рывке они отстают на кадр и висят в воздухе.
 func _see() -> void:
 	var e := body.eyes(_look)
@@ -179,6 +202,7 @@ func _see() -> void:
 ## Бежит: место, поворот и скорость решает тот, кто его ведёт, а лапы сами находят землю.
 func stride(dt: float, at: Vector3, yaw: float, vel: Vector3, air: bool) -> void:
 	_walks = true
+	_sag = 0.0
 	position = at
 	rotation = Vector3(0, yaw, 0)
 	var ground := PackedFloat32Array()
@@ -197,6 +221,7 @@ func stride(dt: float, at: Vector3, yaw: float, vel: Vector3, air: bool) -> void
 
 
 func at_home() -> void:
+	_sag = 0.0
 	if _walks or position != home:
 		_walks = false
 		position = home

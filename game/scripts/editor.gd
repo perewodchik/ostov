@@ -78,7 +78,7 @@ func look_whole(beside := false) -> void:
 	var high := box.position.y + box.size.y
 	centre = BESIDE if beside else WHOLE
 	_fit = _whole(box)
-	camera.frame(view.position + Vector3(0, high * 0.5, box.get_center().z), _fit)
+	camera.frame(view.home + Vector3(0, high * 0.5, box.get_center().z), _fit)
 
 
 ## Прилепили ноги, и зверь встал вдвое выше: камера, которая показывала его целиком, отходит сама.
@@ -138,7 +138,7 @@ func look_for(drawer: int) -> void:
 			at = Vector3(0, n[last].y, n[last].z).lerp(Vector3(0, n[last - 3].y, n[last - 3].z), 0.5)
 			r = minf(maxf(long * 0.24, maxf(high * 0.28, 0.30)), r)
 	if r < high * 0.55 and drawer not in [4, 5, 6]: low = r * (0.42 if drawer != 7 else 0.25) # само место ниже середины, ближе к деталям
-	camera.frame(view.position + at + Vector3(0, low, 0), r)
+	camera.frame(view.home + at + Vector3(0, low, 0), r)
 
 
 func body() -> Sculptor:
@@ -599,7 +599,7 @@ func _roll(steps: float, flat: bool) -> void:
 		var on := "part" if _hit.get("part", -1) >= 0 or _grip in ["tip", "ring"] else _grip if _grip.begins_with("joint") else "body" if _hit or _grip else ""
 		if on == "":
 			_fit = -1.0
-			camera.zoom(steps, view.global_transform * _on_plane(camera.home - view.position, -(_ray(_mouse)[1] as Vector3)))
+			camera.zoom(steps, view.global_transform * _on_plane(camera.home - view.home, -(_ray(_mouse)[1] as Vector3)))
 			return
 		if on == "part" and _hit.get("part", -1) >= 0:
 			select(_hit.part, _hit.flip)
@@ -653,6 +653,7 @@ func _process(dt: float) -> void:
 		if _handles.is_empty():
 			select(-1)
 	# живая реакция: следит за мышью и за тем, что ему лепят
+	view.pinned = mode in [CARRY, END]
 	view.calm = busy() or _grip != "" or _wheel_quiet > 0.0 or not _hit.is_empty()
 	_glance -= dt
 	if _glance > 0.0:

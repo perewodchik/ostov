@@ -141,7 +141,7 @@ func go(on: bool) -> void:
 	mine.gaze = null
 	mine.calm = false
 	if on:
-		walk.start(mine.position, 0.0)
+		walk.start(mine.home, 0.0)
 		camera.start_chase(mine.body.frame(), 0.0, -mine.box().position.z)
 	else:
 		walk.on = false

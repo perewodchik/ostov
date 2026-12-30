@@ -583,6 +583,7 @@ func _hands() -> void:
 		await _paint_test()
 	if args.hands in ["1", "d"]:
 		await _names_test()
+		await _first_leg_test()
 	expect(_same(), "описание переживает пересылку")
 	print("ИТОГ: ", "всё верно" if bad == 0 else "ошибок %d" % bad)
 	get_tree().quit(bad)
@@ -764,6 +765,32 @@ func _paint_test() -> void:
 	expect(b.part_look(0) == 8, "готовый зверь ставится кнопкой")
 	await settle(main.mine)
 	expect(main.mine.count(CreatureView.FUR) == 0, "и он в чешуе")
+
+
+## Первая нога поднимает лежачее тело. Оно не должно уйти из-под мыши, пока её несут.
+func _first_leg_test() -> void:
+	for look_: int in [25, 28, 30]:
+		for u: float in [1.0, 1.6, 2.4]:
+			b.preset(3)
+			await settle(main.mine)
+			ed.look_whole()
+			await tab(4)
+			await still()
+			var to := on_body(u, -0.2, 0.9)
+			var t: Control = tray._row.find_child("part%d" % look_, false, false)
+			var from := t.get_global_rect().get_center()
+			await glide(from, 2)
+			mouse("down", from)
+			var lost := 0
+			var was := false
+			for k in 26:
+				mouse("move", from.lerp(to, minf(k / 14.0, 1.0)), MOUSE_BUTTON_LEFT, Vector2(3, 1))
+				await frames(3)
+				if was and not ed._landed: lost += 1
+				was = ed._landed
+			mouse("up", to)
+			await settle(main.mine)
+			expect(b.parts() == 1 and lost == 0, "первая нога %d в месте %.1f ложится и не отлипает: частей %d, отлипала %d" % [look_, u, b.parts(), lost])
 
 
 ## Звери по именам и копия выбранной детали кнопкой.
