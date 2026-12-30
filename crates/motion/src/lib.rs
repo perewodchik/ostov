@@ -6,6 +6,10 @@ use creature::form::{knee, smooth};
 use creature::glam::{Affine3A, Mat3, Quat, Vec2, Vec3};
 use creature::rig::{BONES, Bind, HEAD, LIMB, LOOSE, OWN, OWNS, PER_LIMB, Rest, RestLimb, SPINE};
 
+pub mod hull;
+pub mod weight;
+pub use weight::Stance;
+
 pub const GRAVITY: f32 = 9.8;
 
 /// Куда и как движется тело. Это решает игрок или сеть, походка только слушается.
@@ -80,67 +84,6 @@ impl Bob {
     }
 }
 
-/// Как тело стоит под своим весом. Считается один раз на тело.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Stance {
-    /// На сколько стопы сдвинуты вперёд, чтобы встать под центр тяжести.
-    pub under: f32,
-    /// Куда клонится то, что стопами не поправить: вперёд плюс, назад минус, рад.
-    pub tip: f32,
-    /// Крен на тяжёлый бок.
-    pub list: f32,
-    /// 0 стоит, 1 лежит на брюхе: опоры под центром тяжести нет или ноги его не держат.
-    pub fall: f32,
-    /// На сколько осело туловище, м.
-    pub drop: f32,
-    /// Сила ног на свой вес: 1 у обычного зверя.
-    pub power: f32,
-}
-
-impl Default for Stance {
-    fn default() -> Stance {
-        Stance { under: 0.0, tip: 0.0, list: 0.0, fall: 0.0, drop: 0.0, power: 1.0 }
-    }
-}
-
-impl Stance {
-    pub fn of(r: &Rest) -> Stance {
-        let legs: Vec<&RestLimb> = r.limbs.iter().filter(|l| l.stand).collect();
-        let mut s = Stance::default();
-        if r.kilos <= 0.0 || r.nodes.is_empty() {
-            return s;
-        }
-        // просвет под брюхом
-        let core = &r.nodes[r.chest as usize..=r.hip as usize];
-        let low = (core.iter().map(|n| n.y).fold(f32::MAX, f32::min) - r.half_h - 0.02).max(0.0);
-        if legs.is_empty() {
-            return Stance { fall: 1.0, drop: low, power: 0.25, ..s };
-        }
-        let h = (legs.iter().map(|l| l.hip.y).sum::<f32>() / legs.len() as f32).max(0.15);
-        let area: f32 = legs.iter().map(|l| l.thick * l.thick).sum();
-        s.power = (area / (r.kilos / 1000.0).powf(2.0 / 3.0) * 10.0 / 1.5).clamp(0.02, 1.8);
-        let (back, front) = legs.iter().fold((f32::MAX, f32::MIN), |a, l| (a.0.min(l.ball.z - 0.6 * l.ball.distance(l.toe)), a.1.max(l.toe.z)));
-        let edge = (0.3 * (front - back)).min(0.10);
-        let ahead = (r.heart.z - (front - edge)).max(0.0) - (back + edge - r.heart.z).max(0.0);
-        s.under = ahead.clamp(-0.36 * h, 0.36 * h);
-        let rest = ahead - s.under;
-        let wide = legs.iter().map(|l| l.ball.x.abs()).fold(0.0, f32::max);
-        let aside = r.heart.x.signum() * (r.heart.x.abs() - 0.2 * wide).max(0.0);
-        s.list = (aside / (wide + 0.10) * 0.30).clamp(-0.30, 0.30);
-        let topple = smooth(0.0, 0.22, rest.abs() / h).max(smooth(wide + 0.02, wide + 0.16, r.heart.x.abs()));
-        let weak = smooth(0.16, 0.05, s.power);
-        s.fall = topple.max(weak);
-        // падает той стороной, что тяжелее: нос или хвост опускается до земли, но не в неё
-        s.drop = low * (0.60 * topple).max(weak);
-        let mid = (r.nodes[r.chest as usize] + r.nodes[r.hip as usize]) * 0.5;
-        let end = if rest >= 0.0 { r.nodes[0] } else { *r.nodes.last().unwrap() };
-        let long = (end.z - mid.z).abs().max(0.2);
-        let room = ((end.y - 0.12 - s.drop) / long).clamp(0.0, 0.6);
-        s.tip = rest.signum() * (1.6 * rest.abs() / h).min(0.40 * low / (r.nodes[r.chest as usize].z - mid.z).abs().max(0.15)).min(room) * f32::from(rest.abs() > 1e-3);
-        s
-    }
-}
-
 pub struct Walker {
     pub rest: Rest,
     pub stance: Stance,
@@ -148,6 +91,8 @@ pub struct Walker {
     now: Stance,
     feet: Vec<Foot>,
     phase: f32,
+    /// Сколько извивов прополз лежачий.
+    crawl: f32,
     time: f32,
     speed: f32,
     /// Насколько зверь в пути: 0 стоит, 1 идёт.
@@ -171,6 +116,9 @@ pub struct Walker {
     vel: Vec3,
     surge: f32,
     surge_v: f32,
+    /// То же вбок: толкнули, и тело заваливается в сторону, пока ноги догоняют.
+    tilt: f32,
+    tilt_v: f32,
     fresh: bool,
     pub bones: Vec<Affine3A>,
 }
@@ -230,6 +178,7 @@ impl Walker {
             now: Stance::default(),
             feet: vec![],
             phase: 0.0,
+            crawl: 0.0,
             time: 0.0,
             speed: 0.0,
             go: 0.0,
@@ -249,6 +198,8 @@ impl Walker {
             vel: Vec3::ZERO,
             surge: 0.0,
             surge_v: 0.0,
+            tilt: 0.0,
+            tilt_v: 0.0,
             fresh: true,
             bones: vec![Affine3A::IDENTITY; BONES],
         };
@@ -288,26 +239,6 @@ impl Walker {
     pub fn hip_height(&self) -> f32 {
         let (s, n) = self.legs().fold((0.0, 0.0), |a, (_, l)| (a.0 + l.hip.y, a.1 + 1.0));
         (s / f32::max(n, 1.0)).max(0.15)
-    }
-
-    /// Спокойный шаг, бег и рывок, м/с. Из высоты ног: длинноногий быстрее.
-    pub fn speeds(&self) -> (f32, f32, f32) {
-        let u = (GRAVITY * self.hip_height()).sqrt() * self.stance.power.powf(0.22).min(1.12) * (1.0 - 0.72 * self.stance.fall);
-        (0.45 * u, 1.45 * u, 2.3 * u)
-    }
-
-    /// Скорость прыжка вверх.
-    pub fn leap(&self) -> f32 {
-        let weight = 1.0 - 0.7 * smooth(250.0, 1100.0, self.rest.kilos);
-        let weight = weight * self.stance.power.powf(0.6).min(1.25) * (1.0 - 0.9 * self.stance.fall);
-        (2.0 * GRAVITY * (0.55 * self.hip_height() + 0.25) * weight).sqrt()
-    }
-
-    /// Разгон и поворот против обычного зверя: тяжёлый и слабый раскачивается дольше.
-    pub fn nimble(&self) -> (f32, f32) {
-        let light = (150.0 / self.rest.kilos.clamp(15.0, 3000.0)).powf(0.2);
-        let hold = 1.0 - 0.6 * self.stance.fall;
-        ((light * self.stance.power.powf(0.3) * hold).clamp(0.25, 1.4), (light * hold).clamp(0.3, 1.3))
     }
 
     /// Место в мире, над которым стопа `i` стоит в покое.
@@ -425,7 +356,12 @@ impl Walker {
         self.dip = (self.dip + self.dip_v * dt).clamp(-0.32 * self.hip_height(), 0.1);
 
         // разгон прижимает уши и вытягивает тело, торможение собирает его в комок
-        let push = if dt > 1e-4 { ((d.vel - self.vel) / dt).dot(Quat::from_rotation_y(d.yaw) * Vec3::Z).clamp(-30.0, 30.0) } else { 0.0 };
+        let jolt = if dt > 1e-4 { Quat::from_rotation_y(-d.yaw) * ((d.vel - self.vel) / dt) } else { Vec3::ZERO };
+        let push = jolt.z.clamp(-30.0, 30.0);
+        // сам на повороте он клонится иначе, поэтому тут только то, что резче любого поворота
+        let shove = jolt.x - jolt.x.clamp(-14.0, 14.0);
+        self.tilt_v += (shove.clamp(-120.0, 120.0) * 0.55 - self.tilt * 90.0 - self.tilt_v * 9.0) * dt;
+        self.tilt = (self.tilt + self.tilt_v * dt).clamp(-0.38, 0.38);
         self.vel = d.vel;
         self.surge_v += (push * 0.9 - self.surge * 110.0 - self.surge_v * 11.0) * dt;
         self.surge = (self.surge + self.surge_v * dt).clamp(-0.30, 0.30);
@@ -578,13 +514,17 @@ impl Walker {
         let bend = (self.turn * 0.11).clamp(-0.4, 0.4);
         // на столе хвост ходит чуть-чуть, под рукой замирает
         let hush = if d.desk { 0.40 } else { 1.0 } * (1.0 - self.calm);
+        // кто лежит, тот ползёт извиваясь: волна бежит от головы к хвосту и цепляется за землю
+        self.crawl = (self.crawl + self.speed * dt / (0.75 * (nodes[0].z - nodes[nodes.len() - 1].z).abs().max(0.4))).fract();
+        let (slide, snake) = (self.crawl * TAU, self.now.fall * go * if d.air { 0.0 } else { 1.0 });
         // углы хребта у позвонка `u`: вбок и вверх
         let angles = |u: f32, whip: [Vec2; 2]| -> (f32, f32) {
+            let wave = snake * 0.42 * smooth(-1.0, 3.0, u) * (slide - u / last * TAU * 1.15).sin();
             if u <= mid {
                 let t = ((mid - u) / mid).clamp(0.0, 1.0);
                 let neck = smooth(r.chest, r.chest * 0.12, u);
                 let core = smooth(mid, r.chest, u);
-                (bend * t + wag * core + self.look.x * neck, flex * core + self.look.y * 0.6 * neck - 0.05 * gallop * neck + 0.028 * walk * neck * (2.0 * beat + 0.8).sin())
+                (bend * t + wag * core + self.look.x * neck + wave, flex * core + self.look.y * 0.6 * neck - 0.05 * gallop * neck + 0.028 * walk * neck * (2.0 * beat + 0.8).sin())
             } else {
                 let core = smooth(mid, r.hip, u);
                 let t = ((u - r.hip) / (last - r.hip)).clamp(0.0, 1.0);
@@ -595,14 +535,14 @@ impl Walker {
                 let up = -flex * core + t * (0.10 * run + 0.17 * run * (1.0 - gallop) * (2.0 * beat - 0.8 - t * 2.4).sin() + 0.24 * gallop * (beat - 1.2 - t * 2.2).sin()) + 0.015 * breath * t * (1.0 - go);
                 // пружина хвоста: у корня гнётся середина груза, к концу догоняет кончик
                 let own = whip[0].lerp(whip[1] * 1.5, t) * smooth(0.0, 0.35, t);
-                (-wag * core - bend * core + quiet * hush + swing + late + own.x, up + own.y)
+                (-wag * core - bend * core + quiet * hush + swing + late + own.x + wave, up + own.y)
             }
         };
 
         // бедро должно доставать до каждой опорной стопы: если нет, тело оседает
         let base = |lift: f32| -> (Vec3, Quat) {
             let m = nodes[mid as usize].lerp(nodes[(mid as usize + 1).min(nodes.len() - 1)], mid.fract());
-            (m + Vec3::new(sway, lift, 0.0), Quat::from_rotation_x(-self.pitch - rock - 0.55 * self.surge + tip) * Quat::from_rotation_z(-lean + self.roll - list))
+            (m + Vec3::new(sway, lift, 0.0), Quat::from_rotation_x(-self.pitch - rock - 0.55 * self.surge + tip) * Quat::from_rotation_z(-lean + self.roll - list + self.tilt))
         };
         let spine = |lift: f32, whip: [Vec2; 2]| -> Vec<Affine3A> {
             let (p0, q0) = base(lift);
@@ -743,12 +683,16 @@ impl Walker {
             let heel = self.feet[i].roll;
             let mut dir = facing * Quat::from_rotation_x(heel) * (shank / m);
             let most = (l1 + l2) * 0.992;
-            for _ in 0..12 {
-                let ankle = ball + dir * m;
-                if ankle.distance(hip) <= most {
-                    break;
+            // нога коротка: пятка поднимается ровно настолько, чтобы достать, и без ступенек
+            if (ball + dir * m).distance(hip) > most {
+                let to = (hip - ball).normalize_or(Vec3::Y);
+                let (mut lo, mut hi, from) = (0.0f32, 1.0f32, dir);
+                for _ in 0..9 {
+                    let t = (lo + hi) * 0.5;
+                    dir = from.lerp(to, t).normalize_or(to);
+                    if (ball + dir * m).distance(hip) > most { lo = t } else { hi = t }
                 }
-                dir = dir.lerp((hip - ball).normalize_or(Vec3::Y), 0.22).normalize();
+                dir = from.lerp(to, hi).normalize_or(to);
             }
             let mut ankle = ball + dir * m;
             // запас на один кадр пути вперёд

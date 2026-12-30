@@ -254,8 +254,11 @@ impl Sculptor {
         if self.dirty.is_empty() {
             self.layers[1] = None;
         }
-        let (kilos, heart) = self.layers[0].as_ref().map_or((0.0, Vec3::ZERO), |b| (b.rest.kilos, b.rest.heart));
-        self.walker.adopt(Rest { kilos, heart, ..Rest::new(g, &self.now.shape) });
+        let mut rest = Rest::new(g, &self.now.shape);
+        if let Some(b) = &self.layers[0] {
+            (rest.kilos, rest.heart, rest.nose) = (b.rest.kilos, b.rest.heart, b.rest.nose);
+        }
+        self.walker.adopt(rest);
         let (now, dirty) = (&self.now, &self.dirty);
         let apart = self.layers[1].as_ref().map_or(&[][..], |l| &l.tags);
         self.holds[0] = self.layers[0].as_ref().map_or(vec![], |l| now.shape.fit(&now.frames, &l.frames, true, &|t| dirty.contains(&t) && apart.contains(&t)));
@@ -1269,11 +1272,11 @@ impl Sculptor {
         Vector4::new(a, b, c, self.walker.leap())
     }
 
-    /// Разгон и поворотливость против обычного зверя.
+    /// Разгон и поворотливость против обычного зверя, и доля скорости: `grade` подъём дороги, `sunk` сколько его под водой.
     #[func]
-    fn nimble(&self) -> Vector2 {
-        let (a, b) = self.walker.nimble();
-        Vector2::new(a, b)
+    fn heft(&self, grade: f32, sunk: f32) -> Vector3 {
+        let (a, b) = self.walker.nimble(sunk);
+        Vector3::new(a, b, self.walker.climb(grade) * self.walker.wade(sunk))
     }
 
     /// Как стоит под своим весом: сдвиг стоп, наклон, крен, насколько лежит.
@@ -1281,6 +1284,12 @@ impl Sculptor {
     fn stance(&self) -> Vector4 {
         let s = self.walker.stance;
         Vector4::new(s.under, s.tip, s.list, s.fall)
+    }
+
+    /// Твёрдое тело: капсулы в осях зверя, начало, конец и радиус, по 7 чисел.
+    #[func]
+    fn hull(&self) -> PackedFloat32Array {
+        self.walker.hull().into_iter().flat_map(|(a, b, r)| [a.x, a.y, a.z, b.x, b.y, b.z, r]).collect()
     }
 
     /// Полуширина тела, высота бедра и высота спины.

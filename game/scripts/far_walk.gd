@@ -10,17 +10,15 @@ var view: CreatureView
 var home := true
 var _path: Array[Dictionary] = []
 var _clock := INF # насколько наши часы впереди его, с учётом дороги
-var _shape := CapsuleShape3D.new()
-var _col := CollisionShape3D.new()
+## Его твёрдое тело: в него упирается мой зверь, и в него же метит удар.
+var hull := Hull.new()
+var _cols: Array[CollisionShape3D] = []
 
 
 func _init() -> void:
 	sync_to_physics = false
 	collision_layer = 2
 	collision_mask = 0
-	_col.shape = _shape
-	_col.disabled = true
-	add_child(_col)
 
 
 static func now() -> float:
@@ -65,10 +63,34 @@ func _process(dt: float) -> void:
 		return
 	var s := at(now() - _clock - LATE)
 	home = s.how == 0
-	_col.disabled = home
 	if home:
 		view.at_home()
-		return
-	Walk.fit(_shape, _col, view.body.frame())
-	view.stride(minf(dt, 0.05), s.at, s.yaw, s.vel, s.how == 2)
+	else:
+		view.stride(minf(dt, 0.05), s.at, s.yaw, s.vel, s.how == 2)
+	hull.at = view.position
+	hull.yaw = view.rotation.y
+	hull.vel = Vector3.ZERO if home else s.vel
+	hull.fixed = home
+	hull.shape(view.body)
 	global_position = view.position
+	rotation.y = view.rotation.y
+	_wear()
+
+
+## Те же капсулы для лучей и ударов.
+func _wear() -> void:
+	while _cols.size() < hull.bones.size():
+		var c := CollisionShape3D.new()
+		c.shape = CapsuleShape3D.new()
+		add_child(c)
+		_cols.append(c)
+	for i in _cols.size():
+		_cols[i].disabled = i >= hull.bones.size()
+		if _cols[i].disabled:
+			continue
+		var a: Vector3 = hull.bones[i][0]
+		var b: Vector3 = hull.bones[i][1]
+		var pill: CapsuleShape3D = _cols[i].shape
+		pill.radius = hull.bones[i][2]
+		pill.height = a.distance_to(b) + pill.radius * 2.0
+		_cols[i].transform = Transform3D(Basis(Quaternion(Vector3.UP, (b - a).normalized())) if a.distance_to(b) > 0.001 else Basis.IDENTITY, (a + b) * 0.5)

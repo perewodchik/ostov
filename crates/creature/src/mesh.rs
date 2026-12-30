@@ -509,11 +509,14 @@ impl Mesh {
         v
     }
 
-    /// Масса, кг, и центр тяжести: мясо чуть легче воды, рог и коготь вдвое тяжелее.
-    pub fn weigh(&self, c: &Creature) -> (f32, Vec3) {
+    /// Масса, кг, центр тяжести и докуда вперёд достаёт морда. Мясо чуть легче воды, рог и коготь вдвое тяжелее.
+    pub fn weigh(&self, c: &Creature) -> (f32, Vec3, f32) {
         let (a, b) = (moment(&self.pos, &self.index), moment(&c.hard.pos, &c.hard.index));
         let (m, k) = (a.0 * 1000.0, b.0.max(0.0) * 1900.0);
-        (m + k, (a.1 * 1000.0 + if b.0 > 0.0 { b.1 * 1900.0 } else { Vec3::ZERO }) / (m + k).max(1e-3))
+        let front = c.torso.section_at(0.0).0;
+        // рога и усы не в счёт: голова упирается лбом и мордой
+        let nose = self.pos.iter().filter(|p| p.x.abs() < 0.10 && (p.y - front.y).abs() < 0.30).map(|p| p.z).fold(front.z, f32::max);
+        (m + k, (a.1 * 1000.0 + if b.0 > 0.0 { b.1 * 1900.0 } else { Vec3::ZERO }) / (m + k).max(1e-3), nose.min(front.z + 0.7))
     }
 
     /// Объём в кубометрах.

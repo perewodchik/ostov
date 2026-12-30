@@ -1,0 +1,300 @@
+extends Node
+# Физика: зверь с разбега бьётся во все большие камни и стволы с разных сторон, ползёт по склонам, толкается с соседом.
+#   tools/robot.sh bumps=rocks|trees|odd|pair [who=p1] [ways=8]
+
+var main: Node3D
+var args := {}
+var bot: Node
+var w: Walk
+var b: Sculptor
+var bad := 0
+
+
+func expect(ok: bool, what: String) -> void:
+	print("верно   " if ok else "НЕВЕРНО ", what)
+	bad += int(not ok)
+
+
+func _ready() -> void:
+	bot = get_parent()
+	w = main.walk
+	if args.bumps == "look":
+		_plain()
+	b = main.mine.body
+	await _wear(args.get("who", "p1").get_slice("+", 0))
+	main.go(true)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	match args.bumps:
+		"rocks": await _all(_rocks(), int(args.get("ways", "8")))
+		"trees": await _all(_trees(), int(args.get("ways", "4")))
+		"odd": await _odd()
+		"pair": await _pair()
+		"one": await _one()
+		"look":
+			for who: String in args.get("who", "p1").split("+"):
+				await _wear(who)
+				await _look(who)
+	print("ИТОГ: ", "всё верно" if bad == 0 else "ошибок %d" % bad)
+	get_tree().quit(bad)
+
+
+func _wear(who: String) -> void:
+	if who.begins_with("p"):
+		b.preset(int(who.substr(1)))
+	elif who.begins_with("b"):
+		b.show(FileAccess.get_file_as_bytes("/tmp/zver%s" % who.substr(1)))
+	else:
+		b.surprise(int(who.substr(1)))
+	await bot.settle(main.mine)
+
+
+func _rocks() -> Array:
+	var out := []
+	for s: Array in Land.stones():
+		if s[1].x >= 0.7:
+			out.append([s[0], s[1].x * 0.6, "камень"])
+	return out
+
+
+func _trees() -> Array:
+	var t := Land.trunks()
+	var out := []
+	for k in range(0, t.size(), 21):
+		var at := Vector3(t[k], t[k + 1], t[k + 2])
+		if at.length() < 48.0:
+			out.append([at, 0.3, "ствол"])
+	return out.slice(0, int(args.get("many", "60")))
+
+
+## Бежит `sec` секунд в сторону `way` и отдаёт самое глубокое проникновение и дрожь на месте.
+func _go(way: float, sec: float, dash := 1.0, seen := {}) -> Dictionary:
+	var left := sec
+	var was := w.position
+	var yaw := w.yaw
+	while left > 0.0:
+		main.camera.yaw = way + PI
+		main.camera._idle = -99.0
+		w.puppet = Vector4(0, 1, dash, 0) if dash >= 0.0 else Vector4.ZERO
+		await get_tree().process_frame
+		var dt := get_process_delta_time()
+		left -= dt
+		var d := deep()
+		if d > seen.get("deep", 0.0):
+			seen.deep = d
+			seen.where = w.position
+		if left < 0.3:
+			seen.shake = maxf(seen.get("shake", 0.0), absf(angle_difference(yaw, w.yaw)) / dt)
+		seen.fast = maxf(seen.get("fast", 0.0), w.position.distance_to(was) / dt)
+		was = w.position
+		yaw = w.yaw
+	return seen
+
+
+## Насколько тело сейчас внутри твёрдого.
+func deep() -> float:
+	var h := w.hull
+	var most := 0.0
+	var turn := Basis(Vector3.UP, w.yaw)
+	var space := w.get_world_3d().direct_space_state
+	for c: Array in h.bones:
+		var t := h._touch(space, w.position + turn * c[0], w.position + turn * c[1], c[2])
+		if t:
+			most = maxf(most, t.deep)
+	return most
+
+
+func _all(what: Array, ways: int) -> void:
+	var worst := {}
+	var stuck := 0
+	var runs := 0
+	var sunk := 0
+	var t0 := Time.get_ticks_msec()
+	var reach := w.hull.reach
+	for r: Array in what:
+		for k in ways:
+			var a := TAU * k / ways + 0.2
+			var from: Vector3 = r[0] + Vector3(sin(a), 0, cos(a)) * (r[1] + reach + 1.2)
+			from.y = Land.height(from.x, from.z)
+			if from.y < Land.water() - 0.6 * b.frame().y or Vector2(from.x + 1.0, from.z + 4.0).length() > 50.0:
+				continue
+			w.start(from, a + PI)
+			w.hull.at = from
+			var over := w.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from + Vector3.UP * 6.0, from + Vector3.UP * 0.35, 1))
+			if deep() > 0.0 or over:
+				continue # здесь уже стоит другой камень
+			runs += 1
+			var seen := await _go(a + PI + 0.12 * (k % 3 - 1), 1.1)
+			if seen.get("deep", 0.0) > 0.05:
+				sunk += 1
+				if sunk < 6: print(">> ", r[2], " ", (r[0] as Vector3).snapped(Vector3.ONE * 0.1), " сторона ", k, " глубоко ", snappedf(seen.deep, 0.01), " место ", seen.where)
+			worst.deep = maxf(worst.get("deep", 0.0), seen.get("deep", 0.0))
+			worst.shake = maxf(worst.get("shake", 0.0), seen.get("shake", 0.0))
+			worst.fast = maxf(worst.get("fast", 0.0), seen.get("fast", 0.0))
+			var here := w.position
+			await _go(a, 1.5)
+			# назад может не пускать соседний камень: застрял тот, кому не выйти ни в одну сторону
+			for turn: float in [PI * 0.5, -PI * 0.5, PI]:
+				if Vector2(w.position.x - here.x, w.position.z - here.z).length() < 0.5:
+					await _go(a + turn, 0.9)
+			if Vector2(w.position.x - here.x, w.position.z - here.z).length() < 0.5:
+				stuck += 1
+				if stuck < 6: print(">> застрял у ", r[2], " ", (r[0] as Vector3).snapped(Vector3.ONE * 0.1), " сторона ", k, " место ", w.position, " было ", here)
+	print(">> забегов ", runs, ", мс на забег ", (Time.get_ticks_msec() - t0) / maxi(runs, 1), " дрожь ", snappedf(worst.get("shake", 0.0), 0.1), " рад/с, быстрее всего ", snappedf(worst.get("fast", 0.0), 0.1), " из ", snappedf(b.paces().z, 0.1))
+	expect(sunk * 50 <= runs and worst.get("deep", 0.0) < 0.15, "тело не входит в твёрдое: глубже всего %.0f мм, забегов глубже 5 см %d из %d" % [worst.get("deep", 0.0) * 1000.0, sunk, runs])
+	expect(stuck == 0, "отовсюду выходит: застрял %d раз" % stuck)
+
+
+## Странные тела: каждое должно слушаться.
+func _odd() -> void:
+	for i in int(args.get("many", "16")):
+		await _wear("s%d" % i if i < 24 else "p0")
+		w.start(Shore.place(0), 0.0)
+		await _go(0.0, 1.2, 0.0)
+		var seen := await _go(0.0, 0.8, 1.0)
+		var here := w.position
+		await _go(PI, 1.6, 0.0)
+		var back := here.z - w.position.z
+		var s := b.stance()
+		var h := b.heft(0.0, 0.0)
+		expect(absf(angle_difference(w.yaw, PI)) < 0.3 and back > 0.4 and is_finite(w.position.y), "s%d %.0f кг: рывок %.1f м/с, разворот, назад %.1f м; лежит %.2f, разгон %.2f, поворот %.2f" % [i, b.measures().z, seen.fast, back, s.w, h.x, h.y])
+
+
+## Двое: каждый двигает только себя, а другого видит с опозданием, как по сети. Кто кого сдвинет.
+func _pair() -> void:
+	var v := CreatureView.new()
+	main.add_child(v)
+	var w2 := Walk.new()
+	w2.view = v
+	w2.camera = main.camera
+	main.add_child(w2)
+	var ghosts: Array[Hull] = [Hull.new(), Hull.new()]
+	var past: Array[Array] = [[], []]
+	var late := float(args.get("late", "0.16"))
+	w.others = func() -> Array[Hull]: return [ghosts[1]] as Array[Hull]
+	w2.others = func() -> Array[Hull]: return [ghosts[0]] as Array[Hull]
+	var gone := {}
+	for who: Array in [["p2", "p0"], ["p0", "p2"], ["p1", "p1"], ["s1", "p0"]]:
+		for part: Array in [[main.mine, who[0]], [v, who[1]]]:
+			if part[1].begins_with("p"): part[0].body.preset(int(part[1].substr(1)))
+			else: part[0].body.surprise(int(part[1].substr(1)))
+			await bot.settle(part[0])
+		for how in ["лоб в бок", "бок о бок"]:
+			var yaw2 := PI * 0.5 if how == "лоб в бок" else 0.0
+			var gap := 3.2 if how == "лоб в бок" else 0.0
+			w.start(Vector3(0.5, Land.height(0.5, 0.5), 0.5), 0.0)
+			var at2 := Vector3(0.5 + (0.0 if gap else 0.25), 0, 0.5 + gap)
+			at2.y = Land.height(at2.x, at2.z)
+			w2.start(at2, yaw2)
+			w2.puppet = Vector4.ZERO
+			var t := 0.0
+			var most := 0.0
+			for q in 2: past[q].clear()
+			while t < 2.2:
+				main.camera.yaw = PI
+				main.camera._idle = -99.0
+				w.puppet = Vector4(0, 1, 0, 0) if gap else Vector4.ZERO
+				var pair := [w, w2]
+				for q in 2:
+					past[q].append([t, pair[q].position, pair[q].yaw, pair[q].velocity])
+					while past[q].size() > 1 and past[q][1][0] <= t - late: past[q].pop_front()
+					var h: Hull = ghosts[q]
+					h.shape(pair[q].view.body)
+					h.at = past[q][0][1]
+					h.yaw = past[q][0][2]
+					h.vel = past[q][0][3]
+				await get_tree().process_frame
+				t += get_process_delta_time()
+				if t > 0.8: most = maxf(most, _overlap(w.hull, w.position, w.yaw, w2.hull, w2.position, w2.yaw))
+			var moved := Vector2(w2.position.x - at2.x, w2.position.z - at2.z).length()
+			gone["%s%s%s" % [who[0], who[1], how]] = moved
+			var end := _overlap(w.hull, w.position, w.yaw, w2.hull, w2.position, w2.yaw)
+			print(">> ", who, " ", how, ": ", snappedf(w.hull.kilos, 1), " и ", snappedf(w2.hull.kilos, 1), " кг, второй сдвинут на ", snappedf(moved, 0.01), " м, первый прошёл ", snappedf(w.position.z - 0.5, 0.01), ", заходят на ", snappedf(most, 0.01), ", под конец ", snappedf(end, 0.01))
+			expect(most < 0.40 and (gap > 0.0 or end < 0.10), "друг в друга глубоко не заходят")
+	expect(gone["p2p0лоб в бок"] > 1.4 * gone["p0p2лоб в бок"], "тяжёлый сдвигает дальше, чем лёгкий")
+	for q: Array in [["p0", 117], ["p2", 305]]:
+		await _wear(q[0])
+		w.others = func() -> Array[Hull]: return [] as Array[Hull]
+		w.start(Shore.place(0), 0.0)
+		w.puppet = Vector4.ZERO
+		await _go(0.0, 0.3, -1.0)
+		w.shove(Vector3(4, 1.5, 0))
+		await _go(0.0, 1.2, -1.0)
+		gone[q[0]] = w.position.x
+	expect(gone.p0 > 1.3 * gone.p2 and gone.p2 > 0.15, "толчок: лёгкий отлетает на %.2f м, тяжёлый на %.2f" % [gone.p0, gone.p2])
+
+
+func _overlap(a: Hull, pa: Vector3, ya: float, c: Hull, pc: Vector3, yc: float) -> float:
+	var most := 0.0
+	for x: Array in a.bones:
+		for y: Array in c.bones:
+			var ta := Basis(Vector3.UP, ya)
+			var tc := Basis(Vector3.UP, yc)
+			var p := Geometry3D.get_closest_points_between_segments(pa + ta * x[0], pa + ta * x[1], pc + tc * y[0], pc + tc * y[1])
+			most = maxf(most, x[2] + y[2] - p[0].distance_to(p[1]))
+	return most
+
+
+## Один забег подробно: at=x,z yaw=.
+func _one() -> void:
+	var p: PackedFloat64Array = args.at.split_floats(",")
+	var way := float(args.yaw)
+	w.start(Vector3(p[0], Land.height(p[0], p[1]), p[1]), way)
+	for i in int(args.get("n", "80")):
+		var back := i >= int(args.get("turn", "50"))
+		var to := way + (PI if back else 0.0)
+		main.camera.yaw = to + PI
+		main.camera._idle = -99.0
+		w.puppet = Vector4(0, 1, 1, 0)
+		await get_tree().process_frame
+		if i % 3 == 0:
+			var h := []
+			for x in w.hull.hits.slice(0, 4): h.append([x.at.snapped(Vector3.ONE * 0.01), x.normal.snapped(Vector3.ONE * 0.01), snappedf(x.get("deep", 0), 0.001), x.what])
+			print(">> ", i, " ", w.position.snapped(Vector3.ONE * 0.01), " yaw ", snappedf(w.yaw, 0.01), " v ", snappedf(w.speed, 0.01), " глуб ", snappedf(deep(), 0.001), " пол ", w.is_on_floor(), " стена ", w.is_on_wall(), " ", h)
+
+
+## Для быстрых черновых кадров: без травы, тумана и отражений.
+func _plain() -> void:
+	RenderingServer.render_loop_enabled = false
+	main.hud.visible = false
+	main.shore.simple(true)
+	main.shore._env.glow_enabled = false
+	main.shore._env.background_mode = Environment.BG_COLOR
+	main.shore._env.background_color = Color(0.55, 0.66, 0.75)
+	main.shore._env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	main.shore._env.ambient_light_color = Color(0.7, 0.75, 0.8)
+	for n: Node in main.shore.get_children():
+		if n is MeshInstance3D: n.visible = false # вода
+		if n is MultiMeshInstance3D and "trees" not in args: n.visible = false
+
+
+## Черновая лента: look=папка at=x,z yaw=. [side=1.57] [zoom=1] [go=x,y,рывок] [from= till= each=] [jump=сек]
+##   сперва `still` секунд стоит, потом бежит.
+func _look(who: String) -> void:
+	DirAccess.make_dir_recursive_absolute(args.out)
+	var p: PackedFloat64Array = args.get("at", "0,0").split_floats(",")
+	var way := float(args.get("yaw", "0"))
+	var go: PackedFloat64Array = args.get("go", "0,1,0").split_floats(",")
+	w.start(Vector3(p[0], Land.height(p[0], p[1]), p[1]), way)
+	var c: Orbit = main.camera
+	c.start_chase(b.frame(), way)
+	c.dist *= float(args.get("zoom", "1"))
+	c.pitch = float(args.get("pitch", "0.1"))
+	var still := float(args.get("still", "1"))
+	var t := 0.0
+	var n := 0
+	while t < float(args.get("till", "4")):
+		c._idle = -99.0
+		c.yaw = way + PI + float(args.get("side", "1.57"))
+		var v := Vector2(go[0], go[1]).rotated(way + PI - c.yaw) if t > still else Vector2.ZERO
+		if n < 3: c.snap()
+		w.puppet = Vector4(v.x, v.y, go[2], float("jump" in args and absf(t - float(args.jump)) < 0.05))
+		var shoot: bool = t >= float(args.get("from", "0.05")) and n % int(args.get("each", "20")) == 0
+		RenderingServer.render_loop_enabled = shoot
+		await get_tree().process_frame
+		if shoot:
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_jpg("%s/%s_%04d.jpg" % [args.out, who, n], 0.9)
+		RenderingServer.render_loop_enabled = false
+		t += get_process_delta_time()
+		n += 1

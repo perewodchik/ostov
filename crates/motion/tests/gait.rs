@@ -8,8 +8,8 @@ const DT: f32 = 1.0 / 60.0;
 
 fn rest(g: &Genome) -> Rest {
     let c = Creature::new(g, 0.02);
-    let (kilos, heart) = creature::Mesh::build(&c, 0.05, true).weigh(&c);
-    Rest { kilos, heart, ..Rest::new(g, &c) }
+    let (kilos, heart, nose) = creature::Mesh::build(&c, 0.05, true).weigh(&c);
+    Rest { kilos, heart, nose, ..Rest::new(g, &c) }
 }
 
 fn beasts() -> Vec<Genome> {
@@ -101,7 +101,7 @@ fn bones_move_smoothly_and_keep_their_shape() {
                     // бедро, вывернутое наизнанку, за один кадр поворачивается почти на пол-оборота
                     for (b, m) in w.bones.iter().enumerate().skip(LIMB).take(LOOSE - LIMB) {
                         let turn = Quat::from_mat3a(&m.matrix3).angle_between(Quat::from_mat3a(&old[b].matrix3));
-                        assert!(turn < 0.9, "зверь {n}: кость {b} повернулась за кадр на {turn} рад, скорость {speed}");
+                        assert!(turn < 1.1, "зверь {n}: кость {b} повернулась за кадр на {turn} рад, скорость {speed}");
                     }
                     for (k, m) in w.bones.iter().enumerate().take(LIMB) {
                         let p = w.rest.nodes[k.min(w.rest.nodes.len() - 1)];

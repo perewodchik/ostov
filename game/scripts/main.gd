@@ -28,6 +28,11 @@ func _ready() -> void:
 	hud.editor.camera = camera
 	walk.view = mine
 	walk.camera = camera
+	walk.others = func() -> Array[Hull]:
+		var all: Array[Hull] = []
+		for f: FarWalk in far.values():
+			all.append(f.hull)
+		return all
 	add_child(walk)
 	hud.walk_wanted.connect(go)
 	meter.still = not OS.get_cmdline_user_args().is_empty()
