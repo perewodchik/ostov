@@ -53,11 +53,11 @@ func _ready() -> void:
 		c.start_chase(b.frame(), s[1])
 		var strip := int(args.get("strip", "1"))
 		var every := int(args.get("every", "2"))
-		var t := 0.0
+		var jump := float(args.get("jump", str(s[4])))
 		var shot := 0
 		var warm := int(args.get("warm", "6")) if strip == 1 else 1
 		var last := int(float(args.get("time", str(s[3]))) * 30.0)
-		get_viewport().use_taa = strip == 1
+		get_viewport().use_taa = strip == 1 or "taa" in args
 		for i in last + (strip - 1) * every + 1:
 			c._idle = -99.0
 			c.yaw = s[5]
@@ -65,7 +65,7 @@ func _ready() -> void:
 			c.dist = s[7]
 			if i == 0: c.snap()
 			var left := last - i
-			w.puppet = Vector4(sin(c.yaw + PI - s[1]), cos(c.yaw + PI - s[1]), s[2], float(s[4] > 0.0 and absi(left - int(s[4] * 30.0)) < 2))
+			w.puppet = Vector4(sin(c.yaw + PI - s[1]), cos(c.yaw + PI - s[1]), s[2], float(jump != 0.0 and absi(left - int(jump * 30.0)) < 2))
 			var draw := left < warm and (strip == 1 or (i - last) % every == 0)
 			RenderingServer.render_loop_enabled = draw
 			await get_tree().process_frame
@@ -73,7 +73,7 @@ func _ready() -> void:
 				if i < last + 1: print("кадр рисую ", i, " мс ", Time.get_ticks_msec())
 				await RenderingServer.frame_post_draw
 				if left <= 0:
-					get_viewport().get_texture().get_image().save_png("%s/%s_%s%s.png" % [args.effects, name_, tag, "" if strip == 1 else "_%02d" % shot])
+					get_viewport().get_texture().get_image().save_png("%s/%s_%s%s.png" % [args.effects, name_, tag, "" if strip == 1 else "_%03d" % shot])
 					shot += 1
 		print("кадр ", name_, " зверь ", w.position.snapped(Vector3.ONE * 0.01), " скорость ", snappedf(w.speed, 0.1), " камера ", c.global_position.snapped(Vector3.ONE * 0.1), " мс ", Time.get_ticks_msec())
 	get_tree().quit()
