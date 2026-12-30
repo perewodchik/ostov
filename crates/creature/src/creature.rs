@@ -834,7 +834,7 @@ impl Creature {
                 match &l.eye {
                     Some(e) if l.parts.len() < 2 => (e.c, e.r * 1.95, e.r * 0.115),
                     Some(e) => (l.centre, l.reach + e.r * 0.5, e.r * 0.125),
-                    None if l.thin => (l.centre, l.reach * 1.05 + l.k, 0.0052),
+                    None if l.thin => (l.centre, l.reach * 1.05 + l.k, l.fine),
                     None => (l.centre, l.reach * 1.05 + l.k * 0.6, l.reach * 0.045),
                 }
             }

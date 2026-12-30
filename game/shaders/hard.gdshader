@@ -20,7 +20,7 @@ void vertex() {
 }
 
 void fragment() {
-	if (only >= 0.0 && UV.x < root) discard;
+	if (only >= 0.0 && (UV.x < root || dot(at, trim.xyz) < trim.w)) discard;
 	float t = UV.x, kind = COLOR.r * 4.0;
 	float n1 = vnoise(vec3(UV.y * 22.0, t * 5.0, seed * 40.0));
 	vec3 c; float rough;

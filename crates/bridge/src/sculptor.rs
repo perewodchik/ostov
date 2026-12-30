@@ -668,11 +668,12 @@ impl Sculptor {
 
     /// Докуда части тянутся в сторону `way`, в осях зверя: чтобы поставить деталь на полку, а не повесить над ней.
     #[func]
-    fn reach_to(&self, way: Vector3) -> f32 {
+    fn reach_to(&self, way: Vector3, trim: Vector4) -> f32 {
         let Some(l) = &self.layers[0] else { return 0.0 };
         let d = inn(way);
+        let cut = Vec3::new(trim.x, trim.y, trim.z);
         let eyes = self.now.shape.eyes().iter().map(|e| e.c.dot(d) + e.r).fold(f32::MIN, f32::max);
-        [&l.skin, &l.hard].into_iter().flat_map(|n| n.index.iter().map(|i| *i as usize).filter(|i| n.whose[*i].tag > 0).map(|i| n.pos[i].dot(d))).fold(eyes, f32::max)
+        [&l.skin, &l.hard].into_iter().flat_map(|n| n.index.iter().map(|i| *i as usize).filter(|i| n.whose[*i].tag > 0 && n.pos[*i].dot(cut) >= trim.w).map(|i| n.pos[i].dot(d))).fold(eyes, f32::max)
     }
 
     /// Цела ли показанная сетка: всё ли считается, нет ли растянутых треугольников и оторванных частей.

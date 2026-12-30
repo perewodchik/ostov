@@ -158,11 +158,13 @@ impl Lump {
         self.parts.push(Part::cone(base - dir * 0.04 * len, base + dir * len * 0.42, wide * 0.34, wide * 0.56, 0.0).flat(face, thin));
         self.parts.push(Part::cone(base + dir * len * 0.42, base + dir * len * (1.0 - tip * wide / len * 0.5) + bend, wide * 0.56, (wide * tip).max(0.0062 / thin), wide * 0.18).flat(face, thin));
         if bowl > 0.0 {
+            // у широкого уха и раковина широкая, иначе внутри него лежит узкая пилюля
+            let bowl = bowl * (1.0 + 0.55 * smooth(0.6, 1.1, wide / len));
             let b = Part::cone(base + dir * len * 0.16 + face * wide * (0.12 + 0.25 * thin), base + dir * len * 0.70 + face * wide * (0.10 + 0.25 * thin) + bend, wide * 0.36 * bowl, wide * (0.20 + 0.3 * tip) * bowl, 0.0).flat(face, 0.36);
             self.cut.push(b);
             self.cut_k = 0.03 * len;
         }
-        (self.k, self.thin, self.fine) = ((0.16 * len).min(wide * 0.5), true, 0.5);
+        (self.k, self.thin, self.fine) = ((0.16 * len).min(wide * 0.5), true, (0.17 * thin * wide).clamp(0.0052, 0.011));
     }
 
     fn horn(&mut self, len: f32, s: Seat, curl: f32, thick: f32, flat: f32, prongs: u8) {
@@ -304,7 +306,7 @@ impl Lump {
                 self.parts.push(Part::cone(m(0.0), m(0.88), w(0.0), w(0.88), thin * 2.0).flat(flat, thin / w(0.5)));
             }
         }
-        (self.k, self.thin, self.fine) = (len * 0.10, true, 0.5);
+        (self.k, self.thin, self.fine) = (len * 0.10, true, (0.75 * thin).clamp(0.0052, 0.011));
     }
 
     fn club(&mut self, z: f32, s: Seat) {
@@ -421,7 +423,7 @@ impl Lump {
             (m.bare, m.wet) = (lid, lid * 0.8);
         }
         if self.thin {
-            m.cup = self.cut.iter().map(|c| smooth(0.010, 0.0, c.dist(p))).fold(0.0, f32::max);
+            m.cup = self.cut.iter().map(|c| smooth(self.cut_k.clamp(0.006, 0.02) * 1.7, -0.004, c.dist(p))).fold(0.0, f32::max);
             m.thin = 0.25 + 0.75 * m.cup;
         }
         m

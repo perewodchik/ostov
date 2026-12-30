@@ -117,10 +117,10 @@ func look_for(drawer: int) -> void:
 		7:
 			var c: Vector3 = n[int(last * 0.45)]
 			at = Vector3(0, c.y, c.z)
-			r = minf(maxf(long * 0.28, 0.30), r)
+			r = minf(maxf(long * 0.28, maxf(high * 0.36, 0.30)), r) # иначе между камерой и спиной высокого зверя окажется его морда
 		8:
 			at = Vector3(0, n[last].y, n[last].z).lerp(Vector3(0, n[last - 3].y, n[last - 3].z), 0.5)
-			r = minf(maxf(long * 0.24, 0.30), r)
+			r = minf(maxf(long * 0.24, maxf(high * 0.28, 0.30)), r)
 	if r < high * 0.55 and drawer not in [4, 5, 6]: low = r * (0.42 if drawer != 7 else 0.25) # само место ниже середины, ближе к деталям
 	camera.frame(view.position + at + Vector3(0, low, 0), r)
 
