@@ -445,6 +445,7 @@ func _reach() -> void:
 				for i in b.parts():
 					var j: PackedVector3Array = b.handles(i, false).joints
 					if j: to = ed.screen(j[3])
+			if "film" in args and d in [0, 4, 7]: await save("%s/reach_%d_%d.png" % [args.film, who, d])
 			var far := 0.0
 			var n := 0
 			for t: Control in tray._row.get_children():
@@ -506,7 +507,7 @@ func _stick_test() -> void:
 	var h := b.handles(eye, false)
 	expect(ed.screen(h.at).distance_to(_cursor) < 25, "ровно туда, куда донесли: мимо на %d точек" % ed.screen(h.at).distance_to(_cursor))
 	var at: Vector3 = h.at
-	await stroke(on_part(eye, 0.3), on_part(eye, 0.3) + Vector2(80, 0))
+	await stroke(on_part(eye, 0.3), on_part(eye, 0.3) + Vector2(120, 0)) # камера близко: 120 точек это сантиметров десять
 	expect(b.handles(ed.part, false).at.distance_to(at) > 0.08 and b.parts() == n + 1, "глаз можно переставить")
 	main.hud.back()
 	await settle(main.mine)

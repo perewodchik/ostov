@@ -57,24 +57,48 @@ func _ready() -> void:
 func look_whole() -> void:
 	var box := view.box()
 	var high := box.position.y + box.size.y
-	camera.frame(view.position + Vector3(0, high * 0.5, box.get_center().z), maxf(high * 0.60, box.size.z * 0.40))
+	camera.frame(view.position + Vector3(0, high * 0.5, box.get_center().z), _whole(box))
 
 
-## Ящик открыли: глаза и рты лепят на голове, стопы на ногах, туда камера и подходит.
+## Какой радиус вмещает всего зверя: по высоте впритык, по длине с учётом того, что экран широкий.
+func _whole(box: AABB) -> float:
+	var free := maxf(camera.get_viewport().get_visible_rect().size.y - camera.covered - camera.roof, 1.0)
+	var wide := camera.get_viewport().get_visible_rect().size.x / free
+	return maxf((box.position.y + box.size.y) * 0.55, box.size.z * 0.60 / wide)
+
+
+## Ящик открыли: камера подходит к тому месту, куда эти части лепят, чтобы нести было недалеко.
 func look_for(drawer: int) -> void:
 	var n := body().nodes()
-	if drawer in [0, 1, 2, 3]:
-		var head := n[0]
-		var size := 0.0
-		for i in body().parts():
-			if Sculptor.design_group(body().part_look(i)) == 1:
-				var h := body().handles(i, false)
-				size = maxf(size, h.reach)
-				head = h.at + h.axis * h.reach * 0.3
-				break
-		camera.frame(view.position + Vector3(0, head.y - 0.06, head.z - 0.12), clampf(maxf(size * 1.25, n[0].distance_to(n[3]) * 0.8), 0.30, 1.2))
-	else:
-		look_whole()
+	var last := n.size() - 1
+	var box := view.box()
+	var high := box.position.y + box.size.y
+	var at := Vector3(0, high * 0.5, box.get_center().z)
+	var r := _whole(box)
+	var long := n[0].distance_to(n[last])
+	# ноги, руки и стопы ставят на зверя целиком: видно, достанут ли до земли
+	var low := 0.0
+	match drawer:
+		0, 1, 2, 3:
+			var head := n[0]
+			var size := 0.0
+			for i in body().parts():
+				if Sculptor.design_group(body().part_look(i)) == 1:
+					var h := body().handles(i, false)
+					size = maxf(size, h.reach)
+					head = h.at + h.axis * h.reach * 0.3
+					break
+			at = Vector3(0, head.y - 0.06, head.z - 0.12)
+			r = clampf(maxf(size * 1.25, n[0].distance_to(n[3]) * 0.68), 0.26, 1.2)
+		7:
+			var c: Vector3 = n[int(last * 0.45)]
+			at = Vector3(0, c.y, c.z)
+			r = minf(maxf(long * 0.28, 0.30), r)
+		8:
+			at = Vector3(0, n[last].y, n[last].z).lerp(Vector3(0, n[last - 3].y, n[last - 3].z), 0.5)
+			r = minf(maxf(long * 0.24, 0.30), r)
+	if r < high * 0.55 and drawer not in [4, 5, 6]: low = r * (0.42 if drawer != 7 else 0.25) # само место ниже середины, ближе к деталям
+	camera.frame(view.position + at + Vector3(0, low, 0), r)
 
 
 func body() -> Sculptor:
