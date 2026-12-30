@@ -45,6 +45,12 @@ impl Wire {
         pack(Message::Move { who: who as u8, ms: ms as u32, at: at.to_array(), yaw, vel: vel.to_array(), how })
     }
 
+    /// Зверь подал голос.
+    #[func]
+    fn cry(who: i64, what: i64) -> PackedByteArray {
+        pack(Message::Cry { who: who as u8, what: what as u8 })
+    }
+
     /// Проверенное сообщение словарём. Мусор даёт пустой словарь.
     #[func]
     fn open(bytes: PackedByteArray) -> VarDictionary {
@@ -80,6 +86,11 @@ impl Wire {
                     d.set("yaw", yaw);
                     d.set("vel", Vector3::from_array(vel));
                     d.set("how", how as i64);
+                }
+                Message::Cry { who, what } => {
+                    d.set("kind", "cry");
+                    d.set("who", who as i64);
+                    d.set("what", what as i64);
                 }
                 Message::Bye { who } => {
                     d.set("kind", "bye");

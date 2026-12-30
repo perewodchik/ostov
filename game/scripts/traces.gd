@@ -87,6 +87,36 @@ func lift(at: Vector3, r: float, force: float, way: Vector3) -> void:
 	_burst(Vector3(at.x, top, at.z), r, 0.25 + 0.6 * force, way * 0.65, 0.7)
 
 
+## Приземлился всем весом: вода встаёт стеной, а с сухого песка поднимается пыль.
+func fall(at: Vector3, speed: float, r: float, way: Vector3) -> void:
+	var force := clampf(speed / 6.0, 0.2, 1.3)
+	var land := Land.height(at.x, at.z)
+	if land < Land.water() - 0.03 and at.y < Land.water() + 0.3:
+		var top := Vector3(at.x, Land.water(), at.z)
+		_ring_at(top, 1.4 * force)
+		for i in 3:
+			_burst(top + Vector3(randf_range(-r, r), 0, randf_range(-r, r)), 0.22, force, way * 0.35, 0.8)
+	elif at.y < land + 0.1:
+		_cloud(Vector3(at.x, land, at.z), maxf(r, 0.15), force, way, 1.0 - Land.grass(at.x, at.z))
+
+
+## Удар или столкновение: `sort` 0 песок, 1 вода, 2 камень.
+func hit(at: Vector3, way: Vector3, power: float, sort: int) -> void:
+	if sort == 1:
+		var top := Vector3(at.x, Land.water(), at.z)
+		_ring_at(top, 0.4 + power)
+		_burst(top, 0.16, 0.35 + 0.8 * power, way, 1.0)
+	else:
+		_cloud(at, 0.10, 0.3 + 0.7 * power, way, 0.9 if sort == 0 else 0.35)
+
+
+func _cloud(at: Vector3, r: float, force: float, way: Vector3, sand: float) -> void:
+	var c := Color(0.60, 0.50, 0.37, 0.55 * sand + 0.05)
+	for i in int((3 + 9 * force) * sand):
+		var out := Vector3.RIGHT.rotated(Vector3.UP, randf() * TAU)
+		_throw(_dust, at + out * r + Vector3(0, 0.04, 0), out * randf_range(0.6, 1.8) * force + way * 0.15 + Vector3.UP * randf_range(0.1, 0.7) * force, r * randf_range(0.9, 1.7), c)
+
+
 func _ring_at(at: Vector3, much: float) -> void:
 	_rings[_ring] = Vector4(at.x, at.z, _time, much)
 	_ring = (_ring + 1) % _rings.size()

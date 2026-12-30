@@ -12,9 +12,12 @@ var mine: CreatureView
 var walk := Walk.new()
 var meter := Meter.new()
 var far := {} # камень -> FarWalk
+var sounds := Sounds.new()
 
 
 func _ready() -> void:
+	sounds.main = self
+	add_child(sounds)
 	add_child(shore)
 	add_child(camera)
 	add_child(net)
@@ -67,6 +70,7 @@ func _view(slot: int) -> CreatureView:
 	v.at_home()
 	v.stepped.connect(shore.traces.step)
 	v.lifted.connect(shore.traces.lift)
+	v.fell.connect(shore.traces.fall)
 	add_child(v)
 	views[slot] = v
 	return v
