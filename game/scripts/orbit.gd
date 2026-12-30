@@ -9,6 +9,15 @@ var pitch := 0.12
 var dist := 6.2
 ## Сколько точек экрана снизу занято лотком: зверь стоит посередине того, что осталось.
 var covered := 0.0
+## А столько сверху занято кнопками.
+var roof := 0.0
+## Бежит следом за зверем, а не стоит у стола.
+var chase := false
+var _idle := 9.0 # сколько секунд мышь не трогали
+var _rush := 0.0
+var _kick := 0.0
+var _kick_v := 0.0
+var _tall := 1.0
 var _now := Vector3(0, 0.12, 6.2)
 var _look := Vector3.ZERO
 
@@ -26,8 +35,48 @@ func _init() -> void:
 
 
 func turn(by: Vector2) -> void:
-	yaw -= by.x * 0.006
-	pitch = clampf(pitch + by.y * 0.005, -0.10, 1.35)
+	yaw -= by.x * (0.0035 if chase else 0.006)
+	pitch = clampf(pitch + by.y * (0.003 if chase else 0.005), -0.10, 1.2 if chase else 1.35)
+	_idle = 0.0
+
+
+func _lens(wide: bool) -> void:
+	var a: CameraAttributesPractical = attributes
+	a.dof_blur_far_distance = 60.0 if wide else 22.0
+	a.dof_blur_far_transition = 200.0 if wide else 90.0
+
+
+## Встаёт за спиной и начинает бежать следом.
+func start_chase(size: Vector3, behind: float) -> void:
+	chase = true
+	_idle = 9.0
+	_tall = size.z
+	yaw = behind + PI
+	pitch = 0.16
+	dist = clampf(1.7 + size.z * 1.9, 2.4, 8.0)
+	_lens(true)
+
+
+func stop_chase() -> void:
+	chase = false
+	_rush = 0.0
+	_lens(false)
+
+
+## Каждый кадр: где зверь, куда смотрит и какая доля полной скорости.
+func follow(at: Vector3, face: float, rush: float, size: Vector3, vel: Vector3) -> void:
+	var dt := get_process_delta_time()
+	_rush = lerpf(_rush, rush, 1.0 - exp(-dt * 2.5))
+	target = at + Vector3(0, size.z * 0.82, 0) + Vector3(vel.x, 0, vel.z) * 0.10
+	# если мышь не трогать, камера сама неспешно заходит за спину
+	_idle += dt
+	var side := angle_difference(yaw, face + PI)
+	yaw += side * (1.0 - exp(-dt * 1.3 * rush * smoothstep(0.6, 1.6, _idle) * (1.0 - smoothstep(2.2, 3.0, absf(side)))))
+
+
+## Приземление чуть просаживает камеру.
+func bump(speed: float) -> void:
+	_kick_v -= clampf(speed, 0.0, 9.0) * 0.16
 
 
 ## Приближает к точке под мышью: навёл на голову, покрутил, и голова во весь экран.
@@ -43,7 +92,7 @@ func zoom(steps: float, to: Variant = null) -> void:
 func frame(at: Vector3, r: float) -> void:
 	target = at
 	var high := maxf(get_viewport().get_visible_rect().size.y, 1.0)
-	dist = clampf(r / (tan(deg_to_rad(fov * 0.5)) * (1.0 - covered / high)), 0.9, 16.0)
+	dist = clampf(r / (tan(deg_to_rad(fov * 0.5)) * (1.0 - (covered + roof) / high)), 0.9, 16.0)
 
 
 func slide(by: Vector2) -> void:
@@ -60,14 +109,24 @@ func snap() -> void:
 
 
 func _aside() -> float:
-	return -covered * tan(deg_to_rad(fov * 0.5)) * dist / maxf(get_viewport().get_visible_rect().size.y, 1.0) if is_inside_tree() else 0.0
+	return (roof - covered) * tan(deg_to_rad(fov * 0.5)) * dist / maxf(get_viewport().get_visible_rect().size.y, 1.0) if is_inside_tree() else 0.0
 
 
 func _process(dt: float) -> void:
 	var k := 1.0 - exp(-dt * 14.0)
-	_now = _now.lerp(Vector3(yaw, pitch, dist), k)
+	_now = _now.lerp(Vector3(yaw, pitch, dist * (1.0 + 0.16 * _rush)), k)
 	v_offset = lerpf(v_offset, _aside(), k)
-	_look = _look.lerp(target, 1.0 - exp(-dt * 5.0))
+	fov = lerpf(fov, 50.0 + 9.0 * smoothstep(0.55, 1.0, _rush) if chase else 34.0, 1.0 - exp(-dt * 4.0))
+	if chase:
+		# вдоль земли камера держится крепче, чем вверх и вниз: прыжки и кочки её не трясут
+		var flat := 1.0 - exp(-dt * 9.0)
+		var up := 1.0 - exp(-dt * 4.0)
+		_look = Vector3(lerpf(_look.x, target.x, flat), lerpf(_look.y, target.y, up), lerpf(_look.z, target.z, flat))
+		_kick_v += (-_kick * 130.0 - _kick_v * 14.0) * dt
+		_kick += _kick_v * dt
+	else:
+		_kick = 0.0
+		_look = _look.lerp(target, 1.0 - exp(-dt * 5.0))
 	_place()
 
 
@@ -75,8 +134,10 @@ func _place() -> void:
 	var p := _look + Vector3(sin(_now.x) * cos(_now.y), sin(_now.y), cos(_now.x) * cos(_now.y)) * _now.z
 	# не даём камере нырнуть в песок и камни
 	if is_inside_tree():
-		var q := PhysicsRayQueryParameters3D.create(_look, p + (p - _look).normalized() * 0.25)
+		var q := PhysicsRayQueryParameters3D.create(_look, p + (p - _look).normalized() * 0.25, 1)
 		var hit := get_world_3d().direct_space_state.intersect_ray(q)
 		if hit:
 			p = hit.position + (_look - p).normalized() * 0.3
-	look_at_from_position(p, _look)
+	if chase:
+		p.y = maxf(p.y, maxf(Land.height(p.x, p.z) + 0.30, Land.water() + 0.25)) + _kick
+	look_at_from_position(p, _look + Vector3(0, _kick * 1.4, 0))

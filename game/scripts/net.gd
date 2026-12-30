@@ -8,6 +8,7 @@ signal games_changed
 signal joined(slot: int)
 signal left(reason: String)
 signal body_came(slot: int, bytes: PackedByteArray)
+signal step_came(slot: int, step: Dictionary)
 signal player_gone(slot: int)
 signal players_changed
 
@@ -36,6 +37,8 @@ var _mine := PackedByteArray()
 var _since_send := 0.0
 var _since_seek := 9.0
 var _join_time := 0.0
+var _step := [] # где я сейчас
+var _step_in := 0.0
 
 
 func _ready() -> void:
@@ -53,6 +56,14 @@ func offer(body: PackedByteArray) -> void:
 		_mine = body
 		_rev += 1
 		_dirty = true
+
+
+## Где я и куда бегу. Уходит 20 раз в секунду, а пока леплю на месте, раз в полсекунды:
+## пропавшая посылка не страшна, следующая придёт сразу за ней.
+func walk(at: Vector3, yaw: float, vel: Vector3, how: int) -> void:
+	if _step and _step[3] != how:
+		_step_in = 0.0
+	_step = [at, yaw, vel, how]
 
 
 func host() -> String:
@@ -149,11 +160,17 @@ func _process(dt: float) -> void:
 		_send(0 if state == HOST else 1, Wire.body(slot, _rev, _mine))
 
 
-func _send(to: int, bytes: PackedByteArray) -> void:
+	_step_in -= dt
+	if _step and _peer and state in [HOST, GUEST] and _step_in <= 0.0:
+		_step_in = 0.05 if _step[3] else 0.5
+		_send(0 if state == HOST else 1, Wire.step(slot, Time.get_ticks_msec(), _step[0], _step[1], _step[2], _step[3]), false)
+
+
+func _send(to: int, bytes: PackedByteArray, sure := true) -> void:
 	if state == HOST and _slots.is_empty():
 		return
 	_peer.set_target_peer(to)
-	_peer.transfer_mode = MultiplayerPeer.TRANSFER_MODE_RELIABLE
+	_peer.transfer_mode = MultiplayerPeer.TRANSFER_MODE_RELIABLE if sure else MultiplayerPeer.TRANSFER_MODE_UNRELIABLE
 	_peer.put_packet(bytes)
 
 
@@ -183,6 +200,15 @@ func _take(from: int, bytes: PackedByteArray) -> void:
 				for other: int in _slots:
 					if other != from:
 						_send(other, Wire.body(who, m.rev, m.body))
+		"move":
+			var who: int = _slots.get(from, -1) if state == HOST else m.who
+			if who < 0 or who == slot or who not in _bodies:
+				return
+			step_came.emit(who, m)
+			if state == HOST:
+				for other: int in _slots:
+					if other != from:
+						_send(other, Wire.step(who, m.ms, m.at, m.yaw, m.vel, m.how), false)
 		"bye" when state == GUEST:
 			_bodies.erase(m.who)
 			player_gone.emit(m.who)

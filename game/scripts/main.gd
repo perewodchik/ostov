@@ -9,6 +9,8 @@ var net := Net.new()
 var hud: Hud
 var views := {} # камень -> CreatureView
 var mine: CreatureView
+var walk := Walk.new()
+var far := {} # камень -> FarWalk
 
 
 func _ready() -> void:
@@ -23,6 +25,10 @@ func _ready() -> void:
 		mine.body.show(FileAccess.get_file_as_bytes(SAVE))
 	hud.editor.view = mine
 	hud.editor.camera = camera
+	walk.view = mine
+	walk.camera = camera
+	add_child(walk)
+	hud.walk_wanted.connect(go)
 	hud.simple_changed.connect(shore.simple)
 	net.joined.connect(_take_place)
 	net.left.connect(func(_why: String) -> void: _take_place(0))
@@ -30,10 +36,16 @@ func _ready() -> void:
 		if slot not in views:
 			_view(slot)
 		views[slot].body.show(bytes))
+	net.step_came.connect(func(slot: int, m: Dictionary) -> void:
+		if views.get(slot) and views[slot] != mine:
+			if slot not in far:
+				far[slot] = FarWalk.new()
+				far[slot].view = views[slot]
+				add_child(far[slot])
+			far[slot].take(m))
 	net.player_gone.connect(func(slot: int) -> void:
 		if views.get(slot) and views[slot] != mine:
-			views[slot].queue_free()
-			views.erase(slot))
+			_forget(slot))
 	_take_place(0)
 	camera.snap()
 	if "--" in OS.get_cmdline_args() or OS.get_cmdline_user_args():
@@ -45,10 +57,40 @@ func _ready() -> void:
 
 func _view(slot: int) -> CreatureView:
 	var v := CreatureView.new()
-	v.position = Shore.place(slot)
+	v.home = Shore.place(slot)
+	v.at_home()
 	add_child(v)
 	views[slot] = v
 	return v
+
+
+func _forget(slot: int) -> void:
+	if slot in far:
+		far[slot].queue_free()
+		far.erase(slot)
+	views[slot].queue_free()
+	views.erase(slot)
+
+
+## Со стола редактора на берег и обратно.
+func go(on: bool) -> void:
+	if on == walk.on:
+		return
+	hud.walking(on)
+	mine.gaze = null
+	mine.calm = false
+	if on:
+		walk.start(mine.position, 0.0)
+		camera.start_chase(mine.body.frame(), 0.0)
+	else:
+		walk.on = false
+		camera.stop_chase()
+		mine.at_home()
+		camera.yaw = 1.02
+		hud.editor.look_whole()
+		camera.snap()
+	if DisplayServer.get_name() != "headless":
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if on else Input.MOUSE_MODE_VISIBLE
 
 
 ## Переносит своё тело на его камень и ставит камеру так, чтобы сосед был на фоне.
@@ -57,9 +99,12 @@ func _take_place(slot: int) -> void:
 	if was != null:
 		views.erase(was)
 	if slot in views:
-		views[slot].queue_free()
+		_forget(slot)
 	views[slot] = mine
-	mine.position = Shore.place(slot)
+	mine.home = Shore.place(slot)
+	if walk.on:
+		return # пусть бежит, где бежал
+	mine.at_home()
 	camera.home = mine.position + Vector3(0, 0.95, -0.1)
 	camera.target = camera.home
 	hud.editor.look_whole()
@@ -68,8 +113,27 @@ func _take_place(slot: int) -> void:
 
 
 func _process(_dt: float) -> void:
-	camera.covered = hud.tray.size.y + 30.0 if hud.visible else 0.0
+	var busy := hud.visible and not walk.on
+	camera.covered = hud.tray.size.y + 30.0 if busy else 0.0
+	camera.roof = 84.0 if busy else 0.0
 	net.offer(mine.body.bytes())
+	net.walk(mine.position, walk.yaw if walk.on else 0.0, walk.velocity if walk.on else Vector3.ZERO, (2 if walk.air else 1) if walk.on else 0)
+	if walk.on:
+		# смотрит туда же, куда камера, а если она заглядывает ему в морду, то на неё
+		var ahead := -camera.global_basis.z
+		var to := camera.global_position + ahead * (camera.dist + 8.0)
+		var face := Vector3(sin(walk.yaw), 0, cos(walk.yaw))
+		mine.gaze = mine.global_transform.affine_inverse() * (to if ahead.dot(face) > -0.3 else camera.global_position)
+
+
+func _input(e: InputEvent) -> void:
+	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_TAB and not get_viewport().gui_get_focus_owner() is LineEdit:
+		go(not walk.on)
+		get_viewport().set_input_as_handled()
+	elif walk.on and e is InputEventMouseMotion:
+		camera.turn(e.relative)
+	elif walk.on and e is InputEventMouseButton and e.pressed and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		camera.dist = clampf(camera.dist * (0.9 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 1.11), 1.6, 12.0)
 
 
 func _unhandled_key_input(e: InputEvent) -> void:
@@ -77,6 +141,10 @@ func _unhandled_key_input(e: InputEvent) -> void:
 		return
 	# physical_keycode: буквы на своих местах и в русской раскладке
 	var key: int = e.physical_keycode
+	if walk.on and key != KEY_F11:
+		if key == KEY_ESCAPE:
+			go(false)
+		return
 	if e.is_command_or_control_pressed():
 		if key == KEY_Z and not e.shift_pressed:
 			hud.back()

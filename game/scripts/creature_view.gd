@@ -15,6 +15,11 @@ var gaze: Variant = null
 var calm := false
 var hot := -1
 
+## Место, где он стоит на столе редактора.
+var home := Vector3.ZERO
+
+var _walks := false
+var _shades: Array[Decal] = []
 var _bones := Skeleton3D.new()
 var _skin := MeshInstance3D.new()
 var _hard := MeshInstance3D.new()
@@ -43,6 +48,8 @@ func _init() -> void:
 	_fur.material_override = _mats.fur
 	for n: MeshInstance3D in [_skin, _hard, _fur]:
 		n.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
+		n.layers = 2 # тени под лапами ложатся на землю, а не на него самого
+		n.extra_cull_margin = 1.0
 		_bones.add_child(n)
 		n.skeleton = NodePath("..")
 	var ball := SphereMesh.new()
@@ -56,6 +63,7 @@ func _init() -> void:
 	many.mesh = ball
 	_eyes.multimesh = many
 	_eyes.material_override = _mats.eye
+	_eyes.layers = 2
 	add_child(_eyes)
 
 
@@ -86,9 +94,11 @@ func _live(dt: float) -> void:
 		_wander_in = randf_range(1.5, 4.0)
 		_wander = Vector3(randf_range(-3, 3), randf_range(0.3, 1.8), 4.0)
 	var to: Vector3 = gaze if gaze != null else _wander
-	_look = _look.lerp(to, 1.0 - exp(-dt * 12.0))
+	_look = _look.lerp(to, 1.0 - exp(-dt * (4.0 if _walks else 12.0)))
 	body.look_at(_look)
-	body.idle(dt, calm, _bones)
+	if not _walks:
+		body.idle(dt, calm, _bones)
+		_shade(false)
 
 	_blink_in -= dt
 	if _blink_in <= 0.0:
@@ -109,6 +119,81 @@ func _live(dt: float) -> void:
 		_mats[part].set_shader_parameter("hot_much", _much)
 		if hot >= 0:
 			_mats[part].set_shader_parameter("hot", float(hot + 1))
+
+
+## Бежит: место, поворот и скорость решает тот, кто его ведёт, а лапы сами находят землю.
+func stride(dt: float, at: Vector3, yaw: float, vel: Vector3, air: bool) -> void:
+	_walks = true
+	position = at
+	rotation = Vector3(0, yaw, 0)
+	var ground := PackedFloat32Array()
+	for p in body.probes(at, yaw, vel):
+		ground.append(_ground(p, at.y))
+	body.stride(dt, at, yaw, vel, air, false, ground, _bones)
+	_shade(air)
+
+
+func at_home() -> void:
+	if _walks or position != home:
+		_walks = false
+		position = home
+		rotation = Vector3.ZERO
+
+
+## Высота земли или камня под точкой. Выше чем на полметра лапа не шагнёт.
+func _ground(p: Vector3, near: float) -> float:
+	var land := Land.height(p.x, p.z)
+	var q := PhysicsRayQueryParameters3D.create(Vector3(p.x, near + 0.5, p.z), Vector3(p.x, minf(land, near) - 0.05, p.z), 1)
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	return maxf(hit.position.y, land) if hit else clampf(land, near - 0.6, near + 0.5)
+
+
+## Мягкая тень там, где лапа почти касается земли: без неё зверь будто парит.
+func _shade(air: bool) -> void:
+	var s := body.soles()
+	while _shades.size() < s.size() / 6:
+		var d := Decal.new()
+		d.texture_albedo = _blot()
+		d.cull_mask = 1
+		d.upper_fade = 0.6
+		d.lower_fade = 0.6
+		add_child(d)
+		_shades.append(d)
+	for i in _shades.size():
+		var d := _shades[i]
+		d.visible = i * 6 < s.size()
+		if not d.visible:
+			continue
+		var p := Vector3(s[i * 6], s[i * 6 + 1], s[i * 6 + 2])
+		var r := s[i * 6 + 4] + 0.035
+		var lift := s[i * 6 + 5]
+		if air:
+			var w := global_transform * p
+			var y := Land.height(w.x, w.z)
+			lift = maxf(w.y - y, 0.0)
+			p.y -= lift
+		d.position = p + Basis(Vector3.UP, s[i * 6 + 3]) * Vector3(0, 0, r * 0.25)
+		d.rotation.y = s[i * 6 + 3]
+		var wide := r * (2.5 + lift * 5.0)
+		d.size = Vector3(wide, 0.35, wide * 1.35)
+		d.albedo_mix = 0.80 * exp(-lift * 9.0)
+
+
+static var _spot: GradientTexture2D
+
+static func _blot() -> GradientTexture2D:
+	if _spot == null:
+		_spot = GradientTexture2D.new()
+		_spot.width = 64
+		_spot.height = 64
+		_spot.fill = GradientTexture2D.FILL_RADIAL
+		_spot.fill_from = Vector2(0.5, 0.5)
+		_spot.fill_to = Vector2(1.0, 0.5)
+		var g := Gradient.new()
+		g.offsets = PackedFloat32Array([0.0, 0.45, 1.0])
+		g.colors = PackedColorArray([Color(0.02, 0.018, 0.015, 0.95), Color(0.02, 0.018, 0.015, 0.5), Color(0.02, 0.018, 0.015, 0.0)])
+		_spot.gradient = g
+	return _spot
 
 
 ## Волна по коже от места, куда прилепили.

@@ -35,12 +35,16 @@ func _ready() -> void:
 		_stages()
 	elif "clip" in args:
 		_clip()
+	elif "chase" in args:
+		_chase()
 	elif "host" in args or "join" in args or "seek" in args:
 		_pair()
 	elif "group" in args:
 		_group()
 	elif "hands" in args:
 		_hands()
+	elif "run" in args:
+		_run()
 
 
 func frames(n: int) -> void:
@@ -262,11 +266,9 @@ func _bend(i: int, up: float, ahead: float) -> void:
 
 func _build_ram() -> void:
 	await _strip([15, 31])
-	await _bend(0, -0.16, 0.10)
-	await stick(22, (func() -> Vector2: return on_part(0, 0.16, 0.85, -0.40)))
-	await wheel(on_part(ed.part, 0.3), 7)
-	await stick(16, (func() -> Vector2: return on_part(0, 0.0, 0.6, -0.85)))
-	await wheel(on_part(ed.part, 0.4), -6)
+	await _bend(1, -0.14, 0.08)
+	await stick(22, (func() -> Vector2: return on_part(0, 0.05, 0.9, -0.40)))
+	await wheel(on_part(ed.part, 0.3), 4)
 	await stick(27, (func() -> Vector2: return on_body(3.3, -0.2, 1)))
 	await stick(35, (func() -> Vector2: return ed.screen(b.handles(_find(25), false).joints[3])))
 	ed.select(-1)
@@ -375,7 +377,7 @@ func _clip() -> void:
 func _shots() -> void:
 	var c: Orbit = main.camera
 	var angles := {
-		face = [0.62, 0.02, 1.9], head = [1.15, 0.05, 1.9], hero = [0.92, 0.02, 4.3],
+		eye = [1.25, 0.05, 1.0], face = [0.62, 0.02, 1.9], head = [1.15, 0.05, 1.9], hero = [0.92, 0.02, 4.3],
 		side = [PI * 0.5, 0.05, 6.0], front = [0.18, 0.08, 6.0], threeq = [0.95, 0.10, 6.0], back = [2.5, 0.22, 6.0],
 		top = [1.2, 1.1, 6.0], close = [0.75, 0.12, 2.7], wide = [0.9, 0.09, 10.5], low = [1.25, -0.04, 5.0],
 	}
@@ -399,7 +401,7 @@ func _shots() -> void:
 		var eye := Vector3(eyes[3], eyes[7], eyes[11]) if eyes else box.get_center()
 		for view: String in args.get("views", "threeq").split(","):
 			var a: Array = angles[view]
-			var near := view in ["head", "face"]
+			var near := view in ["head", "face", "eye"]
 			c.yaw = a[0]
 			c.pitch = a[1]
 			c.target = main.mine.position + (Vector3(0, eye.y, eye.z) if near else box.get_center())
@@ -667,6 +669,161 @@ func _pair() -> void:
 		await save(args.shot)
 	await get_tree().create_timer(20.0 if hosting else 1.0).timeout
 	get_tree().quit()
+
+
+## Пробежка: шаг, бег, поворот, рывок, прыжок, остановка. run=check проверяет, run=папка снимает кадры.
+const PATH := [[0.6, 0, 0, 0, 0], [1.4, 0, 0.45, 0, 0], [1.6, 0, 1, 0, 0], [1.2, 0.8, 0.8, 0, 0], [1.6, 0, 1, 1, 0], [0.25, 0, 1, 1, 1], [1.6, 0, 1, 1, 0], [1.2, 0, 0, 0, 0]]
+
+func _run() -> void:
+	if args.run == "check":
+		get_tree().root.size = Vector2i(1600, 900)
+	var who: String = args.get("who", "p0")
+	if who.begins_with("b"):
+		b.show(FileAccess.get_file_as_bytes("/tmp/zver%s" % who.substr(1)))
+	else:
+		b.preset(int(who.substr(1)))
+	await settle(main.mine)
+	main.go(true)
+	var w: Walk = main.walk
+	var c: Orbit = main.camera
+	if "side" in args:
+		c._idle = -99.0
+		c.yaw = float(args.side)
+	c.snap()
+	var turn0 := float(args.get("turn", "0"))
+	w.yaw = turn0
+	if "side" not in args:
+		c.yaw = turn0 + PI
+		c.snap()
+	var shots: bool = args.run != "check"
+	if shots:
+		DirAccess.make_dir_recursive_absolute(args.run)
+		await frames(2)
+		get_viewport().use_taa = false
+		get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+		RenderingServer.render_loop_enabled = false
+	var each := int(args.get("each", "1"))
+	var from := float(args.get("from", "0"))
+	var till := float(args.get("till", "99"))
+	var t := 0.0
+	var n := 0
+	var worst := {speed = 0.0, high = -9.0, low = 9.0, jump = 0.0, cam = 0.0}
+	var was_cam := c.global_position
+	var was := w.position
+	for leg: Array in PATH:
+		var left: float = leg[0]
+		while left > 0.0:
+			# путь задан от того места, куда камера смотрела на старте, чтобы её доводка его не меняла
+			var way := Vector2(leg[1], leg[2]).rotated(turn0 - PI - c.yaw) if "side" in args else Vector2(leg[1], leg[2])
+			w.puppet = Vector4(way.x, way.y, leg[3], leg[4])
+			await get_tree().process_frame
+			var dt := get_process_delta_time()
+			left -= dt
+			t += dt
+			worst.speed = maxf(worst.speed, w.speed)
+			var up := w.position.y - Land.height(w.position.x, w.position.z)
+			worst.high = maxf(worst.high, up)
+			worst.low = minf(worst.low, up)
+			worst.jump = maxf(worst.jump, w.position.distance_to(was) / maxf(dt, 0.001))
+			worst.cam = maxf(worst.cam, c.global_position.distance_to(was_cam) / maxf(dt, 0.001))
+			was = w.position
+			was_cam = c.global_position
+			if shots and t >= from and t <= till:
+				if n % each == 0:
+					# рисуем только те кадры, что сохраняем: остальные считаются, но не рисуются
+					RenderingServer.render_loop_enabled = true
+					await RenderingServer.frame_post_draw
+					get_viewport().get_texture().get_image().save_jpg("%s/%04d.jpg" % [args.run, n / each], 0.92)
+					RenderingServer.render_loop_enabled = false
+				n += 1
+			if t > till:
+				break
+		if t > till:
+			break
+		print(">> ", leg, " место ", w.position.snapped(Vector3.ONE * 0.01), " скорость ", snappedf(w.speed, 0.01), " в воздухе ", w.air)
+	if shots:
+		print("кадр ", args.run, " всего ", n / each)
+		get_tree().quit()
+		return
+	var pace := b.paces()
+	expect(worst.speed > pace.z * 0.9, "рывок разгоняется до полной: %.1f из %.1f м/с" % [worst.speed, pace.z])
+	expect(worst.high > 0.3, "прыгает на %.2f м" % worst.high)
+	expect(worst.low > -0.12, "не проваливается: ниже земли на %.2f м" % -worst.low)
+	expect(w.speed < 0.05 and not w.air, "останавливается")
+	expect(worst.cam < worst.jump * 2.2 + 3.0, "камера не прыгает: быстрее всего %.1f м/с при скорости %.1f" % [worst.cam, worst.jump])
+	# в озеро и за край мира не уходит
+	for way: Array in [[-PI * 0.5, "в озеро"], [PI * 0.5, "в холмы"]]:
+		w.start(Shore.place(0), way[0])
+		var goal: float = way[0]
+		for i in 1500:
+			c.yaw = goal + PI
+			w.puppet = Vector4(0, 1, 1, 0)
+			await get_tree().process_frame
+		var deep := Land.water() - w.position.y
+		expect(deep < 1.7 and w.position.length() < 64.0, "%s: глубина %.1f м, от дома %.0f м" % [way[1], deep, w.position.length()])
+	main.go(false)
+	await frames(3)
+	expect(main.mine.position.distance_to(Shore.place(0)) < 0.01 and tray.visible, "Tab возвращает к лепке")
+	print("ИТОГ: ", "всё верно" if bad == 0 else "ошибок %d" % bad)
+	get_tree().quit(bad)
+
+
+## Бег по сети: chase=run бежит кругами, chase=адрес смотрит на него со второй копии.
+func _chase() -> void:
+	Engine.max_fps = 60
+	get_tree().root.size = Vector2i(1600, 900)
+	var net: Net = main.net
+	var runs: bool = args.chase == "run"
+	b.preset(1 if runs else 0)
+	if runs:
+		net.host()
+	else:
+		net.join(args.chase)
+	while net.players() < 2 or main.views.size() < 2:
+		await frames(1)
+	await settle(main.mine)
+	if runs:
+		main.go(true)
+		var w: Walk = main.walk
+		var t := 0.0
+		while t < 14.0:
+			var turn := 0.35 if t < 9.0 else 0.0
+			w.puppet = Vector4(turn, 1, float(t > 5.0 and t < 8.0), float(t > 3.0 and t < 3.1)) if t < 11.0 else Vector4.ZERO
+			main.camera.yaw = w.yaw + PI
+			await get_tree().process_frame
+			t += get_process_delta_time()
+		print("кадр хозяин остановился в ", w.position.snapped(Vector3.ONE * 0.01), " поворот ", snappedf(w.yaw, 0.01))
+		await get_tree().create_timer(3.0).timeout
+		get_tree().quit()
+		return
+	while 0 not in main.far or main.far[0].home:
+		await frames(1)
+	var v: CreatureView = main.views[0]
+	var was := v.position
+	var pace := 0.0
+	var worst := 0.0
+	var fast := 0.0
+	var stuck := 0
+	var still := 0.0
+	var top := -9.0
+	while still < 1.0 and 0 in main.views:
+		await get_tree().process_frame
+		var dt := maxf(get_process_delta_time(), 0.001)
+		var now := v.position.distance_to(was) / dt
+		if pace > 2.0:
+			worst = maxf(worst, absf(now - pace) * dt)
+			stuck += int(now < 0.2)
+		pace = lerpf(pace, now, 0.3)
+		fast = maxf(fast, pace)
+		top = maxf(top, v.position.y - Land.height(v.position.x, v.position.z))
+		still = still + dt if now < 0.05 and fast > 2.0 else 0.0
+		was = v.position
+	print("кадр сосед остановился в ", v.position.snapped(Vector3.ONE * 0.01), " поворот ", snappedf(angle_difference(0.0, v.rotation.y), 0.01))
+	expect(fast > b.paces().y, "сосед бежит на моём экране, до %.1f м/с" % fast)
+	expect(worst < 0.10, "и бежит без рывков: худший скачок %.0f мм, замер кадров %d" % [worst * 1000.0, stuck])
+	expect(top > 0.3, "и прыгает на %.2f м" % top)
+	print("ИТОГ: ", "всё верно" if bad == 0 else "ошибок %d" % bad)
+	get_tree().quit(bad)
 
 
 ## Общий план: по зверю на каждом месте.

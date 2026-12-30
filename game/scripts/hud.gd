@@ -2,6 +2,7 @@ class_name Hud
 extends CanvasLayer
 
 signal simple_changed(on: bool)
+signal walk_wanted(on: bool)
 
 var net: Net
 var body: Sculptor
@@ -9,7 +10,7 @@ var editor := Editor.new()
 var tray := Tray.new()
 var card := Card.new()
 
-var _fps := Look.note("", 14)
+var _fps := Look.hand("", 22)
 var _quality := Button.new()
 var _simple := false
 var _net_card: PanelContainer
@@ -18,6 +19,9 @@ var _net_box := VBoxContainer.new()
 var _undo: RoundButton
 var _redo: RoundButton
 var _tip := Look.hand("", 21)
+var _sheet := [] # всё, что нужно только за лепкой
+var _keys := Look.hand("WASD бежать     Shift рывок     Ctrl шагом     Пробел прыжок     Tab обратно к лепке", 24, Look.PAPER)
+var _keys_left := 0.0
 var _message := ""
 var _address := ""
 
@@ -71,11 +75,25 @@ func _ready() -> void:
 		body.surprise(randi())
 		_refit())
 
+	_space(left)
+	_round(left, "paw", func() -> void: walk_wanted.emit(true)).tip = "Tab"
+
 	# справа вверху: сосед по сети и картинка
 	var right := _bar(root, Control.PRESET_TOP_RIGHT)
 	var house := _round(right, "net", func() -> void: _toggle(_net_card))
 	var gear := _round(right, "gear", func() -> void: _toggle(_gear_card))
 	net.players_changed.connect(func() -> void: house.on = net.players() > 1)
+	# число кадров всегда на виду, мелко под шестерёнкой
+	_fps.add_theme_color_override("font_color", Look.PAPER)
+	_fps.add_theme_color_override("font_shadow_color", Color(Look.INK, 0.9))
+	_fps.add_theme_constant_override("shadow_offset_y", 1)
+	_fps.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_fps.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_fps.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_fps)
+	_fps.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 20)
+	_fps.offset_top = 74
+	_fps.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	gear.name = "gear"
 	house.name = "house"
 	_net_card = _paper(root, 340)
@@ -87,7 +105,6 @@ func _ready() -> void:
 	_net_card.add_child(box)
 	_gear_card = _paper(root, 220)
 	var more := VBoxContainer.new()
-	more.add_child(_fps)
 	_quality = Look.press("", func() -> void:
 		_simple = not _simple
 		simple_changed.emit(_simple)
@@ -116,6 +133,17 @@ func _ready() -> void:
 	root.add_child(_tip)
 	_tip.modulate.a = 0.0
 
+	_keys.add_theme_color_override("font_shadow_color", Color(Look.INK, 0.9))
+	_keys.add_theme_constant_override("shadow_offset_y", 1)
+	_keys.add_theme_constant_override("shadow_outline_size", 5)
+	_keys.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_keys.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_keys)
+	_keys.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 34)
+	_keys.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_keys.modulate.a = 0.0
+	_sheet = [editor, tray, left, right, over]
+
 	net.games_changed.connect(refresh_net)
 	net.players_changed.connect(refresh_net)
 	net.left.connect(func(why: String) -> void:
@@ -123,6 +151,16 @@ func _ready() -> void:
 		_net_card.visible = _net_card.visible or why != ""
 		refresh_net())
 	refresh_net()
+
+
+## Убирает лоток и кнопки, пока зверь бегает. Клавиши напоминает первые секунды.
+func walking(on: bool) -> void:
+	_fresh()
+	for p: PanelContainer in [_net_card, _gear_card]:
+		p.visible = false
+	for c: Control in _sheet:
+		c.visible = not on
+	_keys_left = 7.0 if on else 0.0
 
 
 func _bar(root: Control, where: Control.LayoutPreset) -> HBoxContainer:
@@ -158,7 +196,7 @@ func _paper(root: Control, width: float) -> PanelContainer:
 	p.visible = false
 	root.add_child(p)
 	p.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 16)
-	p.offset_top = 84
+	p.offset_top = 102
 	p.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	return p
 
@@ -272,12 +310,14 @@ func _leave() -> void:
 
 
 func _process(dt: float) -> void:
+	_keys_left -= dt
+	_keys.modulate.a = move_toward(_keys.modulate.a, 1.0 if _keys_left > 0.0 else 0.0, dt * 2.0)
 	_fps.text = "%d кадров/с" % Engine.get_frames_per_second()
 	_undo.disabled = not body.can_undo()
 	_redo.disabled = not body.can_redo()
 	_undo.queue_redraw()
 	_redo.queue_redraw()
-	var say := _hint()
+	var say := _hint() if tray.visible else ""
 	if say:
 		_tip.text = say
 		_tip.reset_size()

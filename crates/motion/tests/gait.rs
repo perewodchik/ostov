@@ -1,6 +1,6 @@
 use creature::glam::{Affine3A, Quat, Vec3};
 use creature::plan::Piece;
-use creature::rig::{BONES, LIMB, PER_LIMB, Rest};
+use creature::rig::{BONES, LIMB, LOOSE, PER_LIMB, Rest, SPINE};
 use creature::{Creature, Genome, zoo};
 use motion::{Drive, Walker};
 
@@ -35,10 +35,9 @@ fn run(w: &mut Walker, d: &mut Drive, speed: f32, turn: f32, secs: f32, hill: im
     }
 }
 
-// Ходьбу ещё дописываю: проверка готова, а стопы на рыси пока едут.
 #[test]
-#[ignore]
 fn planted_feet_do_not_slide() {
+    let mut bad: Vec<String> = vec![];
     for (n, g) in beasts().iter().enumerate() {
         let mut w = Walker::new(rest(g));
         let (walk, jog, dash) = w.speeds();
@@ -63,17 +62,17 @@ fn planted_feet_do_not_slide() {
                 }
             });
             let what = format!("зверь {n}, скорость {speed:.1}, поворот {turn}, бедро {h:.2}");
-            assert!(worst < 0.012 * h.max(1.0), "{what}: опорная стопа едет на {:.1} мм за кадр", worst * 1000.0);
-            assert!(deep < 0.03, "{what}: стопа ушла в землю на {deep}");
+            if worst >= 0.012 * h.max(1.0) { bad.push(format!("{what}: опорная стопа едет на {:.1} мм за кадр", worst * 1000.0)); }
+            if deep >= 0.03 { bad.push(format!("{what}: стопа ушла в землю на {deep}")); }
             if speed > 0.0 {
                 assert!(steps >= 2, "{what}: ноги не переступают");
             }
         }
     }
+    assert!(bad.is_empty(), "{} бед\n{}", bad.len(), bad.join("\n"));
 }
 
 #[test]
-#[ignore]
 fn bones_move_smoothly_and_keep_their_shape() {
     for (n, g) in beasts().iter().enumerate() {
         let mut w = Walker::new(rest(g));
@@ -86,7 +85,9 @@ fn bones_move_smoothly_and_keep_their_shape() {
                 assert_eq!(w.bones.len(), BONES);
                 for (b, m) in w.bones.iter().enumerate() {
                     assert!(m.is_finite(), "зверь {n}: кость {b} не число");
-                    assert!((m.matrix3.determinant() - 1.0).abs() < 0.02, "зверь {n}: кость {b} растянута");
+                    // грудь дышит, живот плющится, а ноги и череп цельные
+                    let room = if b < SPINE || b >= LOOSE { 0.35 } else { 0.01 };
+                    assert!((m.matrix3.determinant() - 1.0).abs() < room, "зверь {n}: кость {b} растянута");
                 }
                 for (i, l) in w.rest.limbs.iter().enumerate() {
                     let b = |k: usize| w.bones[LIMB + i * PER_LIMB + k];
@@ -99,7 +100,9 @@ fn bones_move_smoothly_and_keep_their_shape() {
                     for (k, m) in w.bones.iter().enumerate().take(LIMB) {
                         let p = w.rest.nodes[k.min(w.rest.nodes.len() - 1)];
                         let jump = m.transform_point3(p).distance(old[k].transform_point3(p));
-                        assert!(jump < 0.16, "зверь {n}: позвонок {k} прыгнул на {jump}, скорость {speed}");
+                        // кончик длинного хвоста быстрее, чем спина
+                        let far = 0.12 + 0.05 * (p.z - w.rest.nodes[w.rest.hip as usize].z).abs();
+                        assert!(jump < far, "зверь {n}: позвонок {k} прыгнул на {jump}, скорость {speed}, бедро {}, было {:?} стало {:?}", w.hip_height(), old[k].transform_point3(p), m.transform_point3(p));
                     }
                 }
                 last = Some(w.bones.clone());

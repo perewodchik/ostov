@@ -6,7 +6,7 @@ use crate::genome::Genome;
 use crate::limbs::Rig;
 use crate::lump::{Lump, Mark, Seat};
 use crate::plan::{Cover, End, Hide, Piece};
-use crate::rig::Bind;
+use crate::rig::{Bind, LOOSE, LOOSES};
 use crate::skull::{Head, Skull};
 use glam::{Mat3, Quat, Vec3};
 
@@ -35,6 +35,8 @@ pub struct Solid {
     /// Кость, за которую держится жёсткая часть; у конечности номер её цепочки.
     pub bind: Bind,
     pub limb: Option<usize>,
+    /// Своя мягкая кость, если часть болтается.
+    pub loose: Option<usize>,
 }
 
 pub struct Creature {
@@ -138,7 +140,7 @@ impl Creature {
             let host = if p.on == 0 { c.trunk_key } else { c.keys[p.on as usize - 1] };
             c.keys.push(key((format!("{:?}", Piece { on: 0, tint: [0; 3], ..*p }), host)));
         }
-        let mut limbs = 0;
+        let (mut limbs, mut looses) = (0, 0);
         for (i, p) in g.pieces.iter().enumerate() {
             let one = c.grow(p);
             for f in one.flips.clone() {
@@ -150,7 +152,10 @@ impl Creature {
                     Body::Lump(l) => (l.centre, l.reach + soften(&l.parts, l.k) + l.eye.map_or(0.0, |e| 1.3 * e.r), None),
                 };
                 limbs += usize::from(limb.is_some());
-                c.solids.push(Solid { piece: i, flip: f, centre: flip(centre, f), reach, bind, limb });
+                let soft = matches!(p.design().family, Family::Ear { .. } | Family::Fin { .. } | Family::Trunk { .. });
+                let loose = (soft && looses < LOOSES).then_some(looses);
+                looses += usize::from(soft);
+                c.solids.push(Solid { piece: i, flip: f, centre: flip(centre, f), reach, bind, limb, loose });
             }
             match &one.body {
                 Body::Jaws(s) => c.jaw = c.jaw.max(0.16 * s.l),
@@ -164,7 +169,7 @@ impl Creature {
             let (hard, one) = match &c.grown[s.piece].body {
                 Body::Jaws(k) => (&k.hard, s.bind),
                 Body::Limb(r) => (&r.hard, Bind::limb(s.limb.unwrap(), if r.limb.stand { 3 } else { 2 })),
-                Body::Lump(l) => (&l.hard, s.bind),
+                Body::Lump(l) => (&l.hard, s.loose.map_or(s.bind, |k| s.bind.mix(Bind::one(LOOSE + k), 0.6))),
             };
             let base = c.hard.pos.len();
             c.hard.add(hard, s.flip);
@@ -400,6 +405,7 @@ impl Creature {
         let s = self.solids.iter().find(|s| s.piece == host && (s.flip == flipped || self.grown[host].flips.len() == 1)).expect("основа построена раньше");
         match (&self.grown[host].body, s.limb) {
             (Body::Limb(r), Some(n)) => Bind::limb(n, r.bone_at(one.seat.p).0),
+            (Body::Lump(l), _) => s.loose.map_or(s.bind, |k| s.bind.mix(Bind::one(LOOSE + k), smooth(0.02, 0.65, l.share(one.seat.p)))),
             _ => s.bind,
         }
     }
@@ -617,7 +623,8 @@ impl Creature {
                         o.belly *= 1.0 - w;
                     }
                 }
-                o.bind = o.bind.mix(sol.bind, w);
+                let own = sol.loose.map_or(sol.bind, |k| sol.bind.mix(Bind::one(LOOSE + k), smooth(0.02, 0.65, l.share(q))));
+                o.bind = o.bind.mix(own, w);
                 if w > 0.35 {
                     o.owner = Owner { part: sol.piece as u8 + 1, flip: sol.flip };
                 }

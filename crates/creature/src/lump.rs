@@ -193,7 +193,7 @@ impl Lump {
         }
         // валик кожи у корня
         self.parts.push(Part::ball(s.p - s.axis * r * 0.35, Mat3::IDENTITY, Vec3::splat(r * 1.25), r * 1.2));
-        (self.k, self.fine) = (r * 1.6, 0.6);
+        (self.k, self.fine) = (r * 1.0, 0.6);
     }
 
     fn trunk(&mut self, len: f32, s: Seat, curl: f32, taper: f32, fat: f32) {
@@ -331,6 +331,21 @@ impl Lump {
             Some(Form::Ball { c, .. }) => (c, self.axis),
             None => (self.centre, self.axis),
         }
+    }
+
+    /// Корень и кончик: между ними часть гнётся.
+    pub fn root(&self) -> Vec3 {
+        self.axis_at(0.0).0
+    }
+
+    pub fn tip(&self) -> Vec3 {
+        self.axis_at(self.parts.len() as f32 - 1e-3).0
+    }
+
+    /// 0 у корня, 1 у кончика.
+    pub fn share(&self, p: Vec3) -> f32 {
+        let (a, b) = (self.root(), self.tip());
+        ((p - a).dot(b - a) / a.distance_squared(b).max(1e-6)).clamp(0.0, 1.0)
     }
 
     pub fn along(&self, p: Vec3) -> f32 {

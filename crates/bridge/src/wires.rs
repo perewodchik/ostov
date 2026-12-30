@@ -1,5 +1,5 @@
 use godot::prelude::*;
-use wire::{Message, Opened, open, seal};
+use wire::{How, Message, Opened, open, seal};
 
 fn pack(m: Message) -> PackedByteArray {
     PackedByteArray::from(seal(&m).as_slice())
@@ -38,6 +38,13 @@ impl Wire {
         pack(Message::Bye { who: who as u8 })
     }
 
+    /// `how`: 0 на столе, 1 по земле, 2 в прыжке.
+    #[func]
+    fn step(who: i64, ms: i64, at: Vector3, yaw: f32, vel: Vector3, how: i64) -> PackedByteArray {
+        let how = [How::Desk, How::Ground, How::Air][how.clamp(0, 2) as usize];
+        pack(Message::Move { who: who as u8, ms: ms as u32, at: at.to_array(), yaw, vel: vel.to_array(), how })
+    }
+
     /// Проверенное сообщение словарём. Мусор даёт пустой словарь.
     #[func]
     fn open(bytes: PackedByteArray) -> VarDictionary {
@@ -64,6 +71,15 @@ impl Wire {
                     d.set("who", who as i64);
                     d.set("rev", rev as i64);
                     d.set("body", &PackedByteArray::from(body.as_slice()));
+                }
+                Message::Move { who, ms, at, yaw, vel, how } => {
+                    d.set("kind", "move");
+                    d.set("who", who as i64);
+                    d.set("ms", ms as i64);
+                    d.set("at", Vector3::from_array(at));
+                    d.set("yaw", yaw);
+                    d.set("vel", Vector3::from_array(vel));
+                    d.set("how", how as i64);
                 }
                 Message::Bye { who } => {
                     d.set("kind", "bye");

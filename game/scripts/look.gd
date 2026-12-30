@@ -159,6 +159,11 @@ static func icon(on: CanvasItem, which: String, c: Vector2, size: float, color: 
 					p = Vector2(p.x * (1.0 - pow(-p.y / 3.4, 1.0) * 0.55), p.y * 2.6)
 				v.append(c + p * k)
 			on.draw_polyline(v, color, w, true)
+		"paw":
+			for p: Array in [[5.6, 10.6, 2.0], [9.6, 6.6, 2.2], [14.4, 6.6, 2.2], [18.4, 10.6, 2.0]]:
+				on.draw_circle(at.call(p[0], p[1]), p[2] * k, color, true, -1.0, true)
+			for p: Array in [[12, 15.0, 4.0], [9.6, 17.0, 2.6], [14.4, 17.0, 2.6]]:
+				on.draw_circle(at.call(p[0], p[1]), p[2] * k, color, true, -1.0, true)
 		"minus":
 			line.call([6, 12, 18, 12])
 		"plus":

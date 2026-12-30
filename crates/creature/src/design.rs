@@ -147,7 +147,7 @@ pub const DESIGNS: [Design; 44] = [
     row(1, 1.1),
     row(2, 0.8),
     // плавники и хвосты
-    Design { group: Group::Fins, family: Family::Fin { long: 1.0, rays: 6 }, size: 2.2, min: 0.06, max: 0.9, axis: v(1.0, 0.1, -0.55), tint: [0; 3] },
+    Design { group: Group::Fins, family: Family::Fin { long: 1.0, rays: 6 }, size: 2.4, min: 0.06, max: 0.9, axis: v(0.70, 0.75, -0.45), tint: [0; 3] },
 ];
 
 /// Тех, кого нет в сплошном списке выше, проще дописать здесь.

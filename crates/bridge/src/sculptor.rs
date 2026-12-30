@@ -1007,6 +1007,31 @@ impl Sculptor {
         BONES as i64
     }
 
+    /// Шаг, бег и рывок в м/с и прыжок вверх: всё из длины ног и веса.
+    #[func]
+    fn paces(&self) -> Vector4 {
+        let (a, b, c) = self.walker.speeds();
+        Vector4::new(a, b, c, self.walker.leap())
+    }
+
+    /// Полуширина тела, высота бедра и высота спины.
+    #[func]
+    fn frame(&self) -> Vector3 {
+        let r = &self.walker.rest;
+        let back = r.nodes.get(r.chest as usize).map_or(1.0, |n| n.y + r.half_h);
+        Vector3::new(r.half_w.max(0.1), self.walker.hip_height(), back)
+    }
+
+    /// Стопы для теней и следов: место в осях зверя, поворот, радиус и высота над землёй, по 6 чисел.
+    #[func]
+    fn soles(&self) -> PackedFloat32Array {
+        let r = &self.walker.rest;
+        r.limbs.iter().enumerate().filter(|(_, l)| l.stand).flat_map(|(i, l)| {
+            let (p, lift, yaw) = self.walker.step_mark(i);
+            [p.x, p.y - lift, p.z, yaw, l.ball.distance(l.toe).max(0.03), lift]
+        }).collect()
+    }
+
     #[func]
     fn probes(&self, pos: Vector3, yaw: f32, vel: Vector3) -> PackedVector3Array {
         self.walker.probes(&Drive { pos: inn(pos), yaw, vel: inn(vel), ..Default::default() }).into_iter().map(out).collect()

@@ -58,6 +58,11 @@ impl Land {
     }
 
     #[func]
+    fn height(x: f32, z: f32) -> f32 {
+        land::height(creature::glam::Vec2::new(x, z))
+    }
+
+    #[func]
     fn water() -> f32 {
         land::WATER
     }
