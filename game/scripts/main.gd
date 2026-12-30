@@ -84,9 +84,9 @@ func _kick_up() -> void:
 		if what == 0:
 			shore.traces.hit(at, Vector3.ZERO, clampf(speed / 9.0, 0.0, 1.0), 2))
 	strikes.landed.connect(func(_who: CreatureView, at: Vector3, way: Vector3, power: float, what: int) -> void:
-		var sort: int = {Strikes.STONE: 2, Strikes.SAND: 0, Strikes.WATER: 1}.get(what, -1)
-		if sort >= 0:
-			shore.traces.hit(at, way, power, sort))
+		# пыль от камня и песка удар поднимает сам, здесь только вода
+		if what == Strikes.WATER:
+			shore.traces.hit(at, way, power, 1))
 
 
 func _view(slot: int) -> CreatureView:

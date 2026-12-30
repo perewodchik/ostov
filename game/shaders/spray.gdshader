@@ -31,8 +31,8 @@ void fragment() {
 	float n = fbm(vec3(q * vec2(7.0, 3.2) + seed * 19.0, seed * 7.0 + age * 1.1));
 	// к концу жизни вода рвётся в клочья: порог растёт
 	float a = smoothstep(1.0, 0.35, length(q)) * smoothstep(0.36 + 0.28 * age, 0.70 + 0.22 * age, n);
-	vec4 f = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, texture(depth, SCREEN_UV).r, 1.0);
-	a *= smoothstep(0.0, 0.08, VERTEX.z - f.z / f.w);
+	vec3 f = seen(SCREEN_UV, texture(depth, SCREEN_UV).r, INV_PROJECTION_MATRIX);
+	a *= smoothstep(0.0, 0.08, VERTEX.z - f.z);
 	ALBEDO = vec3(0.70, 0.78, 0.82);
 	BACKLIGHT = vec3(0.30, 0.36, 0.38);
 	ALPHA = a * COLOR.a * smoothstep(0.0, 0.08, age) * (1.0 - age);
