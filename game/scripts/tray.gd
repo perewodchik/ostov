@@ -207,7 +207,7 @@ func _sets() -> void:
 	var step := minf(168.0, (size.y - 250.0) / rows)
 	for i in many:
 		tiles[Shelf.SET + i] = _blob("palette", i, "", Vector2(X[i % 2], size.y * 0.5 + 26.0 + step * (i / 2 - (rows - 1) * 0.5)), func(_k: int) -> bool: return false)
-	shelf.lay(tiles, 170)
+	shelf.lay(tiles, minf(170.0, step * 1.08))
 
 
 ## Четыре места на звере и краски для выбранного.

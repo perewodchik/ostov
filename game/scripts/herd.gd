@@ -148,12 +148,12 @@ static func portrait(v: CreatureView, size := Vector2i(380, 260)) -> Image:
 	var turn := Basis(Vector3.UP, 1.02) * Basis(Vector3.RIGHT, -0.08)
 	# рамка по тому, как углы коробки ложатся на снимок
 	var mid := b.get_center()
-	var half := Vector2.ZERO
+	var away := 0.0
 	for i in 8:
 		var q := turn.inverse() * (b.get_endpoint(i) - mid)
-		half = half.max(Vector2(absf(q.x), absf(q.y)))
-	var need := maxf(half.y, half.x * size.y / size.x) * 1.02
-	c.global_transform = Transform3D(turn, v.global_position + mid + turn.z * (need / tan(deg_to_rad(12))))
+		# углы коробки пустые: полностью отходить ради ближнего незачем
+		away = maxf(away, q.z * 0.35 + maxf(absf(q.y), absf(q.x) * size.y / size.x) * 1.02 / tan(deg_to_rad(12)))
+	c.global_transform = Transform3D(turn, v.global_position + mid + turn.z * away)
 	c.current = true
 	for i in 3: await v.get_tree().process_frame
 	await RenderingServer.frame_post_draw

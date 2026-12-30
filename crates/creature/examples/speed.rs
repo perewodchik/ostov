@@ -5,7 +5,9 @@ use creature::{Creature, Mesh, mesh::{Cling, cell_for}, plan::Piece, zoo};
 use std::time::Instant;
 
 fn main() {
-    for (name, g) in [("пушистый", zoo::fluff()), ("охотник", zoo::hunter()), ("голенастый", zoo::strider())] {
+    let names = ["многоног", "толстокожий", "бегун", "прыгун", "змей"];
+    let more = names.into_iter().zip(creature::wild::more().iter().cloned());
+    for (name, g) in [("пушистый", zoo::fluff()), ("охотник", zoo::hunter()), ("голенастый", zoo::strider())].into_iter().chain(more) {
         let time = |what: &str, f: &mut dyn FnMut()| {
             let t = Instant::now();
             for _ in 0..3 { f() }
