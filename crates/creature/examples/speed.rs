@@ -1,27 +1,22 @@
-use creature::{Flesh, Genome, Mesh, mesh::cell_for};
+use creature::{Creature, Mesh, fur::grow, mesh::cell_for, plan::Pose, zoo};
 use std::time::Instant;
 
 fn main() {
-    let tail = {
-        let g = Genome::starter();
-        let n = g.nodes.len() - 1;
-        g.drag(n, g.nodes[n].at - creature::glam::Vec2::X * 2.0).0
-    };
-    for (name, g) in [("обычное тело", Genome::starter()), ("длинный хвост", tail)] {
+    for (name, g) in ["пушистый", "чешуйчатый", "голенастый"].into_iter().zip(zoo::all()) {
         for draft in [true, false] {
             let cell = cell_for(g.length(), draft);
-            let mut t = vec![];
-            let mut m = Mesh::default();
-            for _ in 0..9 {
-                let s = Instant::now();
-                m = Mesh::build(&Flesh::new(&g, cell), cell);
-                t.push(s.elapsed().as_secs_f32() * 1000.0);
-            }
+            let mut t: Vec<f32> = (0..5)
+                .map(|_| {
+                    let s = Instant::now();
+                    std::hint::black_box(Mesh::build(&Creature::new(&g, Pose::STILL, cell), cell));
+                    s.elapsed().as_secs_f32() * 1000.0
+                })
+                .collect();
             t.sort_by(f32::total_cmp);
-            println!(
-                "{name}, {:.1} м, {} байт, ячейка {:.1} см: {} точек, {:.0} мс, {:.0} кг, кусков {}, открытых рёбер {}",
-                g.length(), g.to_bytes().len(), cell * 100.0, m.pos.len(), t[4], m.volume() * 1000.0, m.pieces(), m.open_edges()
-            );
+            let m = Mesh::build(&Creature::new(&g, Pose::STILL, cell), cell);
+            let s = Instant::now();
+            let f = grow(&m, 0.05, 150_000);
+            println!("{name}, черновик {draft}: {} точек за {:.0} мс, шерсть {} пучков за {:.0} мс, {:.0} кг", m.pos.len(), t[2], f.pos.len() / 7, s.elapsed().as_secs_f32() * 1000.0, m.volume() * 1000.0);
         }
     }
 }

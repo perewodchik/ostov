@@ -16,9 +16,9 @@ func _init() -> void:
 	far = 1200
 	var a := CameraAttributesPractical.new()
 	a.dof_blur_far_enabled = true
-	a.dof_blur_far_distance = 14.0
-	a.dof_blur_far_transition = 40.0
-	a.dof_blur_amount = 0.05
+	a.dof_blur_far_distance = 22.0
+	a.dof_blur_far_transition = 90.0
+	a.dof_blur_amount = 0.025
 	attributes = a
 
 

@@ -243,18 +243,18 @@ func _group() -> void:
 	main.hud.visible = false
 	var c: Orbit = main.camera
 	c.set_process(false)
-	var who: PackedStringArray = args.get("who", "p1,p0,p2").split(",")
+	var who: PackedStringArray = args.get("who", "p0,p2,p1").split(",")
 	for i in who.size():
 		var v: CreatureView = main.mine if i == 0 else main._view(i)
 		if who[i].begins_with("p"):
 			v.body.preset(int(who[i].substr(1)))
 		else:
 			v.body.surprise(int(who[i]))
-		v.rotation.y = float(args.get("turn", "-0.9,0.45,-0.45,0.2").split(",")[i])
+		v.rotation.y = float(args.get("turn", "0.55,0.30,0.05,0.2").split(",")[i])
 	for i in who.size():
 		await settle(main.views[i])
-	var at: PackedStringArray = args.get("cam", "2.4,1.15,6.6,-0.1,1.05,-3.5").split(",")
-	c.fov = float(args.get("fov", "40"))
+	var at: PackedStringArray = args.get("cam", "9.0,1.2,3.5,0.9,1.22,-2.4").split(",")
+	c.fov = float(args.get("fov", "23"))
 	c.look_at_from_position(Vector3(float(at[0]), float(at[1]), float(at[2])), Vector3(float(at[3]), float(at[4]), float(at[5])))
 	await frames(int(args.get("frames", "8")))
 	await save(args.group)

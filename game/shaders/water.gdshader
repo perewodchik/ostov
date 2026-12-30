@@ -3,7 +3,7 @@ render_mode specular_schlick_ggx, cull_back, depth_draw_always;
 #include "noise.gdshaderinc"
 uniform sampler2D screen : hint_screen_texture, filter_linear_mipmap, repeat_disable;
 uniform sampler2D depth : hint_depth_texture, filter_nearest, repeat_disable;
-uniform vec3 deep : source_color = vec3(0.010, 0.17, 0.22);
+uniform vec3 deep : source_color = vec3(0.012, 0.19, 0.27);
 uniform vec3 hills : source_color = vec3(0.17, 0.30, 0.36);
 uniform vec3 horizon : source_color = vec3(0.58, 0.72, 0.84);
 uniform vec3 zenith : source_color = vec3(0.20, 0.42, 0.72);
@@ -48,6 +48,8 @@ void fragment() {
 	// отражение: сначала то, что есть на экране, иначе небо от движка
 	vec3 view = normalize(VERTEX);
 	float fres = 0.02 + 0.98 * pow(1.0 - max(dot(-view, vn), 0.0), 5.0);
+	// вдали рябь повёрнута к нам склонами, поэтому зеркало там слабее
+	fres *= mix(1.0, 0.62, smoothstep(12.0, 70.0, dist));
 	vec3 r = reflect(view, vn);
 	vec3 hit = vec3(0.0);
 	float got = 0.0;
@@ -72,7 +74,7 @@ void fragment() {
 	}
 	// за краем экрана отражаются те же горы и небо, иначе видна граница
 	vec3 rw = (INV_VIEW_MATRIX * vec4(r, 0.0)).xyz;
-	vec3 away = mix(hills, mix(horizon, zenith, smoothstep(0.16, 0.75, rw.y)), smoothstep(0.10, 0.20, rw.y + (vnoise(vec3(rw.xz * 7.0, 0.0)) - 0.5) * 0.10));
+	vec3 away = mix(hills, mix(horizon, zenith, smoothstep(0.16, 0.75, rw.y)), smoothstep(0.10, 0.20, rw.y + 0.05 + 0.10 * smoothstep(20.0, 90.0, dist) + (vnoise(vec3(rw.xz * 7.0, 0.0)) - 0.5) * 0.10));
 	hit = mix(away, hit, got);
 	// пена у берега: полосы бегут к кромке
 	vec3 bw = (INV_VIEW_MATRIX * vec4(floor0, 1.0)).xyz;

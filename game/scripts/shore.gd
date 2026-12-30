@@ -51,20 +51,20 @@ func _light() -> void:
 	env.ambient_light_energy = 0.72
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_white = 6.0
-	env.tonemap_exposure = 0.95
+	env.tonemap_exposure = 1.0
 	env.ssao_enabled = true
 	env.ssao_radius = 0.55
 	env.ssao_intensity = 1.8
 	env.ssil_enabled = true
 	env.ssil_radius = 2.5
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.66, 0.76, 0.86)
+	env.fog_light_color = Color(0.56, 0.70, 0.86)
 	env.fog_sun_scatter = 0.12
 	env.fog_density = 0.0026
 	env.fog_aerial_perspective = 0.55
 	env.fog_sky_affect = 0.0
 	env.volumetric_fog_enabled = true
-	env.volumetric_fog_density = 0.0024
+	env.volumetric_fog_density = 0.0014
 	env.volumetric_fog_albedo = Color(0.92, 0.95, 1.0)
 	env.volumetric_fog_anisotropy = 0.6
 	env.volumetric_fog_length = 80.0
@@ -74,8 +74,8 @@ func _light() -> void:
 	env.glow_bloom = 0.03
 	env.glow_hdr_threshold = 1.1
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.02
-	env.adjustment_contrast = 1.05
+	env.adjustment_saturation = 1.13
+	env.adjustment_contrast = 1.10
 	var w := WorldEnvironment.new()
 	w.environment = env
 	add_child(w)
