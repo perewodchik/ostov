@@ -134,6 +134,8 @@ struct Sculptor {
     shown: Option<Arc<Built>>,
     /// Последнее тело, отданное строителю.
     sent: RefCell<Option<Genome>>,
+    /// Строитель ещё не прислал точную сетку последнего тела.
+    building: Cell<bool>,
     /// Форма прежняя, поменялась только краска.
     wet_paint: Cell<bool>,
     walker: Walker,
@@ -150,7 +152,7 @@ impl IRefCounted for Sculptor {
         let (outbox, done) = channel();
         std::thread::Builder::new().name("тело".into()).spawn(move || worker(inbox, outbox)).expect("поток");
         let s = Sculptor {
-            studio: Studio::default(), jobs, done, shown: None, sent: RefCell::new(None), wet_paint: Cell::new(false), walker: Walker::new(Rest::default()), carry: None,
+            studio: Studio::default(), jobs, done, shown: None, sent: RefCell::new(None), building: Cell::new(false), wet_paint: Cell::new(false), walker: Walker::new(Rest::default()), carry: None,
             gaze: Vec2::ZERO, shape: RefCell::new(None),
         };
         s.rebuild();
@@ -285,6 +287,7 @@ impl Sculptor {
     fn rebuild(&self) {
         *self.sent.borrow_mut() = Some(self.studio.genome().clone());
         self.wet_paint.set(true);
+        self.building.set(true);
         let _ = self.jobs.send(self.studio.genome().clone());
     }
 
@@ -975,6 +978,9 @@ impl Sculptor {
             d.set("fur", &a);
         }
         d.set("draft", b.draft);
+        if !b.draft && self.sent.borrow().as_ref() == Some(&b.genome) {
+            self.building.set(false);
+        }
         self.walker.adopt(b.rest.clone());
         self.shown = Some(Arc::new(b));
         d
@@ -1044,7 +1050,7 @@ impl Sculptor {
     /// Показана ли точная сетка нынешнего тела, а не черновик.
     #[func]
     fn settled(&self) -> bool {
-        self.shown.as_ref().is_some_and(|b| !b.draft && b.genome.same_shape(self.studio.genome()))
+        !self.building.get() && self.shown.as_ref().is_some_and(|b| !b.draft && b.genome.same_shape(self.studio.genome()))
     }
 
     /// Длина и высота в метрах, масса в килограммах.
