@@ -1,26 +1,39 @@
 class_name Hud
 extends CanvasLayer
+# Слова и кнопки поверх игры. Слева детали (tray.gd), внизу строка про выбранную (card.gd), справа вверху пять значков.
 
 signal quality_wanted
 signal walk_wanted(on: bool)
+
+const EDGE := 56.0
 
 var net: Net
 var body: Sculptor
 var editor := Editor.new()
 var tray := Tray.new()
 var card := Card.new()
+var herd := Herd.new()
 
-var _fps := Look.hand("", 22)
+var _fps := Look.over(Look.word("", 18, Color(Look.PAPER, 0.62)))
 var _quality := Button.new()
-var _net_card: PanelContainer
-var _gear_card: PanelContainer
+var _side := Control.new() # правая колонка: звери, сеть или настройки
+var _pages := {}
+var _page := ""
+var _wash := TextureRect.new()
+var _heading := Look.word("", Look.BIG, Look.PAPER, true)
 var _net_box := VBoxContainer.new()
 var _undo: RoundButton
 var _redo: RoundButton
-var _tip := Look.hand("", 21)
+var _icons := {}
+var _ways := HBoxContainer.new()
+var _under := Look.over(Look.word("", Look.SMALL)) # подпись под значком
+var _sculpt: RoundButton
+var _dye: RoundButton
+var _tip := Look.over(Look.word("", 25))
 var _sheet := [] # всё, что нужно только за лепкой
-var _keys := Look.hand("WASD бежать     Левая кнопка мыши: удар     Shift рывок     Ctrl шагом     Пробел прыжок     Tab обратно к лепке", 24, Look.PAPER)
+var _keys := Look.over(Look.word("WASD бежать     Левая кнопка: удар     Shift рывок     Ctrl шагом     Пробел прыжок     Tab обратно к лепке", 25))
 var _keys_left := 0.0
+var _hello := 14.0 # столько секунд в начале подсказывает, как крутить
 var _message := ""
 var _address := ""
 
@@ -41,165 +54,197 @@ func _ready() -> void:
 	over.z_index = 10
 	editor.over = over
 	editor.tray = tray
-	tray.over = over
 	tray.body = body
 	card.body = body
+	card.tray = tray
 	root.add_child(editor)
+	# низ экрана мягко темнеет: слова читаются и на белом мехе
+	var low := TextureRect.new()
+	var g := GradientTexture2D.new()
+	g.fill_from = Vector2(0, 0)
+	g.fill_to = Vector2(0, 1)
+	g.gradient = Gradient.new()
+	g.gradient.interpolation_mode = Gradient.GRADIENT_INTERPOLATE_CUBIC
+	g.gradient.set_color(0, Color(Look.NIGHT, 0.0))
+	g.gradient.set_color(1, Color(Look.NIGHT, 0.86))
+	g.gradient.set_offset(1, 0.75)
+	low.texture = g
+	low.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(low)
+	low.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	low.offset_top = -230
+	low.offset_bottom = 0
 	root.add_child(tray)
-	root.add_child(over)
-	tray.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 16)
-	tray.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	tray.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	tray.taken.connect(editor.take)
 	tray.opened.connect(editor.look_for)
-	tray.coat_wanted.connect(func() -> void:
-		editor.select(-1)
-		card.show_coat())
 
-	# слева вверху: назад, вперёд, готовые звери и случай
-	var left := _bar(root, Control.PRESET_TOP_LEFT)
-	_undo = _round(left, "undo", back)
-	_redo = _round(left, "redo", forth)
-	_space(left)
-	for i in 3:
-		var b := _round(left, "", func() -> void:
-			_fresh()
-			body.preset(i)
-			_refit())
-		b.picture = Look.thumb("beast%d" % i)
-		b.zoom = 0.92
-		b.name = "beast%d" % i
-	_round(left, "dice", func() -> void:
-		_fresh()
-		body.surprise(randi())
-		_refit())
-
-	_space(left)
-	_round(left, "paw", func() -> void: walk_wanted.emit(true)).tip = "Tab"
-
-	# справа вверху: сосед по сети и картинка
-	var right := _bar(root, Control.PRESET_TOP_RIGHT)
-	var house := _round(right, "net", func() -> void: _toggle(_net_card))
-	var gear := _round(right, "gear", func() -> void: _toggle(_gear_card))
-	net.players_changed.connect(func() -> void: house.on = net.players() > 1)
-	# число кадров всегда на виду, мелко под шестерёнкой
-	_fps.add_theme_color_override("font_color", Look.PAPER)
-	_fps.add_theme_color_override("font_shadow_color", Color(Look.INK, 0.9))
-	_fps.add_theme_constant_override("shadow_offset_y", 1)
-	_fps.autowrap_mode = TextServer.AUTOWRAP_OFF
-	_fps.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_fps.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(_fps)
-	_fps.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 20)
-	_fps.offset_top = 74
-	_fps.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	gear.name = "gear"
-	house.name = "house"
-	_net_card = _paper(root, 340)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 8)
-	box.add_child(Look.hand("Играть вместе", 28))
-	_net_box.add_theme_constant_override("separation", 8)
-	box.add_child(_net_box)
-	_net_card.add_child(box)
-	_gear_card = _paper(root, 220)
-	var more := VBoxContainer.new()
-	_quality = Look.press("", func() -> void: quality_wanted.emit())
-	more.add_child(_quality)
-	more.add_child(SoundPanel.new())
-	_gear_card.add_child(more)
-
-	# карточка выбранной части
+	# строка про выбранную деталь
 	root.add_child(card)
-	card.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT, Control.PRESET_MODE_MINSIZE, 20)
-	card.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	card.grow_vertical = Control.GROW_DIRECTION_BOTH
+	card.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	card.position = Vector2(Tray.WIDE + 60, -EDGE - 60)
+	card.offset_top = -EDGE - 60
 	card.throw_wanted.connect(editor.throw_away)
-	card.tint_wanted.connect(func(at: Control) -> void: tray.swatches(at, func(c: Color) -> void: body.set_tint(card.part, c)))
+	card.copy_wanted.connect(editor.copy_part)
 	editor.selected.connect(card.show_part)
 
-	# одна строка подсказки над лотком, только когда она к месту
-	var paper := Look.paper(0.92, 12, 14)
-	paper.content_margin_top = 3
-	paper.content_margin_bottom = 5
-	paper.shadow_size = 5
-	_tip.add_theme_stylebox_override("normal", paper)
-	_tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	# внизу справа: лепить, красить, побегать
+	var ways := _ways
+	ways.add_theme_constant_override("separation", 26)
+	ways.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sculpt = _word(ways, "sculpt", "Лепить", func() -> void: tray.turn(false))
+	_dye = _word(ways, "dye", "Красить", func() -> void:
+		editor.select(-1)
+		tray.turn(true))
+	var run := _word(ways, "paw", "Побегать", func() -> void: walk_wanted.emit(true))
+	run.solid = true
+	run.text = "Побегать"
+	root.add_child(ways)
+	ways.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, int(EDGE))
+	ways.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	ways.grow_vertical = Control.GROW_DIRECTION_BEGIN
+
+	_column(root)
+
+	# справа вверху
+	var right := HBoxContainer.new()
+	right.add_theme_constant_override("separation", 4)
+	right.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_undo = _round(right, "undo", "undo", "Отменить", back)
+	_redo = _round(right, "redo", "redo", "Вернуть", forth)
+	_round(right, "beasts", "beasts", "Звери", func() -> void: turn_page("beasts"))
+	_round(right, "house", "people", "Играть вместе", func() -> void: turn_page("house"))
+	_round(right, "gear", "menu", "Настройки", func() -> void: turn_page("gear"))
+	root.add_child(right)
+	right.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, int(EDGE) - 14)
+	right.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	root.add_child(_under)
+	_under.visible = false
+
+	_fps.autowrap_mode = TextServer.AUTOWRAP_OFF
+	root.add_child(_fps)
+	_fps.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 22)
+	_fps.grow_vertical = Control.GROW_DIRECTION_BEGIN
+
 	root.add_child(_tip)
 	_tip.modulate.a = 0.0
-
-	_keys.add_theme_color_override("font_shadow_color", Color(Look.INK, 0.9))
-	_keys.add_theme_constant_override("shadow_offset_y", 1)
-	_keys.add_theme_constant_override("shadow_outline_size", 5)
 	_keys.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_keys.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_keys)
-	_keys.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 34)
+	_keys.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 40)
 	_keys.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_keys.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_keys.modulate.a = 0.0
-	_sheet = [editor, tray, left, right, over]
+	root.add_child(over)
+	_sheet = [editor, low, tray, card, ways, right, over]
 
 	net.games_changed.connect(refresh_net)
 	net.players_changed.connect(refresh_net)
 	net.left.connect(func(why: String) -> void:
 		_message = why
-		_net_card.visible = _net_card.visible or why != ""
+		if why != "" and tray.visible: turn_page("house", true)
 		refresh_net())
 	refresh_net()
 
 
-## Убирает лоток и кнопки, пока зверь бегает. Клавиши напоминает первые секунды.
+## Правая колонка без плашки: край экрана мягко темнеет, и слова лежат прямо на нём.
+func _column(root: Control) -> void:
+	_side.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_side.visible = false
+	_side.gui_input.connect(func(e: InputEvent) -> void:
+		if e is InputEventMouseButton and e.pressed: shut())
+	root.add_child(_side)
+	var g := GradientTexture2D.new()
+	g.gradient = Gradient.new()
+	g.gradient.interpolation_mode = Gradient.GRADIENT_INTERPOLATE_CUBIC
+	g.gradient.set_color(0, Color(Look.NIGHT, 0.0))
+	g.gradient.set_color(1, Color(Look.NIGHT, 0.95))
+	g.gradient.set_offset(1, 0.42)
+	_wash.texture = g
+	_wash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_side.add_child(_wash)
+	_wash.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
+	_wash.offset_left = -860
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 22)
+	box.mouse_filter = Control.MOUSE_FILTER_STOP
+	_side.add_child(box)
+	box.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
+	box.offset_left = -EDGE - 440
+	box.offset_right = -EDGE
+	box.offset_top = 150
+	box.offset_bottom = -170
+	box.add_child(_heading)
+	_net_box.add_theme_constant_override("separation", 14)
+	herd.body = body
+	herd.view = editor.view
+	herd.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	herd.chosen.connect(func(act: Callable) -> void:
+		_fresh()
+		act.call()
+		_refit())
+	var more := VBoxContainer.new()
+	more.add_theme_constant_override("separation", 18)
+	_quality = Look.press("", func() -> void: quality_wanted.emit())
+	more.add_child(_quality)
+	more.add_child(SoundPanel.new())
+	_pages = {beasts = ["Звери", herd], house = ["Играть вместе", _net_box], gear = ["Настройки", more]}
+	for p: Array in _pages.values():
+		p[1].visible = false
+		box.add_child(p[1])
+
+
+## Открывает страницу правой колонки, а открытую закрывает.
+func turn_page(which: String, stay := false) -> void:
+	_page = "" if _page == which and not stay else which
+	_side.visible = _page != ""
+	_ways.visible = _page == ""
+	card.visible = _page == ""
+	for k: String in _pages:
+		_pages[k][1].visible = k == _page
+		if k in _icons: _icons[k].on = k == _page
+	if _page:
+		_heading.text = _pages[_page][0]
+
+
+## Закрывает колонку. Правда, если было что закрывать.
+func shut() -> bool:
+	var was := _page != ""
+	if was: turn_page(_page)
+	return was
+
+
+## Убирает всё от лепки, пока зверь бегает. Клавиши напоминает первые секунды.
 func walking(on: bool) -> void:
 	_fresh()
-	for p: PanelContainer in [_net_card, _gear_card]:
-		p.visible = false
+	shut()
 	for c: Control in _sheet:
 		c.visible = not on
 	_keys_left = 7.0 if on else 0.0
 
 
-func _bar(root: Control, where: Control.LayoutPreset) -> HBoxContainer:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(row)
-	row.set_anchors_and_offsets_preset(where, Control.PRESET_MODE_MINSIZE, 16)
-	if where == Control.PRESET_TOP_RIGHT:
-		row.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	return row
-
-
-func _round(row: Control, icon: String, act: Callable) -> RoundButton:
-	var b := RoundButton.new(58)
+func _round(row: Control, name_: String, icon: String, word: String, act: Callable) -> RoundButton:
+	var b := RoundButton.new(68)
 	b.icon = icon
-	b.name = icon if icon else "b"
+	b.name = name_
 	b.pressed.connect(act)
+	b.hovered.connect(func(on: bool) -> void:
+		_under.visible = on
+		if on:
+			_under.text = word
+			_under.reset_size()
+			var r := b.get_global_rect()
+			_under.position = Vector2(minf(r.get_center().x - _under.size.x * 0.5, _under.get_viewport_rect().size.x - EDGE - _under.size.x), r.end.y + 2))
+	_icons[name_] = b
 	row.add_child(b)
 	return b
 
 
-func _space(row: Control) -> void:
-	var gap := Control.new()
-	gap.custom_minimum_size.x = 12
-	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_child(gap)
-
-
-func _paper(root: Control, width: float) -> PanelContainer:
-	var p := PanelContainer.new()
-	p.custom_minimum_size.x = width
-	p.visible = false
-	root.add_child(p)
-	p.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 16)
-	p.offset_top = 102
-	p.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	return p
-
-
-func _toggle(which: PanelContainer) -> void:
-	for p: PanelContainer in [_net_card, _gear_card]:
-		p.visible = p == which and not p.visible
+func _word(row: Control, name_: String, text: String, act: Callable) -> RoundButton:
+	var b := RoundButton.new()
+	b.name = name_
+	b.text = text
+	b.pressed.connect(act)
+	row.add_child(b)
+	return b
 
 
 ## Другой зверь на столе: прежний выбор ни к чему.
@@ -230,7 +275,7 @@ func _hint() -> String:
 		Editor.CARRY:
 			if editor._look >= 0 and not editor._landed:
 				return "Неси на зверя"
-			return "Shift: только с одной стороны" if editor._landed else "Отпусти, и часть исчезнет"
+			return "Shift: только с одной стороны.  Колесо: размер" if editor._landed else "Отпусти, и деталь исчезнет"
 		Editor.END:
 			return "Приложи к ноге или руке" if editor._limb < 0 else ""
 		Editor.IDLE:
@@ -242,6 +287,8 @@ func _hint() -> String:
 				return "Тяни: повернуть и вырастить"
 			if editor._grip == "ring":
 				return "Крути кольцо"
+			if _hello > 0.0:
+				return "Правая кнопка: повернуть зверя.  Колесо: ближе, дальше"
 	return ""
 
 
@@ -259,14 +306,14 @@ func refresh_net() -> void:
 		_net_box.remove_child(c)
 		c.queue_free()
 	if _message:
-		var l := Look.note(_message, 16)
-		l.add_theme_color_override("font_color", Color(0.60, 0.20, 0.08))
+		var l := Look.note(_message)
+		l.add_theme_color_override("font_color", Look.OCHRE)
 		_net_box.add_child(l)
 	match net.state:
 		Net.ALONE:
 			for a: String in net.games:
 				var g: Dictionary = net.games[a]
-				_net_box.add_child(Look.note("%s, игроков: %d из 4" % [g.name, g.players], 16))
+				_net_box.add_child(Look.note("%s, игроков: %d из 4" % [g.name, g.players]))
 				_net_box.add_child(Look.press("Войти", func() -> void: _say(net.join(a))))
 			if net.games.is_empty():
 				_net_box.add_child(Look.note("Ищу игры в домашней сети. Пока никого."))
@@ -274,6 +321,7 @@ func refresh_net() -> void:
 				_net_box.add_child(Look.note("По адресу %s другая версия игры." % a))
 			_net_box.add_child(Look.press("Открыть игру для других", func() -> void: _say(net.host())))
 			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 18)
 			var field := LineEdit.new()
 			field.placeholder_text = "или адрес: 192.168.1.20"
 			field.text = _address
@@ -285,7 +333,7 @@ func refresh_net() -> void:
 			row.add_child(Look.press("Войти", go))
 			_net_box.add_child(row)
 		Net.HOST:
-			_net_box.add_child(Look.note("Игра открыта. Игроков: %d из 4." % net.players(), 17))
+			_net_box.add_child(Look.note("Игра открыта. Игроков: %d из 4." % net.players()))
 			var mine := Net.home_addresses()
 			if mine:
 				_net_box.add_child(Look.note("Второй компьютер увидит её сам. Если нет, введи там адрес: " + " или ".join(mine)))
@@ -293,10 +341,10 @@ func refresh_net() -> void:
 				_net_box.add_child(Look.note("Windows может спросить про доступ к сети: разреши для частных сетей, иначе игру не найдут."))
 			_net_box.add_child(Look.press("Закрыть игру", func() -> void: _leave()))
 		Net.JOINING:
-			_net_box.add_child(Look.note("Вхожу…", 17))
+			_net_box.add_child(Look.note("Вхожу…"))
 			_net_box.add_child(Look.press("Не ждать", func() -> void: _leave()))
 		Net.GUEST:
-			_net_box.add_child(Look.note("Вы в одной игре. Игроков: %d из 4." % net.players(), 17))
+			_net_box.add_child(Look.note("Вы в одной игре. Игроков: %d из 4." % net.players()))
 			_net_box.add_child(Look.press("Выйти", func() -> void: _leave()))
 
 
@@ -307,15 +355,20 @@ func _leave() -> void:
 
 func _process(dt: float) -> void:
 	_keys_left -= dt
+	_hello -= dt
 	_keys.modulate.a = move_toward(_keys.modulate.a, 1.0 if _keys_left > 0.0 else 0.0, dt * 2.0)
 	_fps.text = "%d кадров/с" % Engine.get_frames_per_second()
 	_undo.disabled = not body.can_undo()
 	_redo.disabled = not body.can_redo()
-	_undo.queue_redraw()
-	_redo.queue_redraw()
-	var say := _hint() if tray.visible else ""
+	if _sculpt.on == tray.painting():
+		_sculpt.on = not tray.painting()
+	_dye.on = tray.painting()
+	# вместе играют: значок людей тёплый
+	_icons.house.on = _page == "house" or net.players() > 1
+	var say := _hint() if tray.visible and _page == "" else ""
 	if say:
 		_tip.text = say
 		_tip.reset_size()
-		_tip.position = Vector2((_tip.get_viewport_rect().size.x - _tip.size.x) * 0.5, tray.position.y - _tip.size.y - 12)
+		var wide := _tip.get_viewport_rect().size.x
+		_tip.position = Vector2((Tray.WIDE + wide - 400.0) * 0.5 - _tip.size.x * 0.5, 62)
 	_tip.modulate.a = move_toward(_tip.modulate.a, 1.0 if say else 0.0, dt * 6.0)

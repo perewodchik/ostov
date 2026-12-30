@@ -1,12 +1,20 @@
 class_name Look
-# Полевой дневник: тёплая бумага, карандаш, охра. Слов мало, картинок много.
-const PAPER := Color(0.945, 0.910, 0.830)
-const WELL := Color(0.858, 0.806, 0.700)
-const INK := Color(0.169, 0.165, 0.157)
-const PENCIL := Color(0.169, 0.165, 0.157, 0.55)
-const OCHRE := Color(0.835, 0.365, 0.150)
-const HAND := preload("res://fonts/neucha-Neucha.ttf")
-const TEXT := preload("res://fonts/ptserif-PT_Serif-Web-Regular.ttf")
+# Вид игры: ни плашек, ни рамок. Светлые слова и тонкие линии на приглушённом берегу, один тёплый цвет на всё.
+# Хочется другой вид: цвета и шрифт меняются здесь, свет и задник в stage.gd, места на экране в tray.gd, card.gd и hud.gd.
+
+## Светлое: слова и линии.
+const PAPER := Color(0.965, 0.955, 0.93)
+const SOFT := Color(0.965, 0.955, 0.93, 0.74)
+const FAINT := Color(0.965, 0.955, 0.93, 0.30)
+## Тёмное: обводка под светлым и слова на тёплом.
+const INK := Color(0.09, 0.075, 0.06)
+## Тёплое: выбранное и главное.
+const OCHRE := Color(1.0, 0.60, 0.27)
+const NIGHT := Color(0.058, 0.082, 0.100)
+const FONT := preload("res://fonts/onest-Onest.ttf")
+const BIG := 44
+const MID := 28
+const SMALL := 23
 
 const PARTS: Array[String] = [
 	"Янтарный глаз", "Змеиный глаз", "Козий глаз", "Жабий глаз", "Глаз на стебле", "Сонный глаз", "Глаз-бусина",
@@ -19,6 +27,53 @@ const PARTS: Array[String] = [
 	"Шипы", "Пластины", "Бугры", "Плавник", "Булава", "Жало", "Рог на носу",
 ]
 
+const ICONS := {
+	eye = '<path d="M4 24C11 13 18 9 24 9s13 4 20 15C37 35 30 39 24 39S11 35 4 24Z"/><circle cx="24" cy="24" r="7.5"/>',
+	mouth = '<path d="M5 17c6 5 13 7 19 7s13-2 19-7c-1 14-9 23-19 23S6 31 5 17Z"/><path d="M13 22l2.5 7 3.5-5.5M35 22l-2.5 7-3.5-5.5"/>',
+	ear = '<path d="M12 43C6 27 11 11 27 4c12 11 14 26 8 39"/><path d="M20 40c-3-10-1-18 6-24 6 7 7 15 4 24"/>',
+	horn = '<path d="M12 43C5 24 18 7 42 5 30 13 26 25 30 40c-5 3-12 4-18 3Z"/><path d="M10 33c6 2 12 1 17.500-2M13 22c5 2.500 9 3 14 2"/>',
+	leg = '<path d="M15 4c-3 10-1 16 6 21 3 3 1 8-2 13v5h18c-1-4-5-5-9-5 2-6 4-11 1-16-3-5-1-11 2-18"/>',
+	hand = '<path d="M15 44c-1-6-6-10-9-16 3-2 6 0 8 3V12c0-4 5-4 5 0v11V7c0-4 5-4 5 0v16V9c0-4 5-4 5 0v15V14c0-4 5-4 5 0v17c0 6-2 9-3 13"/>',
+	foot = '<path d="M24 23c7 0 13 8 13 14 0 6-7 6-13 4-6 2-13 2-13-4 0-6 6-14 13-14Z"/><ellipse cx="8.500" cy="20" rx="3.700" ry="5"/><ellipse cx="18" cy="11" rx="4" ry="5.500"/><ellipse cx="30" cy="11" rx="4" ry="5.500"/><ellipse cx="39.500" cy="20" rx="3.700" ry="5"/>',
+	spike = '<path d="M4 40c1-9 3-15 7-20 1 6 2 10 4 14 1-12 4-20 9-28 5 8 8 16 9 28 2-4 3-8 4-14 4 5 6 11 7 20"/>',
+	tail = '<path d="M4 24c9-7 17-8 24-2 3-8 8-13 16-15-3 11-3 23 0 34-8-2-13-7-16-15-7 6-15 5-24-2Z"/><path d="M36 19l-4 3M36 29l-4-3"/>',
+	undo = '<path d="M16 9L6 19l10 10"/><path d="M7 19h22c7 0 13 5 13 11s-5 11-12 11H18"/>',
+	redo = '<path d="M32 9l10 10-10 10"/><path d="M41 19H19C12 19 6 24 6 30s5 11 12 11h12"/>',
+	people = '<circle cx="17" cy="16" r="7.500"/><path d="M4 41c0-9 5-14 13-14s13 5 13 14"/><path d="M31 9c5 0 8 3 8 7s-3 7-7 7.500M36 28c5 2 8 6 8 13"/>',
+	menu = '<path d="M7 14h34M7 24h34M7 34h34"/>',
+	stripe = '<circle cx="24" cy="24" r="19"/><path d="M14 9c5 9 5 21 0 30M25 5c4 12 4 26 0 38M35 9c3 9 3 21 0 30"/>',
+	drop = '<path d="M24 4c9 11 14 18 14 26 0 8-6 14-14 14S10 38 10 30C10 22 15 15 24 4Z"/><path d="M17 31c0 4 3 7 7 7"/>',
+	set = '<path d="M24 5l6 12 13 2-9.500 9 2.500 13-12-6.500L12 41l2.500-13L5 19l13-2Z"/>',
+	cover = '<path d="M9 40C6 25 11 14 21 7c-2 11 0 21 5 33M22 40c1-12 6-21 16-27-2 9-1 18 3 27M9 40c4 2 8 2 11 0M22 40c6 2 13 2 19 0"/>',
+	trash = '<path d="M8 13h32M19 13V7h10v6M13 13l2 28h18l2-28M21 21v12M27 21v12"/>',
+	copy = '<path d="M17 17h23v23H17zM31 17V8H8v23h9"/>',
+	tune = '<path d="M6 15h19M35 15h7M6 33h7M23 33h19"/><circle cx="30" cy="15" r="5"/><circle cx="18" cy="33" r="5"/>',
+	minus = '<path d="M11 24h26"/>',
+	plus = '<path d="M11 24h26M24 11v26"/>',
+	dice = '<path d="M9 15l15-8 15 8v18l-15 8-15-8ZM9 15l15 8 15-8M24 23v18"/>',
+	beasts = '<path d="M6 11h13l4 5h19v22H6Z"/>',
+	close = '<path d="M12 12l24 24M36 12L12 36"/>',
+	keep = '<path d="M12 6h24v36L24 33 12 42Z"/>',
+}
+
+static var _bold: FontVariation
+static var _plain: FontVariation
+static var _drawn := {}
+
+
+static func font(bold := false) -> FontVariation:
+	if _bold == null:
+		_bold = _weight(620)
+		_plain = _weight(500)
+	return _bold if bold else _plain
+
+
+static func _weight(w: int) -> FontVariation:
+	var v := FontVariation.new()
+	v.base_font = FONT
+	v.variation_opentype = {TextServerManager.get_primary_interface().name_to_tag("wght"): w}
+	return v
+
 
 static func thumb(which: String) -> Texture2D:
 	var p := "res://thumbs/%s.png" % which
@@ -29,143 +84,100 @@ static func part_name(look: int) -> String:
 	return PARTS[look] if look >= 0 and look < PARTS.size() else ""
 
 
-static func paper(alpha := 0.95, pad := 14.0, round_ := 22) -> StyleBoxFlat:
-	var s := StyleBoxFlat.new()
-	s.bg_color = Color(PAPER, alpha)
-	s.set_corner_radius_all(round_)
-	s.corner_detail = 12
-	s.set_content_margin_all(pad)
-	s.shadow_color = Color(0.10, 0.08, 0.05, 0.30)
-	s.shadow_size = 12
-	s.shadow_offset = Vector2(0, 5)
-	return s
-
-
-static func pill(bg: Color, pad := 12.0) -> StyleBoxFlat:
-	var s := StyleBoxFlat.new()
-	s.bg_color = bg
-	s.set_corner_radius_all(14)
-	s.content_margin_left = pad
-	s.content_margin_right = pad
-	s.content_margin_top = 6
-	s.content_margin_bottom = 7
-	return s
-
-
 static func theme() -> Theme:
 	var t := Theme.new()
-	t.default_font = TEXT
-	t.default_font_size = 17
-	t.set_stylebox("panel", "PanelContainer", paper())
+	t.default_font = font()
+	t.default_font_size = SMALL
+	t.set_stylebox("panel", "PanelContainer", StyleBoxEmpty.new())
 	for kind in ["Label", "Button", "LineEdit"]:
-		t.set_color("font_color", kind, INK)
-	t.set_stylebox("normal", "Button", pill(Color(INK, 0.09)))
-	t.set_stylebox("hover", "Button", pill(Color(OCHRE, 0.22)))
-	t.set_stylebox("pressed", "Button", pill(Color(OCHRE, 0.40)))
-	t.set_stylebox("disabled", "Button", pill(Color(INK, 0.04)))
-	t.set_stylebox("focus", "Button", StyleBoxEmpty.new())
-	for c in ["font_hover_color", "font_pressed_color", "font_focus_color"]:
-		t.set_color(c, "Button", INK)
-	t.set_color("font_disabled_color", "Button", Color(INK, 0.35))
-	t.set_stylebox("normal", "LineEdit", pill(Color(1, 1, 1, 0.35)))
-	t.set_stylebox("focus", "LineEdit", pill(Color(1, 1, 1, 0.65)))
-	t.set_color("caret_color", "LineEdit", INK)
-	t.set_color("font_placeholder_color", "LineEdit", Color(INK, 0.45))
+		t.set_color("font_color", kind, PAPER)
+	for s in ["normal", "hover", "pressed", "disabled", "focus"]:
+		var b := StyleBoxEmpty.new()
+		b.content_margin_top = 6
+		b.content_margin_bottom = 6
+		t.set_stylebox(s, "Button", b)
+	for c in ["font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
+		t.set_color(c, "Button", OCHRE)
+	t.set_color("font_focus_color", "Button", PAPER)
+	t.set_color("font_disabled_color", "Button", FAINT)
+	for s: Array in [["normal", 0.45], ["focus", 1.0]]:
+		var line := StyleBoxFlat.new()
+		line.bg_color = Color(0, 0, 0, 0)
+		line.border_color = Color(OCHRE if s[0] == "focus" else PAPER, s[1])
+		line.border_width_bottom = 2
+		line.content_margin_top = 6
+		line.content_margin_bottom = 8
+		t.set_stylebox(s[0], "LineEdit", line)
+	t.set_color("caret_color", "LineEdit", OCHRE)
+	t.set_color("selection_color", "LineEdit", Color(OCHRE, 0.35))
+	t.set_color("font_placeholder_color", "LineEdit", Color(PAPER, 0.55))
 	return t
 
 
+## Слово, которое можно нажать.
 static func press(text: String, act: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_font_override("font", font(true))
+	b.add_theme_font_size_override("font_size", 26)
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	b.pressed.connect(act)
 	return b
 
 
-static func hand(text: String, size := 24, color := INK) -> Label:
+static func word(text: String, size := SMALL, color := PAPER, bold := false) -> Label:
 	var l := Label.new()
 	l.text = text
-	l.add_theme_font_override("font", HAND)
+	l.add_theme_font_override("font", font(bold))
 	l.add_theme_font_size_override("font_size", size)
 	l.add_theme_color_override("font_color", color)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return l
 
 
-static func note(text: String, size := 15) -> Label:
-	var l := Label.new()
-	l.text = text
-	l.add_theme_font_size_override("font_size", size)
-	l.add_theme_color_override("font_color", Color(INK, 0.75))
+## Слово прямо поверх зверя или берега: мягкая тень держит контраст.
+static func over(l: Label) -> Label:
+	l.add_theme_color_override("font_shadow_color", Color(NIGHT, 0.85))
+	l.add_theme_constant_override("shadow_offset_x", 0)
+	l.add_theme_constant_override("shadow_offset_y", 1)
+	l.add_theme_constant_override("shadow_outline_size", 9)
+	return l
+
+
+static func note(text: String, size := SMALL) -> Label:
+	var l := word(text, size, SOFT)
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	return l
 
 
-## Значок карандашом в клетке 24 на 24 вокруг точки `c`.
+## Линейный значок. Толщина линии одна при любом размере.
 static func icon(on: CanvasItem, which: String, c: Vector2, size: float, color: Color) -> void:
-	var k := size / 24.0
-	var w := maxf(1.8, 2.3 * k)
-	var at := func(x: float, y: float) -> Vector2: return c + Vector2(x - 12.0, y - 12.0) * k
-	var line := func(p: Array) -> void:
-		var v := PackedVector2Array()
-		for i in range(0, p.size(), 2):
-			v.append(at.call(p[i], p[i + 1]))
-		on.draw_polyline(v, color, w, true)
-		for q in [v[0], v[-1]]:
-			on.draw_circle(q, w * 0.5, color, true, -1.0, true)
-	match which:
-		"undo", "redo":
-			var m := 1.0 if which == "undo" else -1.0
-			var v := PackedVector2Array()
-			for i in 17:
-				var a := lerpf(-PI * 0.86, PI * 0.42, i / 16.0)
-				v.append(c + Vector2(cos(a) * 7.0 * m, sin(a) * 7.0 + 1.0) * k)
-			on.draw_polyline(v, color, w, true)
-			on.draw_colored_polygon(PackedVector2Array([v[0] + Vector2(-5.0 * m, -1.0) * k, v[0] + Vector2(5.5 * m, -1.5) * k, v[0] + Vector2(-0.8 * m, 6.5) * k]), color)
-		"dice":
-			line.call([5, 7, 5, 18, 16, 18, 16, 7, 5, 7, 8.5, 4, 19.5, 4, 16, 7])
-			line.call([19.5, 4, 19.5, 15, 16, 18])
-			for p: Array in [[8, 10], [13, 15], [10.5, 12.5]]:
-				on.draw_circle(at.call(p[0], p[1]), 1.4 * k, color, true, -1.0, true)
-		"tune":
-			for r: Array in [[7, 15], [12, 8], [17, 13]]:
-				line.call([4, r[0], 20, r[0]])
-				on.draw_circle(at.call(r[1], r[0]), 3.0 * k, color, true, -1.0, true)
-		"trash":
-			line.call([5, 7, 19, 7])
-			line.call([9.5, 7, 10, 4.5, 14, 4.5, 14.5, 7])
-			line.call([6.8, 7, 8, 20, 16, 20, 17.2, 7])
-			line.call([10.5, 11, 10.8, 16.5])
-			line.call([13.5, 11, 13.2, 16.5])
-		"copy":
-			line.call([4, 9, 4, 20, 15, 20, 15, 9, 4, 9])
-			line.call([9, 9, 9, 4, 20, 4, 20, 15, 15, 15])
-		"net":
-			line.call([4, 11.5, 12, 4.5, 20, 11.5])
-			line.call([6.2, 10, 6.2, 19.5, 17.8, 19.5, 17.8, 10])
-			on.draw_circle(at.call(9.7, 14.5), 1.9 * k, color, true, -1.0, true)
-			on.draw_circle(at.call(14.6, 14.5), 1.9 * k, color, true, -1.0, true)
-		"gear":
-			on.draw_arc(c, 4.6 * k, 0, TAU, 32, color, w, true)
-			for i in 8:
-				var d := Vector2.from_angle(i * TAU / 8.0)
-				on.draw_line(c + d * 6.6 * k, c + d * 9.0 * k, color, w * 1.5, true)
-		"drop":
-			var v := PackedVector2Array()
-			for i in 33:
-				var a := i * TAU / 32.0
-				var r := 6.4
-				var p := Vector2(sin(a) * r, -cos(a) * r + 3.0)
-				if p.y < 0.0:
-					p = Vector2(p.x * (1.0 - pow(-p.y / 3.4, 1.0) * 0.55), p.y * 2.6)
-				v.append(c + p * k)
-			on.draw_polyline(v, color, w, true)
-		"paw":
-			for p: Array in [[5.6, 10.6, 2.0], [9.6, 6.6, 2.2], [14.4, 6.6, 2.2], [18.4, 10.6, 2.0]]:
-				on.draw_circle(at.call(p[0], p[1]), p[2] * k, color, true, -1.0, true)
-			for p: Array in [[12, 15.0, 4.0], [9.6, 17.0, 2.6], [14.4, 17.0, 2.6]]:
-				on.draw_circle(at.call(p[0], p[1]), p[2] * k, color, true, -1.0, true)
-		"minus":
-			line.call([6, 12, 18, 12])
-		"plus":
-			line.call([6, 12, 18, 12])
-			line.call([12, 6, 12, 18])
+	# под линией мягкая тёмная обводка: значок виден и на белом мехе
+	_stroke(on, which, c, size, Color(NIGHT, 0.50 * color.a), 8.0)
+	_stroke(on, which, c, size, color, 2.9)
+
+
+static func _stroke(on: CanvasItem, which: String, c: Vector2, size: float, color: Color, thick: float) -> void:
+	var key := "%s %d %d" % [which, int(size), int(thick)]
+	if key not in _drawn:
+		var svg := '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48"><g fill="none" stroke="#fff" stroke-width="%s" stroke-linecap="round" stroke-linejoin="round">%s</g></svg>' % [thick * 48.0 / size, ICONS[which]]
+		var i := Image.new()
+		i.load_svg_from_string(svg, size / 48.0 * 2.0)
+		i.generate_mipmaps()
+		_drawn[key] = ImageTexture.create_from_image(i)
+	on.draw_texture_rect(_drawn[key], Rect2(c - Vector2.ONE * size * 0.5, Vector2.ONE * size), false, color)
+
+
+## Кружок краски: светлый ободок виден и на тёмном цвете.
+static func dot(on: CanvasItem, c: Vector2, r: float, color: Color) -> void:
+	on.draw_circle(c, r + 1.5, Color(PAPER, 0.34), true, -1.0, true)
+	on.draw_circle(c, r, color, true, -1.0, true)
+
+
+static func bar(on: CanvasItem, r: Rect2, color: Color) -> void:
+	var s := StyleBoxFlat.new()
+	s.bg_color = color
+	s.set_corner_radius_all(int(minf(r.size.x, r.size.y) * 0.5))
+	on.draw_style_box(s, r)

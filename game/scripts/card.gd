@@ -1,9 +1,9 @@
 class_name Card
-extends PanelContainer
-# Карточка того, что выбрано: картинка, имя, копия, долой. Ползунки спрятаны за значком и нужны редко.
+extends Control
+# Строка про выбранную деталь: имя и что с ней можно сделать. Точная подстройка спрятана за значком.
 
 signal throw_wanted
-signal tint_wanted(at: Control)
+signal copy_wanted
 
 const TUNES := {
 	eye = ["Раскрыть", "Стебель", "Надбровье"], jaws = ["Длина", "Ширина", "Пасть", "Зубы"], ear = ["Ширина"], horn = ["Завиток", "Толщина"],
@@ -11,20 +11,16 @@ const TUNES := {
 }
 
 var body: Sculptor
-var what := "" # part, coat, trunk
+var tray: Tray
 var part := -1
-var open := false
-var _box := VBoxContainer.new()
+var open := "" # tune или tint
 var _built := []
 var _sync: Array[Callable] = []
 var _held := false
 
 
 func _ready() -> void:
-	add_theme_stylebox_override("panel", Look.paper(0.95, 12, 24))
-	_box.add_theme_constant_override("separation", 6)
-	add_child(_box)
-	visible = false
+	mouse_filter = MOUSE_FILTER_IGNORE
 
 
 static func kind(look: int) -> String:
@@ -42,102 +38,94 @@ static func kind(look: int) -> String:
 
 func show_part(i: int) -> void:
 	part = i
-	what = "part" if i >= 0 else ""
-
-
-func show_coat() -> void:
-	what = "" if what == "coat" else "coat"
-	open = true
 
 
 func _fill() -> void:
 	if _held:
 		_held = false
 		body.release()
-	for c in _box.get_children():
-		_box.remove_child(c)
+	for c in get_children():
+		remove_child(c)
 		c.queue_free()
 	_sync.clear()
-	visible = what != ""
-	if what == "coat":
-		var fur: int = body.hide().cover
-		for k in ([0, 1, 2, 3] if fur == 2 else [0, 1, 2]):
-			_slider([["Складки", "Чешуйки", "Длина шерсти"][fur], "Размер узора", "Блеск", "Грива"][k],
-				func() -> float: return body.coat_tune(k), func(v: float) -> void: body.set_coat_tune(k, v))
-	elif what == "part":
-		var look := body.part_look(part)
-		var top := HBoxContainer.new()
-		top.add_theme_constant_override("separation", 6)
-		var pic := RoundButton.new(64)
-		pic.picture = Look.thumb("part%02d" % look)
-		pic.zoom = 0.9
-		pic.flat = true
-		pic.mouse_filter = MOUSE_FILTER_IGNORE
-		top.add_child(pic)
-		var k := kind(look)
-		if k == "eye":
-			var dye := RoundButton.new(44)
-			dye.flat = true
-			dye.name = "tint"
-			dye.pressed.connect(func() -> void: tint_wanted.emit(dye))
-			_sync.append(func() -> void:
-				dye.paint = PackedColorArray([body.tint(part)])
+	if part < 0:
+		return
+	var look := body.part_look(part)
+	var k := kind(look)
+	var x := 0.0
+	var name_ := Look.over(Look.word(Look.part_name(look), Look.MID, Look.PAPER, true))
+	add_child(name_)
+	name_.position = Vector2(0, 30 - name_.get_minimum_size().y * 0.5)
+	x += name_.get_minimum_size().x + 22
+	if k == "eye":
+		var dye := _button("tint", x, func() -> void: open = "" if open == "tint" else "tint")
+		dye.icon = ""
+		_sync.append(func() -> void:
+			var c := PackedColorArray([body.tint(part)])
+			if c != dye.paint:
+				dye.paint = c
 				dye.queue_redraw())
-			top.add_child(dye)
-		if k == "limb":
-			for step: Array in [["minus", -1], ["plus", 1]]:
-				var b := RoundButton.new(40)
-				b.flat = true
-				b.icon = step[0]
-				b.name = "toes_" + step[0]
-				b.pressed.connect(func() -> void: body.set_toes(part, body.toes(part) + step[1]))
-				top.add_child(b)
-		if k in TUNES:
-			var tune := RoundButton.new(44)
-			tune.icon = "tune"
-			tune.flat = true
-			tune.on = open
-			tune.name = "tune"
-			tune.pressed.connect(func() -> void: open = not open)
-			top.add_child(tune)
-		var trash := RoundButton.new(44)
-		trash.icon = "trash"
-		trash.flat = true
-		trash.name = "trash"
-		trash.pressed.connect(func() -> void: throw_wanted.emit())
-		top.add_child(trash)
-		_box.add_child(top)
-		if open and k in TUNES:
-			for i in TUNES[k].size():
-				if k == "eye" and i == 1 and look != 4:
-					continue
-				_slider(TUNES[k][i], func() -> float: return body.tune(part, i), func(v: float) -> void: body.set_tune(part, i, v))
-	reset_size()
+		dye.on = open == "tint"
+		x += 62
+	if k == "limb":
+		for step: Array in [["minus", -1], ["plus", 1]]:
+			var b := _button("toes_" + step[0], x, func() -> void: body.set_toes(part, body.toes(part) + step[1]))
+			b.icon = step[0]
+			x += 58
+			if step[1] < 0:
+				var many := Look.over(Look.word("", Look.SMALL))
+				add_child(many)
+				many.position = Vector2(x + 2, 16)
+				_sync.append(func() -> void: many.text = "%d пальца" % body.toes(part) if body.toes(part) in [2, 3, 4] else "%d палец" % body.toes(part) if body.toes(part) == 1 else "%d пальцев" % body.toes(part))
+				x += 116
+	if k in TUNES:
+		_button("tune", x, func() -> void: open = "" if open == "tune" else "tune").on = open == "tune"
+		x += 62
+	_button("copy", x, func() -> void: copy_wanted.emit())
+	x += 62
+	_button("trash", x, func() -> void: throw_wanted.emit())
+	x += 62
+	size = Vector2(x, 60)
+	if open == "tune" and k in TUNES:
+		var list := []
+		for i in TUNES[k].size():
+			if k != "eye" or i != 1 or look == 4:
+				list.append(i)
+		for n in list.size():
+			var i: int = list[n]
+			var d := Dial.new(TUNES[k][i], 270)
+			d.position = Vector2(300 * (n % 2), -78 * (ceili(list.size() / 2.0) - n / 2) - 6)
+			d.grabbed.connect(func() -> void:
+				_held = true
+				body.grab())
+			d.moved.connect(func(v: float) -> void: body.set_tune(part, i, v))
+			d.let_go.connect(func() -> void:
+				_held = false
+				body.release())
+			_sync.append(func() -> void: d.show_value(body.tune(part, i)))
+			add_child(d)
+	elif open == "tint" and k == "eye":
+		tray.palette_grid(self, Vector2(28, -104), 12, Tray.COLORS.size(), func() -> String: return "", func(c: Color) -> void: body.set_tint(part, c))
 
 
-func _slider(text: String, now: Callable, use: Callable) -> void:
-	var row := HBoxContainer.new()
-	var name_ := Look.hand(text, 19)
-	name_.custom_minimum_size.x = 118
-	row.add_child(name_)
-	var s := Dial.new()
-	s.custom_minimum_size = Vector2(150, 28)
-	s.grabbed.connect(func() -> void:
-		_held = true
-		body.grab())
-	s.moved.connect(func(v: float) -> void: use.call(v))
-	s.let_go.connect(func() -> void:
-		_held = false
-		body.release())
-	_sync.append(func() -> void: s.show_value(now.call()))
-	row.add_child(s)
-	_box.add_child(row)
+func _button(which: String, x: float, act: Callable) -> RoundButton:
+	var b := RoundButton.new(60)
+	b.icon = which if which in Look.ICONS else ""
+	b.glyph = 36
+	b.name = which
+	b.position = Vector2(x, 0)
+	b.size = b.custom_minimum_size
+	b.pressed.connect(act)
+	add_child(b)
+	return b
 
 
 func _process(_dt: float) -> void:
 	if body == null:
 		return
-	var now := [what, part if what == "part" else -1, body.part_look(part) if what == "part" else -1, open, body.hide().cover if what == "coat" else 0]
+	if part >= body.parts():
+		part = -1
+	var now := [part, body.part_look(part) if part >= 0 else -1, open]
 	if now != _built:
 		_built = now
 		_fill()
@@ -145,14 +133,29 @@ func _process(_dt: float) -> void:
 		f.call()
 
 
-## Верёвочка с бусиной вместо серого ползунка.
+## Тонкая линия с точкой, имя над ней.
 class Dial:
 	extends Control
 	signal grabbed
 	signal moved(v: float)
 	signal let_go
+	var word := Look.over(Look.word("", 22, Look.SOFT))
 	var _v := 0.5
 	var _down := false
+	var _over := false
+
+	func _init(text := "", wide := 270.0) -> void:
+		word.text = text
+		custom_minimum_size = Vector2(wide, 64)
+		size = custom_minimum_size
+		mouse_default_cursor_shape = CURSOR_POINTING_HAND
+		add_child(word)
+		mouse_entered.connect(func() -> void:
+			_over = true
+			queue_redraw())
+		mouse_exited.connect(func() -> void:
+			_over = false
+			queue_redraw())
 
 	func show_value(v: float) -> void:
 		if not _down and not is_equal_approx(v, _v):
@@ -172,15 +175,13 @@ class Dial:
 			_to(e.position.x)
 
 	func _to(x: float) -> void:
-		_v = clampf((x - 12.0) / (size.x - 24.0), 0.0, 1.0)
+		_v = clampf((x - 10.0) / (size.x - 20.0), 0.0, 1.0)
 		moved.emit(_v)
 		queue_redraw()
 
 	func _draw() -> void:
-		var y := size.y * 0.5
-		var x := 12.0 + _v * (size.x - 24.0)
-		draw_line(Vector2(12, y), Vector2(size.x - 12, y), Color(Look.INK, 0.22), 4.0, true)
-		draw_line(Vector2(12, y), Vector2(x, y), Color(Look.OCHRE, 0.8), 4.0, true)
-		draw_circle(Vector2(x, y + 1.5), 9.5, Color(Look.INK, 0.25), true, -1.0, true)
-		draw_circle(Vector2(x, y), 9.0, Look.OCHRE, true, -1.0, true)
-		draw_circle(Vector2(x - 2.5, y - 3), 2.5, Color(1, 1, 1, 0.5), true, -1.0, true)
+		var y := size.y - 18.0
+		var x := 10.0 + _v * (size.x - 20.0)
+		draw_line(Vector2(10, y), Vector2(size.x - 10, y), Color(Look.PAPER, 0.38), 3.0, true)
+		draw_line(Vector2(10, y), Vector2(x, y), Look.OCHRE, 3.0, true)
+		draw_circle(Vector2(x, y), 11.0 if _over or _down else 9.0, Look.PAPER, true, -1.0, true)

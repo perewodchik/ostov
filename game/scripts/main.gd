@@ -4,6 +4,7 @@ extends Node3D
 const SAVE := "user://last.zver"
 
 var shore := Shore.new()
+var stage := Stage.new()
 var camera := Orbit.new()
 var net := Net.new()
 var hud: Hud
@@ -20,6 +21,7 @@ func _ready() -> void:
 	sounds.main = self
 	add_child(sounds)
 	add_child(shore)
+	add_child(stage)
 	add_child(camera)
 	add_child(net)
 	hud = Hud.new(net)
@@ -69,6 +71,7 @@ func _ready() -> void:
 		if views.get(slot) and views[slot] != mine:
 			_forget(slot))
 	_take_place(0)
+	_studio(true)
 	camera.snap()
 	_kick_up()
 	if "--" in OS.get_cmdline_args() or OS.get_cmdline_user_args():
@@ -109,11 +112,19 @@ func _forget(slot: int) -> void:
 	views.erase(slot)
 
 
+## Студия вместо берега, пока лепят, и берег вместо студии на бегу.
+func _studio(on: bool) -> void:
+	stage.visible = on
+	shore.visible = not on
+	camera.environment = stage.env if on else null
+
+
 ## Со стола редактора на берег и обратно.
 func go(on: bool) -> void:
 	if on == walk.on:
 		return
 	hud.walking(on)
+	_studio(not on)
 	mine.gaze = null
 	mine.calm = false
 	if on:
@@ -151,8 +162,11 @@ func _take_place(slot: int) -> void:
 
 func _process(_dt: float) -> void:
 	var busy := hud.visible and not walk.on
-	camera.covered = hud.tray.size.y + 30.0 if busy else 0.0
-	camera.roof = 84.0 if busy else 0.0
+	camera.covered = 150.0 if busy else 0.0
+	camera.roof = 90.0 if busy else 0.0
+	# зверь стоит рядом с полкой, а не посреди экрана: нести деталь недалеко
+	camera.aside = 2.0 * (hud.editor.centre - (0.0 if hud._page == "" else 60.0)) - get_viewport().get_visible_rect().size.x if busy else 0.0
+	stage.follow(mine.position, camera.yaw, mine.box().size)
 	var who: Array[PackedVector4Array] = []
 	for v: CreatureView in views.values():
 		if v.visible: who.append(v.footing())
@@ -196,7 +210,8 @@ func _unhandled_key_input(e: InputEvent) -> void:
 	elif key in [KEY_DELETE, KEY_BACKSPACE]:
 		hud.editor.throw_away()
 	elif key == KEY_ESCAPE:
-		hud.editor.let_go()
+		if not hud.shut():
+			hud.editor.let_go()
 	elif key == KEY_F11 and not e.echo:
 		var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)

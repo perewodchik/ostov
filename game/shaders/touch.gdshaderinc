@@ -6,6 +6,7 @@ uniform float pop_age = 9.0;
 // Для картинок лотка: показать только эту часть и кусочек кожи вокруг.
 uniform float only = -1.0;
 uniform vec4 crop = vec4(0.0, 0.0, 0.0, 9.0);
+uniform vec4 trim = vec4(0.0, 0.0, 0.0, -1.0); // ровный обрез у корня
 uniform bool whole = false; // обрезать кругом и саму часть
 
 float bell(float x) { return exp(-x * x); }

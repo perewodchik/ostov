@@ -1,0 +1,120 @@
+extends Node
+# Кадры интерфейса: tools/robot.sh ui=папка [poses=eyes,hover,carry,part,paint,beasts,net,gear,run] [who=0] [SIZE=1920x1080]
+var main: Node3D
+var args := {}
+var ed: Editor
+var tray: Tray
+var b: Sculptor
+
+
+func _ready() -> void:
+	ed = main.hud.editor
+	tray = main.hud.tray
+	b = main.mine.body
+	var who: String = args.get("who", "0")
+	if who.begins_with("s"): b.surprise(int(who.substr(1)))
+	else: b.preset(int(who))
+	RenderingServer.render_loop_enabled = false
+	main.mine._blink_in = 1000.0
+	for i in 5: await get_tree().process_frame
+	while not b.settled(): await get_tree().process_frame
+	ed.look_whole()
+	for pose: String in args.get("poses", "eyes,part,carry,cover,pattern,dyes,sets,beasts,net,gear").split(","):
+		await _pose(pose)
+		await _snap(pose)
+		await _clear()
+	get_tree().quit()
+
+
+func _mouse(at: Vector2, press := -1) -> void:
+	var k := get_viewport().get_screen_transform()
+	var m := InputEventMouseMotion.new()
+	m.position = k * at
+	m.global_position = m.position
+	Input.parse_input_event(m)
+	if press >= 0:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.pressed = press == 1
+		e.position = m.position
+		e.global_position = m.position
+		Input.parse_input_event(e)
+	for i in 3: await get_tree().process_frame
+
+
+func _open(d: int) -> void:
+	tray.drawer = -1
+	tray.open(d)
+	for it: Shelf.Item in tray.shelf._shown:
+		while not it.ready or it.come < 1.0: await get_tree().process_frame
+
+
+func _pose(pose: String) -> void:
+	if pose.is_valid_int():
+		await _open(int(pose))
+		return
+	match pose:
+		"eyes":
+			await _open(0)
+			await _mouse(tray._row.get_child(2).get_global_rect().get_center())
+		"carry", "land":
+			await _open(3)
+			main.camera.snap()
+			var t: Control = tray._row.get_child(1)
+			await _mouse(t.get_global_rect().get_center(), 1)
+			var n := b.nodes()
+			await _mouse(ed.screen(n[2]) + Vector2(-60, -190))
+			if pose == "land": await _mouse(ed.screen(n[2]) + Vector2(0, -25))
+		"part", "tint", "tune":
+			await _open(3)
+			for i in b.parts():
+				if Sculptor.design_group(b.part_look(i)) == {part = 5, tint = 0, tune = 0}[pose]:
+					ed.select(i)
+					break
+			for i in 3: await get_tree().process_frame
+			if pose != "part": main.hud.card.open = pose
+		"cover": await _open(9)
+		"pattern": await _open(10)
+		"dyes": await _open(11)
+		"sets": await _open(12)
+		"beasts", "net", "gear":
+			await _open(0)
+			if pose == "beasts" and Herd.names().is_empty():
+				RenderingServer.render_loop_enabled = true
+				main.hud.herd._name.text = "Рыжик"
+				main.hud.herd.keep()
+				for i in 6: await get_tree().process_frame
+				RenderingServer.render_loop_enabled = false
+			main.hud.turn_page({beasts = "beasts", net = "house", gear = "gear"}[pose])
+		"bake":
+			# портреты готовых зверей для списка
+			RenderingServer.render_loop_enabled = true
+			for i in 3:
+				b.preset(i)
+				while not b.settled(): await get_tree().process_frame
+				for k in 12: await get_tree().process_frame
+				var pic := await Herd.portrait(main.mine)
+				pic.save_png("%s/beast%d.png" % [args.ui, i])
+			RenderingServer.render_loop_enabled = false
+		"run":
+			main.go(true)
+			for i in 20: await get_tree().process_frame
+
+
+func _clear() -> void:
+	ed.let_go()
+	ed.select(-1)
+	main.hud.shut()
+	main.hud.card.open = ""
+	await _mouse(Vector2(1000, 60), 0)
+
+
+func _snap(pose: String) -> void:
+	for i in 14: await get_tree().process_frame
+	main.camera.snap()
+	RenderingServer.render_loop_enabled = true
+	for i in int(args.get("frames", "9")): await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png("%s/%s.png" % [args.ui, pose])
+	RenderingServer.render_loop_enabled = false
+	print("кадр ", pose, " память видео %d МБ, сетки %d МБ, всё %s" % [RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED) >> 20, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_BUFFER_MEM_USED) >> 20, OS.get_memory_info()])

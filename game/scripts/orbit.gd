@@ -11,6 +11,10 @@ var dist := 6.2
 var covered := 0.0
 ## А столько сверху занято кнопками.
 var roof := 0.0
+## И столько слева занято деталями.
+var aside := 0.0
+## Объектив редактора длинный: зверь в нём не искажён.
+const LENS := 24.0
 ## Бежит следом за зверем, а не стоит у стола.
 var chase := false
 var _idle := 9.0 # сколько секунд мышь не трогали
@@ -19,6 +23,7 @@ var _rest := 0.0
 var _kick := 0.0
 var _kick_v := 0.0
 var _tall := 1.0
+var _slow := 0.0 # поворачивается сама: не спешит
 var _over := 0.0 # насколько приподнялась над препятствием
 var _arm := 6.2
 var _now := Vector3(0, 0.12, 6.2)
@@ -26,7 +31,7 @@ var _look := Vector3.ZERO
 
 
 func _init() -> void:
-	fov = 34
+	fov = LENS
 	near = 0.05
 	far = 1200
 	var a := CameraAttributesPractical.new()
@@ -91,17 +96,17 @@ func bump(speed: float) -> void:
 ## Приближает к точке под мышью: навёл на голову, покрутил, и голова во весь экран.
 func zoom(steps: float, to: Variant = null) -> void:
 	var was := dist
-	dist = clampf(dist * pow(0.9, steps), 0.9, 16.0)
+	dist = clampf(dist * pow(0.9, steps), 1.0, 24.0)
 	if to != null:
 		target = to + (target - to) * dist / was
-	target = home + (target - home).limit_length(clampf(4.0 - dist * 0.4, 0.0, 2.6))
+	target = home + (target - home).limit_length(clampf(4.0 - dist * 0.28, 0.0, 2.6))
 
 
 ## Показывает место `at` целиком: `r` метров вверх и вниз от него, над лотком.
 func frame(at: Vector3, r: float) -> void:
 	target = at
 	var high := maxf(get_viewport().get_visible_rect().size.y, 1.0)
-	dist = clampf(r / (tan(deg_to_rad(fov * 0.5)) * (1.0 - (covered + roof) / high)), 0.9, 16.0)
+	dist = clampf(r / (tan(deg_to_rad(fov * 0.5)) * (1.0 - (covered + roof) / high)), 1.0, 24.0)
 
 
 func slide(by: Vector2) -> void:
@@ -110,22 +115,34 @@ func slide(by: Vector2) -> void:
 	target = home + (target - home).limit_length(2.6)
 
 
+## Сама поворачивает к другому боку, плавно.
+func swing(to: float) -> void:
+	yaw = _now.x + angle_difference(_now.x, to)
+	_slow = 1.0
+
+
 func snap() -> void:
 	_now = Vector3(yaw, pitch, dist)
 	_look = target
-	v_offset = _aside()
+	if not chase:
+		fov = LENS
+	v_offset = _shift(roof - covered)
+	h_offset = _shift(-aside)
 	_place()
 
 
-func _aside() -> float:
-	return (roof - covered) * tan(deg_to_rad(fov * 0.5)) * dist / maxf(get_viewport().get_visible_rect().size.y, 1.0) if is_inside_tree() else 0.0
+## На сколько метров сдвинуть кадр, чтобы `px` точек экрана с краю остались не у дел.
+func _shift(px: float) -> float:
+	return px * tan(deg_to_rad(fov * 0.5)) * dist / maxf(get_viewport().get_visible_rect().size.y, 1.0) if is_inside_tree() else 0.0
 
 
 func _process(dt: float) -> void:
-	var k := 1.0 - exp(-dt * 14.0)
+	_slow = maxf(_slow - dt * 0.9, 0.0)
+	var k := 1.0 - exp(-dt * lerpf(14.0, 4.0, _slow))
 	_now = _now.lerp(Vector3(yaw, pitch, dist * (1.0 + 0.16 * _rush)), k)
-	v_offset = lerpf(v_offset, _aside(), k)
-	fov = lerpf(fov, 50.0 + 9.0 * smoothstep(0.55, 1.0, _rush) if chase else 34.0, 1.0 - exp(-dt * 4.0))
+	v_offset = lerpf(v_offset, _shift(roof - covered), k)
+	h_offset = lerpf(h_offset, _shift(-aside), k)
+	fov = lerpf(fov, 50.0 + 9.0 * smoothstep(0.55, 1.0, _rush) if chase else LENS, 1.0 - exp(-dt * 4.0))
 	if chase:
 		# вдоль земли камера держится крепче, чем вверх и вниз: прыжки и кочки её не трясут
 		var flat := 1.0 - exp(-dt * 9.0)
@@ -143,7 +160,8 @@ func _process(dt: float) -> void:
 func _free(up: float) -> Array:
 	var tilt := minf(_now.y + up, 1.35)
 	var arm := Vector3(sin(_now.x) * cos(tilt), sin(tilt), cos(_now.x) * cos(tilt))
-	if not is_inside_tree():
+	# в редакторе берега нет: камни на пути не мешают
+	if not is_inside_tree() or not chase:
 		return [arm, _now.z]
 	var q := PhysicsRayQueryParameters3D.create(_look, _look + arm * (_now.z + 0.3), 1)
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)

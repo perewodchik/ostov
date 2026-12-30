@@ -6,7 +6,11 @@ extends Control
 signal used
 signal selected(part: int)
 
-const NEAR := 17.0
+const NEAR := 22.0
+## Где на экране стоит то, что показывает камера: весь зверь или близко то место, куда лепят.
+const WHOLE := 1090.0
+const CLOSE := 930.0
+var centre := WHOLE
 
 var view: CreatureView
 var camera: Orbit
@@ -45,6 +49,8 @@ var _seen := 0.0
 var _glance := 0.0 # ещё столько секунд зверь смотрит на новую часть
 var _glance_at := Vector3.ZERO
 var _puffs: Array[Dictionary] = []
+var _hand := TextureRect.new()
+var _seen_at := Vector2.ZERO
 var skeleton := false
 
 
@@ -52,20 +58,28 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	mouse_filter = MOUSE_FILTER_STOP
 	over.draw.connect(_draw_over)
+	_hand.mouse_filter = MOUSE_FILTER_IGNORE
+	_hand.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_hand.material = CanvasItemMaterial.new()
+	_hand.material.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA
+	_hand.visible = false
+	over.add_child(_hand)
 
 
 ## Отойти и показать всего зверя.
 func look_whole() -> void:
 	var box := view.box()
 	var high := box.position.y + box.size.y
+	centre = WHOLE
 	camera.frame(view.position + Vector3(0, high * 0.5, box.get_center().z), _whole(box))
 
 
 ## Какой радиус вмещает всего зверя: по высоте впритык, по длине с учётом того, что экран широкий.
 func _whole(box: AABB) -> float:
-	var free := maxf(camera.get_viewport().get_visible_rect().size.y - camera.covered - camera.roof, 1.0)
-	var wide := camera.get_viewport().get_visible_rect().size.x / free
-	return maxf((box.position.y + box.size.y) * 0.55, box.size.z * 0.60 / wide)
+	var screen_ := camera.get_viewport().get_visible_rect().size
+	var free := maxf(screen_.y - camera.covered - camera.roof, 1.0)
+	var wide := 2.0 * (WHOLE - Tray.WIDE - 10.0) / free
+	return maxf((box.position.y + box.size.y) * 0.51, box.size.z * 0.44 / wide)
 
 
 ## Ящик открыли: камера подходит к тому месту, куда эти части лепят, чтобы нести было недалеко.
@@ -79,6 +93,10 @@ func look_for(drawer: int) -> void:
 	var long := n[0].distance_to(n[last])
 	# ноги, руки и стопы ставят на зверя целиком: видно, достанут ли до земли
 	var low := 0.0
+	# к полке поворачивается тот конец зверя, к которому несут: морда или хвост
+	var tail := drawer == 8
+	if drawer in [0, 1, 2, 3, 8] and (sin(camera.yaw) > 0.0) == tail:
+		camera.swing(-camera.yaw)
 	match drawer:
 		0, 1, 2, 3:
 			var head := n[0]
@@ -98,6 +116,7 @@ func look_for(drawer: int) -> void:
 		8:
 			at = Vector3(0, n[last].y, n[last].z).lerp(Vector3(0, n[last - 3].y, n[last - 3].z), 0.5)
 			r = minf(maxf(long * 0.24, 0.30), r)
+	centre = CLOSE if drawer in [0, 1, 2, 3, 8] else WHOLE
 	if r < high * 0.55 and drawer not in [4, 5, 6]: low = r * (0.42 if drawer != 7 else 0.25) # само место ниже середины, ближе к деталям
 	camera.frame(view.position + at + Vector3(0, low, 0), r)
 
@@ -135,6 +154,15 @@ func _on_plane(p: Vector3, normal: Vector3, at := _mouse) -> Vector3:
 	return p if hit == null else p + (hit - p).limit_length(6.0)
 
 
+## Точек экрана в метре на том расстоянии, где стоит зверь.
+func _scale_here() -> float:
+	return get_viewport_rect().size.y / (2.0 * tan(deg_to_rad(camera.fov * 0.5)) * maxf(camera.global_position.distance_to(view.position + body().nodes()[0]), 0.1))
+
+
+func _hand_size() -> float:
+	return clampf(tray.shelf.held_size() * _scale_here(), 60.0, 520.0)
+
+
 # --- с лотка
 
 func take(look: int, tile: Tile, at: Vector2) -> void:
@@ -142,7 +170,7 @@ func take(look: int, tile: Tile, at: Vector2) -> void:
 	select(-1)
 	_look = look
 	_tile = tile
-	_tile.gone = true
+	tray.shelf.take(look)
 	_mouse = at
 	_was = at
 	_sticky = false
@@ -177,7 +205,7 @@ func _input(e: InputEvent) -> void:
 
 
 func _over_tray() -> bool:
-	return tray.get_global_rect().has_point(_mouse)
+	return _mouse.x < Tray.WIDE - 60.0
 
 
 # --- мышь по зверю
@@ -407,9 +435,8 @@ func _drop() -> void:
 		got = b.carry_end()
 	mode = IDLE
 	_look = -1
-	if _tile:
-		_tile.gone = false
-		_tile = null
+	_tile = null
+	tray.shelf.give_back()
 	select(got, left)
 	if got >= 0 and _handles:
 		view.pop(_handles.at)
@@ -429,11 +456,28 @@ func let_go() -> void:
 	mode = IDLE
 	_look = -1
 	_limb = -1
-	if _tile:
-		_tile.gone = false
-		_tile = null
+	_tile = null
+	tray.shelf.give_back()
 	if part >= body().parts():
 		select(-1)
+
+
+## Такая же вторая: сразу в руке, осталось показать место.
+func copy_part() -> void:
+	if part < 0 or busy() or body().waking() or not body().room_for(body().part_look(part)):
+		return
+	var from := part
+	let_go()
+	_look = body().part_look(from)
+	tray.shelf.take(_look)
+	_was = _mouse
+	_sticky = true
+	_landed = false
+	_ghost = 0.0
+	_off = Vector2.ZERO
+	select(-1)
+	mode = CARRY
+	body().carry_part(from, true)
 
 
 func throw_away() -> void:
@@ -599,7 +643,11 @@ func _process(dt: float) -> void:
 	var want: float = 1.0 if skeleton or busy() or _wheel_quiet > 0.0 or _hit or _grip or part >= 0 else 0.0
 	_seen = move_toward(_seen, want, dt * 6.0)
 	_ghost = move_toward(_ghost, 0.0 if _landed else 1.0, dt * 7.0)
-	_swing = lerpf(_swing, 0.0, 1.0 - exp(-dt * 6.0))
+	_swing = lerpf(_swing, clampf((_mouse.x - _seen_at.x) / maxf(dt, 0.004) * 0.0006, -0.6, 0.6), 1.0 - exp(-dt * 8.0))
+	_seen_at = _mouse
+	tray.shelf.busy = busy() or _wheel_quiet > 0.0
+	if _look >= 0 and _ghost > 0.0:
+		tray.shelf.carry(_hand_size(), _swing)
 	for p in _puffs:
 		p.age += dt
 	_puffs = _puffs.filter(func(p: Dictionary) -> bool: return p.age < 0.6)
@@ -625,12 +673,16 @@ func _draw_over() -> void:
 				over.draw_line(p.at + d * r, p.at + d * (r + 11.0 * (1.0 - t)), c, 3.0, true)
 			else:
 				over.draw_circle(p.at + d * r * (0.6 + 0.4 * float(i % 3)), 8.0 * (1.0 - t), Color(c, c.a * 0.7), true, -1.0, true)
-	if _look >= 0 and mode in [CARRY, END] and _ghost > 0.01 and _tile:
-		var s := Vector2.ONE * lerpf(70.0, 168.0, ease(_ghost, 0.5))
-		over.draw_set_transform(_mouse + Vector2(0, 10), clampf(_swing, -0.5, 0.5))
-		over.draw_texture_rect(_tile.picture, Rect2(-s * 0.5 + Vector2(6, 16), s), false, Color(0.1, 0.07, 0.03, 0.22 * _ghost))
-		over.draw_texture_rect(_tile.picture, Rect2(-s * 0.5, s), false, Color(1, 1, 1, _ghost))
-		over.draw_set_transform(Vector2.ZERO)
+	if _look >= 0 and mode in [CARRY, END] and _ghost > 0.01 and tray.shelf.held():
+		# сама деталь в руке, того размера, какой станет на звере
+		var s := tray.shelf.hand_side() * lerpf(0.7, 1.0, ease(_ghost, 0.5))
+		_hand.visible = true
+		_hand.texture = tray.shelf.hand_picture()
+		_hand.size = Vector2(s, s)
+		_hand.position = _mouse - _hand.size * 0.5
+		_hand.modulate = Color(_ghost, _ghost, _ghost, _ghost)
+	else:
+		_hand.visible = false
 
 
 func _notification(what: int) -> void:

@@ -1,36 +1,52 @@
 class_name RoundButton
 extends Control
-# Круглая кнопка: значок карандашом, картинка или мазок краски. Подрастает под мышью.
+# Кнопка без плашки: значок, слово или краска. Под мышью светлеет, выбранная тёплая.
 
 signal pressed
 signal hovered(on: bool)
 
 var icon := ""
-var picture: Texture2D
-var zoom := 1.0
-## Мазки краски: один цвет или спина, живот, яркое и узор.
+var text := "":
+	set(v):
+		text = v
+		_fit()
+var big := true
+## Главная кнопка: слово на тёплой заливке.
+var solid := false
+## Черта под выбранным словом, черта слева у выбранного значка.
+var line := ""
 var paint: PackedColorArray
 var on := false:
 	set(v):
 		on = v
 		queue_redraw()
-var disabled := false
-var tip := ""
-var flat := false
+var disabled := false:
+	set(v):
+		if v != disabled:
+			disabled = v
+			queue_redraw()
+var glyph := 42.0
 var _hover := 0.0
 var _down := false
 var _over := false
 
 
-func _init(size_ := 52.0) -> void:
+func _init(size_ := 64.0) -> void:
 	custom_minimum_size = Vector2(size_, size_)
 	size_flags_vertical = SIZE_SHRINK_CENTER
+	mouse_default_cursor_shape = CURSOR_POINTING_HAND
 	mouse_entered.connect(func() -> void:
 		_over = true
 		hovered.emit(true))
 	mouse_exited.connect(func() -> void:
 		_over = false
 		hovered.emit(false))
+
+
+func _fit() -> void:
+	var w := Look.font(big).get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, Look.MID if big else Look.SMALL).x
+	custom_minimum_size = Vector2(w + (144.0 if solid else 28.0), 72.0 if solid else 60.0)
+	queue_redraw()
 
 
 func _gui_input(e: InputEvent) -> void:
@@ -42,7 +58,7 @@ func _gui_input(e: InputEvent) -> void:
 
 
 func _process(dt: float) -> void:
-	var to := (0.4 if _down else 1.0) if _over and not disabled else 0.0
+	var to := 1.0 if _over and not disabled else 0.0
 	if not is_equal_approx(_hover, to):
 		_hover = move_toward(_hover, to, dt * 8.0)
 		queue_redraw()
@@ -50,37 +66,26 @@ func _process(dt: float) -> void:
 
 func _draw() -> void:
 	var c := size * 0.5
-	var r := minf(size.x, size.y) * 0.5 - 4.0 + 3.0 * _hover
-	var dim := 0.35 if disabled else 1.0
-	if not flat:
-		draw_circle(c + Vector2(0, 3), r + 1.5, Color(0.10, 0.08, 0.05, 0.22 * dim), true, -1.0, true)
-	var bg := Look.PAPER if not flat else Color(Look.WELL, 0.75)
-	draw_circle(c, r, Color(bg.lerp(Look.OCHRE, 0.18 * _hover), (0.95 if not flat else bg.a) * (0.6 + 0.4 * dim)), true, -1.0, true)
+	var push := 0.95 if _down and _over else 1.0
+	var ink := Look.OCHRE if on and not text else Look.FAINT if disabled else Look.PAPER if on else Look.SOFT.lerp(Look.PAPER, _hover)
+	if solid:
+		Look.bar(self, Rect2(c - size * 0.5 * push, size * push), Look.OCHRE.lerp(Color(1.0, 0.72, 0.45), _hover))
+		ink = Look.INK
+	if text:
+		var f := Look.font(big)
+		var s := Look.MID if big else Look.SMALL
+		var w := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, s).x
+		if not solid:
+			draw_string_outline(f, Vector2(c.x - w * 0.5, c.y + (f.get_ascent(s) - f.get_descent(s)) * 0.5), text, HORIZONTAL_ALIGNMENT_LEFT, -1, s, 9, Color(Look.NIGHT, 0.6))
+		draw_string(f, Vector2(c.x - w * 0.5, c.y + (f.get_ascent(s) - f.get_descent(s)) * 0.5), text, HORIZONTAL_ALIGNMENT_LEFT, -1, s, ink)
+		if on:
+			Look.bar(self, Rect2(c.x - w * 0.47, c.y + s * 0.92, w * 0.94, 4), Look.OCHRE)
 	if paint.size() == 1:
-		draw_circle(c, r * 0.80, paint[0], true, -1.0, true)
-		draw_circle(c + Vector2(-0.26, -0.30) * r, r * 0.17, Color(1, 1, 1, 0.35), true, -1.0, true)
-	elif paint.size() >= 4:
-		_orb(c, r * 0.84)
-	if picture:
-		var s := Vector2.ONE * r * 2.0 * zoom * (1.0 + 0.08 * _hover)
-		draw_texture_rect(picture, Rect2(c - s * 0.5, s), false, Color(1, 1, 1, dim))
+		var r := minf(size.x, size.y) * 0.5 - 9.0
+		if on or _hover > 0.0:
+			draw_circle(c, r + 5.5, Color(Look.OCHRE if on else Look.PAPER, 1.0 if on else _hover * 0.8), false, 3.0, true)
+		Look.dot(self, c, r * push, paint[0])
 	if icon:
-		Look.icon(self, icon, c, r * 1.12, Color(Look.INK, 0.85 * dim))
-	if on:
-		draw_arc(c, r + 1.0, 0, TAU, 64, Look.OCHRE, 3.0, true)
-
-
-## Маленький зверёк из четырёх красок: спина сверху, живот снизу, полосы и яркий бок.
-func _orb(c: Vector2, r: float) -> void:
-	draw_circle(c, r, paint[0], true, -1.0, true)
-	var low := PackedVector2Array()
-	for i in 25:
-		var a := lerpf(0.10 * PI, 0.90 * PI, i / 24.0)
-		low.append(c + Vector2(cos(a), sin(a)) * r)
-	draw_colored_polygon(low, paint[1])
-	for i in 3:
-		var x := (i - 1) * 0.46
-		var top := -sqrt(1.0 - x * x) * 0.97
-		draw_line(c + Vector2(x, top) * r, c + Vector2(x * 0.9 - 0.06, top + 0.55) * r, paint[3], r * 0.17, true)
-	draw_circle(c + Vector2(0.50, 0.12) * r, r * 0.23, paint[2], true, -1.0, true)
-	draw_circle(c + Vector2(-0.34, -0.42) * r, r * 0.12, Color(1, 1, 1, 0.35), true, -1.0, true)
+		Look.icon(self, icon, c, glyph * (1.0 + 0.06 * _hover) * push, ink)
+		if on and line == "left":
+			Look.bar(self, Rect2(-20, c.y - 15, 4, 30), Look.OCHRE)

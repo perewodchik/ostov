@@ -42,7 +42,7 @@ func _ready() -> void:
 				var at := Vector2.ZERO
 				var on := {}
 				for tries in 400:
-					at = Vector2(rng.randf_range(200, 1400), rng.randf_range(60, 640))
+					at = Vector2(rng.randf_range(620, 1880), rng.randf_range(80, 940))
 					var r := ed._ray(at)
 					on = b.pick(r[0], r[1])
 					if on: break

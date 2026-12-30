@@ -5,6 +5,9 @@ extends Node
 #   -- clip=папка build=0                      кадры сборки одного зверя подряд
 #   -- seams=папка [seeds=p0,7] [held=1]      стыки кожи крупно: суставы, корни частей, глаза, рога (dev/seams.gd)
 #   -- host | seek | join=адрес                два экземпляра: одно и то же ли у них тело
+## Пустое место справа от полки и слева от зверя.
+const EMPTY := Vector2(700, 300)
+
 var main: Node3D
 var args := {}
 var ed: Editor
@@ -73,8 +76,8 @@ func _ready() -> void:
 		n.robot = self
 		n.args = args
 		add_child(n)
-	elif "plant" in args or "storm" in args or "cost" in args or "count" in args or "round" in args or "wall" in args or "studio" in args or "looks" in args or "fists" in args or "pan" in args:
-		var n: Node = load("res://dev/%s.gd" % ("pan" if "pan" in args else "plant" if "plant" in args else "storm" if "storm" in args else "cost" if "cost" in args or "count" in args else "round" if "round" in args else "wall" if "wall" in args else "studio" if "studio" in args else "fists" if "fists" in args else "looks")).new()
+	elif "plant" in args or "storm" in args or "cost" in args or "count" in args or "round" in args or "looks" in args or "fists" in args or "pan" in args or "one" in args or args.get("ui", "1") != "1":
+		var n: Node = load("res://dev/%s.gd" % ("pan" if "pan" in args else "one" if "one" in args else "ui" if args.get("ui", "1") != "1" else "plant" if "plant" in args else "storm" if "storm" in args else "cost" if "cost" in args or "count" in args else "round" if "round" in args else "fists" if "fists" in args else "looks")).new()
 		n.main = main
 		n.args = args
 		add_child(n)
@@ -188,7 +191,7 @@ func wait(sec: float) -> void:
 ## Поворот вида правой кнопкой до нужного угла.
 func look(yaw: float, pitch := 0.12, dist := 0.0) -> void:
 	var c: Orbit = main.camera
-	var from := Vector2(300, 260)
+	var from := EMPTY
 	await glide(from, 2)
 	var by := Vector2((c.yaw - yaw) / 0.006, (pitch - c.pitch) / 0.005)
 	mouse("down", from, MOUSE_BUTTON_RIGHT)
@@ -220,13 +223,21 @@ func on_part(i: int, along: float, up := 0.0, side := 0.0) -> Vector2:
 	return ed.screen(h.at + h.axis * h.reach * along + (h.up * up + h.side * side) * h.wide)
 
 
+## Открывает ящик так же, как игрок: сперва «Лепить» или «Красить», потом значок.
+func tab(d: int) -> void:
+	if tray.painting() != (d >= Tray.PAINT):
+		await click_on(main.hud._dye if d >= Tray.PAINT else main.hud._sculpt)
+	if tray.drawer != d:
+		await click_on(tray._tabs[d])
+
+
 ## Берёт с лотка и несёт туда, куда покажет `at` (место считается, когда камера уже подошла).
 func stick(which: int, at: Callable, one := false) -> int:
 	if tray.drawer != Sculptor.design_group(which):
-		await click_on(tray._tabs[Sculptor.design_group(which)])
+		await tab(Sculptor.design_group(which))
 	# до нужного места в кадре не дотянуться: отходим, как отошёл бы игрок
 	await still()
-	if not Rect2(60, 90, 1480, 560).has_point(at.call()):
+	if not Rect2(620, 90, 1240, 830).has_point(at.call()):
 		ed.look_whole()
 		await still()
 	var t: Control = tray._row.find_child("part%d" % which, false, false)
@@ -262,12 +273,12 @@ func _build(i: int) -> void:
 
 
 func _paint(cover: int, pattern: int, palette: int) -> void:
-	await click_on(tray._tabs[Tray.PAINT])
-	await still()
 	for n: String in ["cover%d" % cover, "pattern%d" % pattern, "palette%d" % palette]:
+		await tab({c = Tray.PAINT, a = Tray.PATTERN}.get("a" if n.begins_with("pattern") else n[0], Tray.SETS))
+		await still()
 		await click_on(tray._row.find_child(n, true, false))
 		await frames(3)
-	await glide(Vector2(360, 300), 3)
+	await glide(EMPTY, 3)
 	await settle(main.mine)
 
 
@@ -369,7 +380,7 @@ func _stages() -> void:
 	await settle(main.mine)
 	await look(1.0, 0.08)
 	if args.get("part", "1") == "1":
-		await click_on(tray._tabs[3])
+		await tab(3)
 		await frames(8)
 		await glide(tray._row.get_child(2).get_global_rect().get_center(), 3)
 		mouse("down", _cursor)
@@ -462,6 +473,7 @@ func _reach() -> void:
 		for d in 9:
 			tray.drawer = -1
 			tray.open(d)
+			await frames(1)
 			main.camera.snap()
 			await frames(3)
 			var last := b.nodes().size() - 1
@@ -591,14 +603,14 @@ func _bend_test() -> void:
 		var k := b.handles(horn, false)
 		expect(k.axis.angle_to(h.axis) > 0.1, "за кончик рог поворачивается: %.2f" % k.axis.angle_to(h.axis))
 		var body_before := b.nodes()
-		await stroke(on_body(1.0, 0.0, 0.0), on_body(1.0, 0.0, 0.0) + Vector2(0, -60))
+		await stroke(ed.screen(b.nodes()[1]), ed.screen(b.nodes()[1]) + Vector2(0, -70))
 		expect(b.nodes()[0].distance_to(body_before[0]) > 0.05 or b.nodes()[1].distance_to(body_before[1]) > 0.05, "шею можно тянуть за позвонок")
 		expect(b.handles(horn, false).at.distance_to(k.at) > 0.03, "и рог едет вместе с головой")
 		main.hud.back()
 		main.hud.back()
 		main.hud.back()
 	await settle(main.mine)
-	await click_on(tray._tabs[4])
+	await tab(4)
 	await still()
 	var leg := _find(25)
 	h = b.handles(leg, false)
@@ -655,32 +667,33 @@ func _body_test() -> void:
 	expect(b.nodes().size() > count, "хвост вытягивается: позвонков %d -> %d" % [count, b.nodes().size()])
 	main.hud.back()
 	var d0: float = main.camera.dist
-	await wheel(Vector2(300, 250), 3)
+	await wheel(EMPTY, 3)
 	expect(main.camera.dist < d0 and b.rest_nodes() == n0, "колесо в пустоте только приближает")
 	main.camera.dist = d0
 	main.camera.target = main.camera.home
 	var y0: float = main.camera.yaw
-	await stroke(Vector2(300, 250), Vector2(380, 250))
+	await stroke(EMPTY, EMPTY + Vector2(90, 0))
 	expect(absf(main.camera.yaw - y0) > 0.2 and b.rest_nodes() == n0, "тянуть пустоту: поворот вида")
 
 
 func _paint_test() -> void:
-	await click_on(tray._tabs[Tray.PAINT])
+	await tab(Tray.PAINT)
 	await frames(3)
 	var was: int = b.hide().cover
 	var t: Control = tray._row.find_child("cover1", true, false)
 	await glide(t.get_global_rect().get_center(), 3)
 	await frames(2)
 	expect(b.hide().cover == 1, "навёл на чешую: зверь её примерил")
-	await glide(Vector2(300, 250), 3)
+	await glide(EMPTY, 3)
 	await frames(2)
 	expect(b.hide().cover == was, "увёл мышь: прежняя кожа")
 	await click_on(t)
-	await glide(Vector2(300, 250), 3)
+	await glide(EMPTY, 3)
 	expect(b.hide().cover == 1, "нажал: осталась")
+	await tab(Tray.DYES)
 	await click_on(tray._row.find_child("pot_back", true, false))
 	await frames(2)
-	var c: RoundButton = tray.over.find_child("color21", true, false)
+	var c: RoundButton = tray._row.find_child("color21", true, false)
 	var dye := c.paint[0]
 	await click_on(c)
 	await frames(2)
@@ -688,7 +701,9 @@ func _paint_test() -> void:
 	main.hud.back()
 	main.hud.back()
 	expect(b.hide().cover == was, "и всё отменяется")
-	await click_on(main.hud.find_child("beast1", true, false))
+	await click_on(main.hud._icons.beasts)
+	await frames(2)
+	await click_on(main.hud.herd.find_child("beast1", true, false))
 	expect(b.part_look(0) == 8, "готовый зверь ставится кнопкой")
 	await settle(main.mine)
 	expect(main.mine.count(CreatureView.FUR) == 0, "и он в чешуе")

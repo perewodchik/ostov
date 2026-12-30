@@ -583,6 +583,16 @@ impl Sculptor {
         c
     }
 
+    /// Открывает сохранённого зверя как обычную правку: прежний вернётся по «Отменить».
+    #[func]
+    fn bring(&mut self, bytes: PackedByteArray) -> bool {
+        let Some(g) = Genome::from_bytes(bytes.as_slice()) else { return false };
+        self.studio.release();
+        let c = self.studio.change(|_| g.clone());
+        self.swapped();
+        c
+    }
+
     #[func]
     fn undo(&mut self) -> bool {
         self.step_back(|s| s.undo())
@@ -1085,10 +1095,17 @@ impl Sculptor {
             // ряду нужна спина подлиннее
             b.nodes.iter_mut().for_each(|n| (n.at.x, n.half_w, n.half_h) = (n.at.x * 1.9, n.half_w * 0.62, n.half_h * 0.62));
         }
+        let natural = |u| b.natural_size(look as u8, 0, u);
+        let arm = natural(1.5) * 2.0;
+        if Self::design_group(look) == 5 {
+            // рука сгибается вперёд вдоль бока: в толстом комочке утонули бы пальцы
+            b.nodes.iter_mut().for_each(|n| (n.half_w, n.half_h) = (n.half_w * 0.30, n.half_h * 0.30));
+        }
         let (u, dir) = match Self::design_group(look) {
             0 => (1.2, Vec3::new(1.0, 0.25, 0.0)),
             1 => (0.0, Vec3::Z),
             2 | 3 => (1.0, Vec3::new(0.55, 0.85, 0.0)),
+            5 => (0.25, Vec3::new(0.95, -0.3, 0.0)),
             7 => (1.5, Vec3::Y),
             8 if look == 43 => (1.5, Vec3::new(0.95, 0.25, 0.0)),
             8 => (3.0, Vec3::NEG_Z),
@@ -1100,7 +1117,13 @@ impl Sculptor {
             b.with_piece(Piece { u, dir, twin: false, ..Piece::new(25) }, 1).with_end(0, k)
         } else {
             let p = Piece { u, dir, size: b.natural_size(k, 0, u), twin: false, ..Piece::new(k) };
-            b.with_piece(if Self::design_group(look) == 7 { Piece { tune: [0.88, 0.5, 0.5, 0.5], size: p.size * 1.5, ..p } } else { p }, 1)
+            let p = match Self::design_group(look) {
+                7 => Piece { tune: [0.88, 0.5, 0.5, 0.5], size: p.size * 1.5, ..p },
+                5 => Piece { size: arm, ..p },
+                4 => Piece { size: p.size * 1.3, ..p },
+                _ => p,
+            };
+            b.with_piece(p, 1)
         };
         self.studio.show(g);
         self.swapped();
