@@ -79,14 +79,14 @@ func _ready() -> void:
 	get_tree().quit()
 
 
-func _off(what: String) -> void:
+func _off(what: String, on := false) -> void:
 	var s: Shore = main.shore
 	match what:
-		"shafts": s._shafts.visible = false
-		"motes": s._motes.visible = false
-		"grade": s._env.adjustment_enabled = false
-		"traces": s.traces.visible = false
-		"fog": s._env.volumetric_fog_enabled = false
+		"shafts": s._shafts.visible = on
+		"motes": s._motes.visible = on
+		"grade": s._env.adjustment_enabled = on
+		"traces": s.traces.visible = on
+		"fog": s._env.volumetric_fog_enabled = on
 
 
 func _price(w: Walk, c: Orbit) -> void:
@@ -106,24 +106,27 @@ func _price(w: Walk, c: Orbit) -> void:
 		get_tree().paused = true
 		process_mode = Node.PROCESS_MODE_ALWAYS
 		RenderingServer.render_loop_enabled = true
-		var full := await _time()
-		var line := "кадр %-7s весь %.0f мс" % [name_, full]
-		for what: String in ["shafts", "motes", "traces", "grade", "fog"]:
-			_off(what)
-			line += ", %s %.1f%%" % [what, (1.0 - await _time() / full) * 100.0]
-			main.shore.grade(2)
-			main.shore.traces.visible = true
-			main.shore._env.adjustment_enabled = true
-		print(line)
+		await _time(3)
+		print("кадр %-7s весь %.0f мс" % [name_, await _time(5)])
+		for what: String in args.get("what", "shafts,motes,traces,grade,fog").split(",", false):
+			# туда и обратно несколько раз: так дрожание машины не принять за цену
+			var with := PackedFloat32Array()
+			var bare := PackedFloat32Array()
+			for i in 3:
+				with.append(await _time(1))
+				_off(what)
+				bare.append(await _time(1))
+				_off(what, true)
+			print("кадр   %s %.0f мс" % [what, Meter.middle(with) - Meter.middle(bare)])
 		get_tree().paused = false
 	get_tree().quit()
 
 
-func _time() -> float:
+func _time(n: int) -> float:
 	var all := PackedFloat32Array()
-	for i in 6:
-		await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw # здесь ещё прежнее
+	for i in n:
 		var t := Time.get_ticks_usec()
 		await RenderingServer.frame_post_draw
-		if i: all.append((Time.get_ticks_usec() - t) / 1000.0)
+		all.append((Time.get_ticks_usec() - t) / 1000.0)
 	return Meter.middle(all)
