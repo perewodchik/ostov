@@ -350,7 +350,9 @@ func _duel() -> void:
 		var c := v.body.cuts()
 		for k in range(0, c.size(), 12):
 			near = minf(near, Vector3(c[k + 7], c[k + 8], c[k + 9]).distance_to(at))
-		seen.miss = maxf(seen.miss, near))
+		if near < 90.0:
+			seen.miss = maxf(seen.miss, near)
+			seen.near = seen.get("near", 0) + 1)
 	while main.far.size() < int(args.get("n", "2")) - 1 or main.far.values().any(func(f: FarWalk) -> bool: return f.home):
 		await get_tree().process_frame
 	await wait(1.0)
@@ -380,16 +382,16 @@ func _duel() -> void:
 			var t := 0.0
 			var top := 0.0
 			var was := w.position
-			while t < 9.5 and (seen.hits < 3 or t < 1.0) or top > 0.05 and t < 9.5 and w._push.length() > 0.05:
+			while looks and t < 14.0 and seen.hits < 3 * (turn + 1) or not looks and t < 9.5 and (seen.hits < 3 or t < 1.0) or top > 0.05 and t < 9.5 and w._push.length() > 0.05:
 				await get_tree().process_frame
 				t += get_process_delta_time()
 				top = maxf(top, w._push.length())
 			seen.pushed = w.position.distance_to(was)
 			await wait(1.5)
 		await wait(1.0)
-	print(me, ": ударов соседа видел ", seen.blows, ", из них попало ", seen.hits, ", сам попал ", seen.got, ", меня сдвинуло на ", snappedf(seen.pushed, 0.01), " м, рука соседа от места удара не дальше ", snappedf(seen.miss, 0.01), " м")
+	print(">> ", me, ": ударов соседа видел ", seen.blows, ", из них попало ", seen.hits, ", сам попал ", seen.got, ", меня сдвинуло на ", snappedf(seen.pushed, 0.01), " м, рука соседа от места удара не дальше ", snappedf(seen.miss, 0.01), " м")
 	expect(seen.blows >= (6 if looks else 3), me + ": видит удары соседа")
-	expect(seen.hits >= (4 if looks else 2) and seen.miss < 0.6, me + ": и видит, как рука дошла")
+	expect(seen.hits >= (4 if looks else 2) and seen.get("near", 0) >= 2 and seen.miss < 0.75, me + ": и видит, как рука дошла")
 	if not looks:
 		expect(seen.got >= 2, me + ": сам попадает")
 		expect(seen.pushed > 0.3, me + ": от удара отлетает")

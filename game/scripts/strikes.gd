@@ -21,6 +21,7 @@ var _wait := 0.0
 var _rest := 9.0
 var _count := 0
 var _live := {} # кто бьёт прямо сейчас -> что уже задел
+var _late: Array[Dictionary] = [] # попадания, до которых рука соседа на моём экране ещё не дошла
 var _bushes := {} # клетка 2 на 2 м -> [место и размер]
 
 
@@ -63,6 +64,12 @@ func _process(dt: float) -> void:
 			_live.erase(v)
 		else:
 			_follow(v, _live[v], dt)
+	for m: Dictionary in _late.duplicate():
+		m.wait -= dt
+		var v: CreatureView = main.views.get(m.who)
+		if v == null or m.wait <= 0.0 or v not in _live or _live[v].seen:
+			_late.erase(m)
+			_far_hit(m)
 
 
 ## Куда бить: в соседа перед носом, а если его нет, туда, куда смотрит камера.
@@ -242,8 +249,18 @@ func far_event(m: Dictionary) -> void:
 	if m.kind == "blow":
 		begin(v, m.n, m.aim)
 		return
+	# удар мог задержаться в пути и начаться у меня позже: попадание ждёт руку, но недолго
+	if v in _live and not _live[v].seen:
+		m.wait = 0.30
+		_late.append(m)
+	else:
+		_far_hit(m)
+
+
+func _far_hit(m: Dictionary) -> void:
+	var v: CreatureView = main.views.get(m.who)
 	var o: CreatureView = main.views.get(m.whom)
-	if o == null:
+	if v == null or o == null:
 		return
 	# рука соседа останавливается там же, где у него
 	var c := v.body.cuts()
