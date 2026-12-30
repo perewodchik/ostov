@@ -45,11 +45,10 @@ impl Wire {
         pack(Message::Move { who: who as u8, ms: ms as u32, at: at.to_array(), yaw, vel: vel.to_array(), how })
     }
 
-    /// `aim`: куда, вбок от носа и вверх, рад.
+    /// `aim`: куда, вбок от носа, рад, и на какой высоте цель, м (NAN без цели).
     #[func]
     fn blow(who: i64, ms: i64, n: i64, aim: Vector2) -> PackedByteArray {
-        let small = |v: f32| (v * 100.0).clamp(-127.0, 127.0) as i8;
-        pack(Message::Blow { who: who as u8, ms: ms as u32, n: n as u8, aim: [small(aim.x), small(aim.y)] })
+        pack(Message::Blow { who: who as u8, ms: ms as u32, n: n as u8, aim: [(aim.x * 100.0).clamp(-127.0, 127.0) as i8, if aim.y.is_nan() { -128 } else { (aim.y / 0.03).clamp(-127.0, 127.0) as i8 }] })
     }
 
     #[func]
@@ -99,7 +98,7 @@ impl Wire {
                     d.set("who", who as i64);
                     d.set("ms", ms as i64);
                     d.set("n", n as i64);
-                    d.set("aim", Vector2::new(aim[0] as f32 * 0.01, aim[1] as f32 * 0.01));
+                    d.set("aim", Vector2::new(aim[0] as f32 * 0.01, if aim[1] == -128 { f32::NAN } else { aim[1] as f32 * 0.03 }));
                 }
                 Message::Hit { who, ms, whom, at, push, power } => {
                     d.set("kind", "hit");

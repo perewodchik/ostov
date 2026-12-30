@@ -11,6 +11,7 @@ var views := {} # камень -> CreatureView
 var mine: CreatureView
 var walk := Walk.new()
 var meter := Meter.new()
+var strikes := Strikes.new()
 var far := {} # камень -> FarWalk
 
 
@@ -29,6 +30,8 @@ func _ready() -> void:
 	walk.view = mine
 	walk.camera = camera
 	add_child(walk)
+	strikes.main = self
+	add_child(strikes)
 	hud.walk_wanted.connect(go)
 	meter.still = not OS.get_cmdline_user_args().is_empty()
 	meter.picked.connect(func(level: int) -> void:
@@ -47,8 +50,13 @@ func _ready() -> void:
 			if slot not in far:
 				far[slot] = FarWalk.new()
 				far[slot].view = views[slot]
+				far[slot].due.connect(strikes.far_event)
 				add_child(far[slot])
 			far[slot].take(m))
+	net.strike_came.connect(func(slot: int, m: Dictionary) -> void:
+		if slot in far:
+			m.who = slot
+			far[slot].later(m))
 	net.player_gone.connect(func(slot: int) -> void:
 		if views.get(slot) and views[slot] != mine:
 			_forget(slot))
@@ -139,6 +147,8 @@ func _input(e: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif walk.on and e is InputEventMouseMotion:
 		camera.turn(e.relative)
+	elif walk.on and e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
+		strikes.press(e.pressed)
 	elif walk.on and e is InputEventMouseButton and e.pressed and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		camera.dist = clampf(camera.dist * (0.9 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 1.11), 1.6, 12.0)
 

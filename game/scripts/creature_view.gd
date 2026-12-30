@@ -256,6 +256,12 @@ func count(kind: int) -> int:
 	return _layers[0].parts.filter(func(n: MeshInstance3D) -> bool: return n.get_meta("kind", -1) == kind).size()
 
 
+## Зажмурился от удара.
+func wince() -> void:
+	_blink = 1.0
+	_blink_in = randf_range(1.5, 4.0)
+
+
 ## Волна по коже от места, куда прилепили.
 func pop(at: Vector3) -> void:
 	_pop = 0.0

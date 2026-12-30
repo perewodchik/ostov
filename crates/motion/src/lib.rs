@@ -538,11 +538,12 @@ impl Walker {
 
         // удару помогает всё тело; пружинка между позами не даёт спине дёргаться, когда удары идут подряд
         let want = self.blow.help();
-        for (now, to) in [(&mut self.help.twist, want.twist), (&mut self.help.bow, want.bow), (&mut self.help.push, want.push), (&mut self.help.neck, want.neck), (&mut self.help.nod, want.nod)] {
+        for (now, to) in [(&mut self.help.twist, want.twist), (&mut self.help.bow, want.bow), (&mut self.help.push, want.push), (&mut self.help.neck, want.neck), (&mut self.help.nod, want.nod), (&mut self.help.drop, want.drop), (&mut self.help.guard, want.guard)] {
             follow(now, to, 42.0, dt);
         }
         let help = self.help;
         let jolt = self.jolt;
+        lift -= help.drop * h * if d.air { 0.0 } else { 1.0 - 0.5 * run };
         let shove = (Quat::from_rotation_y(self.blow.aim.x) * Vec3::Z * help.push * (1.0 - 0.6 * go) + Vec3::new(jolt.x, 0.0, jolt.y) * 0.30) * h;
 
         let nodes = &r.nodes;
@@ -559,7 +560,7 @@ impl Walker {
                 let t = ((mid - u) / mid).clamp(0.0, 1.0);
                 let neck = smooth(r.chest, r.chest * 0.12, u);
                 let core = smooth(mid, r.chest, u);
-                (bend * t + wag * core + self.look.x * neck + help.twist * core * (1.0 - neck), flex * core + help.bow * core * (1.0 - neck) + (help.neck - 0.5 * jolt.y) * neck + self.look.y * 0.6 * neck - 0.05 * gallop * neck + 0.028 * walk * neck * (2.0 * beat + 0.8).sin())
+                (bend * t + wag * core + self.look.x * neck + help.twist * (0.7 * core * (1.0 - neck) - 0.3 * neck), flex * core + help.bow * core * (1.0 - neck) + (help.neck - 0.5 * jolt.y) * neck + self.look.y * 0.6 * neck - 0.05 * gallop * neck + 0.028 * walk * neck * (2.0 * beat + 0.8).sin())
             } else {
                 let core = smooth(mid, r.hip, u);
                 let t = ((u - r.hip) / (last - r.hip)).clamp(0.0, 1.0);
@@ -577,7 +578,7 @@ impl Walker {
         // бедро должно доставать до каждой опорной стопы: если нет, тело оседает
         let base = |lift: f32| -> (Vec3, Quat) {
             let m = nodes[mid as usize].lerp(nodes[(mid as usize + 1).min(nodes.len() - 1)], mid.fract());
-            (m + Vec3::new(sway, lift, 0.0) + shove, Quat::from_rotation_x(-self.pitch - rock - 0.55 * self.surge + 0.7 * jolt.y) * Quat::from_rotation_z(-lean + self.roll - 0.9 * jolt.x))
+            (m + Vec3::new(sway, lift, 0.0) + shove, Quat::from_rotation_y(0.3 * help.twist) * Quat::from_rotation_x(-self.pitch - rock - 0.55 * self.surge + 0.7 * jolt.y) * Quat::from_rotation_z(-lean + self.roll - 0.9 * jolt.x))
         };
         let spine = |lift: f32, whip: [Vec2; 2]| -> Vec<Affine3A> {
             let (p0, q0) = base(lift);
@@ -698,6 +699,8 @@ impl Walker {
                 let arm = l1 + l2;
                 let still = l.side * 0.05 * (1.0 - go);
                 let to = Vec3::new(0.0, 0.06 * run + 0.05 * s.abs() * run + still + calm, (0.16 * walk + 0.24 * run) * s - 0.10 * run) * arm;
+                let guard = (-l.side * help.guard).max(0.0);
+                let to = to + Vec3::new(0.10 * l.side, 0.10, -0.34) * arm * guard;
                 let wrist = trunk * (l.ankle - l.hip + to);
                 let palm = trunk * Quat::from_rotation_x(0.10 * s * go + calm * 2.0);
                 let gait = Pose::new(wrist, trunk * crook, (wrist.length() / arm).min(0.99));
@@ -791,7 +794,7 @@ impl Walker {
                 let foot = l.ball.distance(l.toe);
                 let under = [(l.ball, 0.30 * foot), (l.toe, 0.10 * foot), (l.ankle, 0.30 * l.thick)].iter().map(|(p, r)| (wrist + grip * (*p - l.ankle)).y - r).fold(f32::MAX, f32::min);
                 let deep = (floor - d.pos.y - under) * much;
-                low |= deep > -0.01;
+                low |= deep > -0.05;
                 let mut to = wrist + Vec3::Y * deep.max(0.0);
                 // своё тело: кисть и локоть обходят его снаружи
                 for (at, room, elbow) in [(to + grip * (l.ball - l.ankle), (0.45 * foot).min(ease), false), (upper.transform_point3(l.knee), 0.42 * l.thick, true), ((upper.transform_point3(l.knee) + to) * 0.5, 0.36 * l.thick, true)] {
@@ -879,7 +882,8 @@ impl Walker {
         best
     }
 
-    /// Бьёт. `n`: который по счёту удар, от него зависит, чем. `aim`: куда, вбок от своего носа и вверх, рад.
+    /// Бьёт. `n`: который по счёту удар, от него зависит, чем. `aim`: куда, вбок от своего носа, рад,
+    /// и на какой высоте над своими стопами цель, м; NAN, если цели нет.
     /// Отдаёт, через сколько секунд можно бить снова.
     pub fn strike(&mut self, n: u8, aim: Vec2) -> f32 {
         if self.rest.nodes.is_empty() || self.arms.len() != self.rest.limbs.len() {
@@ -887,20 +891,19 @@ impl Walker {
         }
         let mut arms = std::mem::take(&mut self.arms);
         let hips: Vec<Vec3> = self.feet.iter().map(|f| f.hip).chain(self.rest.limbs.iter().skip(self.feet.len()).map(|l| l.hip)).collect();
-        self.blow = Blow::start(&self.rest, &mut arms, n, aim.clamp(Vec2::new(-1.3, -0.9), Vec2::new(1.3, 0.9)), self.rise, &hips, &|p| self.skin(p).0);
+        self.blow = Blow::start(&self.rest, &mut arms, n, Vec2::new(aim.x.clamp(-1.3, 1.3), aim.y), self.rise, &hips, &|p| self.skin(p).0);
         self.arms = arms;
         self.blow.next()
     }
 
-    /// Как далеко от середины тела достаёт удар и насколько он тяжёлый, от 0 до 1.
-    pub fn punch(&self) -> (f32, f32) {
+    /// Насколько тяжёлый удар, от 0 до 1.
+    pub fn punch(&self) -> f32 {
         let arms = self.rest.limbs.iter().filter(|l| !l.stand);
-        let far = arms.clone().map(|l| l.hip.z + strike::long(l) + l.ankle.distance(l.toe)).fold(self.rest.snout.0.z * f32::from(arms.clone().count() == 0) + 0.15, f32::max);
         // мышцы сужаются к запястью, поэтому рука легче бревна той же толщины
         let mass = arms.map(|l| 1100.0 * l.thick * l.thick * strike::long(l)).fold(0.0, f32::max);
         let mass = if mass > 0.0 { mass } else { 0.05 * self.rest.kilos };
         let slam = if self.blow.way == strike::Way::Slam { 1.35 } else { 1.0 };
-        (far, (0.42 * (mass / 2.0).max(0.01).powf(0.33) * slam).clamp(0.12, 1.0))
+        (0.42 * (mass / 2.0).max(0.01).powf(0.33) * slam).clamp(0.12, 1.0)
     }
 
     /// Рука (или голова) упёрлась, `early` секунд назад. `hold`: на сколько всё застывает.

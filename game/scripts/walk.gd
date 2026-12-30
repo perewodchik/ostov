@@ -14,6 +14,8 @@ var yaw := 0.0
 var air := false
 ## Скорость вперёд, м/с.
 var speed := 0.0
+## Куда повернуться стоя, рад: так зверь доворачивается к тому, кого бьёт. NAN: никуда.
+var face := NAN
 ## Робот водит зверя сам: x вправо, y вперёд, z рывок, w прыжок.
 var puppet: Variant = null
 
@@ -25,6 +27,7 @@ var _shape := CapsuleShape3D.new()
 var _col := CollisionShape3D.new()
 var _frame := Vector3.ZERO
 var _was_space := false
+var _push := Vector3.ZERO # чужой удар ещё несёт
 
 
 func _init() -> void:
@@ -51,6 +54,18 @@ func start(at: Vector3, turn: float) -> void:
 	_spin = 0.0
 	_floor_y = at.y
 	air = false
+	face = NAN
+	_push = Vector3.ZERO
+
+
+## Толчок, м/с: каким он вышел бы для зверя в 150 кг.
+func shove(v: Vector3) -> void:
+	v *= clampf(300.0 / (150.0 + maxf(view.body.measures().z, 10.0)), 0.25, 1.8)
+	_push = (_push + Vector3(v.x, 0, v.z)).limit_length(12.0)
+	if v.y > 0.4 and is_on_floor():
+		velocity.y = v.y
+		floor_snap_length = 0.0
+		_ground = 0.0
 
 
 func _wish() -> Vector4:
@@ -80,7 +95,7 @@ func _process(dt: float) -> void:
 	var w := _wish()
 	var way := Vector2(w.x, w.y)
 	# камера смотрит на зверя, значит «вперёд» от неё
-	var toward := camera.yaw + PI - atan2(way.x, way.y) if way else yaw
+	var toward := camera.yaw + PI - atan2(way.x, way.y) if way else yaw if is_nan(face) else face
 	# шагом, бегом и рывком: насколько отклонён стик или зажат Ctrl
 	var top := 0.0
 	if way:
@@ -102,13 +117,14 @@ func _process(dt: float) -> void:
 	_ground = 0.12 if is_on_floor() else _ground - dt
 	var fwd := Vector3(sin(yaw), 0, cos(yaw))
 	var fall := velocity.y
-	velocity = fwd * speed + Vector3(0, fall, 0)
+	_push = _push.move_toward(Vector3.ZERO, (3.0 if air else 14.0) * dt)
+	velocity = fwd * speed + _push + Vector3(0, fall, 0)
 	if _want_jump > 0.0 and _ground > 0.0:
 		velocity.y = pace.w * sqrt(GRAVITY / 9.8)
 		_want_jump = 0.0
 		_ground = 0.0
 		floor_snap_length = 0.0
-	elif is_on_floor():
+	elif is_on_floor() and floor_snap_length > 0.0:
 		velocity.y = -0.5
 	else:
 		velocity.y -= GRAVITY * dt
@@ -129,7 +145,7 @@ func _process(dt: float) -> void:
 		camera.bump(-falling)
 	# по кочкам тело идёт мягко, а в прыжке точно
 	_floor_y = position.y if air or was else lerpf(_floor_y, position.y, 1.0 - exp(-dt * 16.0))
-	view.stride(dt, Vector3(position.x, _floor_y, position.z), yaw, Vector3(velocity.x, falling if was != air else velocity.y, velocity.z) if air or was else fwd * speed, air)
+	view.stride(dt, Vector3(position.x, _floor_y, position.z), yaw, Vector3(velocity.x, falling if was != air else velocity.y, velocity.z) if air or was else fwd * speed + _push, air)
 	camera.follow(view.position, yaw, speed / pace.z, f, velocity)
 
 

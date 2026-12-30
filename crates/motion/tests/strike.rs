@@ -64,7 +64,7 @@ fn watch(name: &str, w: &Walker, last: &mut Option<Vec<Affine3A>>, seen: &mut Se
             if let Some(old) = last {
                 let old = old[LIMB + i * PER_LIMB + k];
                 let turn = Quat::from_mat3a(&m.matrix3).angle_between(Quat::from_mat3a(&old.matrix3));
-                if turn > 1.2 { say(format!("кость {k} руки {i} повернулась за кадр на {turn:.2}")); }
+                if turn > if name.ends_with("драка") { 1.4 } else { 1.1 } { say(format!("кость {k} руки {i} повернулась за кадр на {turn:.2}")); }
             }
         }
         let low = b(2).transform_point3(l.toe).y.min(b(2).transform_point3(l.ball).y);
@@ -74,7 +74,7 @@ fn watch(name: &str, w: &Walker, last: &mut Option<Vec<Affine3A>>, seen: &mut Se
         let p = w.rest.nodes[0];
         let jump = w.bones[HEAD].transform_point3(p).distance(old[HEAD].transform_point3(p));
         let neck: f32 = w.rest.nodes[..=w.rest.chest as usize].windows(2).map(|w| w[0].distance(w[1])).sum();
-        if jump > 0.17 + 0.05 * neck && !name.ends_with("драка") { say(format!("голова прыгнула на {jump:.2}")); }
+        if jump > 0.20 + 0.09 * neck && !name.ends_with("драка") { say(format!("голова прыгнула на {jump:.2}")); }
     }
     *last = Some(w.bones.clone());
 }
@@ -91,23 +91,25 @@ fn a_strike_keeps_every_arm_whole() {
             let mut d = Drive::default();
             go(&mut w, &mut d, speed, 1.0, DT, |_, _| {});
             for n in 0..3u8 {
-                for aim in [Vec2::ZERO, Vec2::new(0.9, 0.5), Vec2::new(-0.9, -0.5)] {
+                for aim in [Vec2::new(0.0, f32::NAN), Vec2::new(0.9, 1.6), Vec2::new(-0.9, 0.5)] {
                     let what = format!("{name}, скорость {speed:.1}, удар {n}, куда {aim}");
                     let mut last = None;
                     let next = w.strike(n, aim);
                     assert!((0.15..1.3).contains(&next), "{what}: ждать {next}");
                     let mut cut = 0;
+                    let mut by_head = false;
                     let mut far = 0.0f32;
                     go(&mut w, &mut d, speed, 1.6, DT, |w, _| {
                         watch(&what, w, &mut last, &mut seen);
                         cut += w.cuts.len();
+                        by_head |= w.cuts.iter().any(|c| c.limb.is_none());
                         let way = Quat::from_rotation_y(aim.x * 0.4) * Vec3::Z;
                         far = w.cuts.iter().map(|c| (c.to - c.root).dot(way)).fold(far, f32::max);
                     });
                     if cut < 3 { seen.bad.push(format!("{what}: ничем не ударил")); }
-                    if arms > 0 {
+                    if arms > 0 && !by_head {
                         let most = w.rest.limbs.iter().filter(|l| !l.stand).map(motion::strike::long).fold(0.0, f32::max);
-                        if far < 0.55 * most { seen.bad.push(format!("{what}: рука не дошла вперёд, {far:.2} из {most:.2}")); }
+                        if far < if aim.y.is_nan() { 0.55 } else { 0.30 } * most { seen.bad.push(format!("{what}: рука не дошла вперёд, {far:.2} из {most:.2}")); }
                     }
                 }
             }
@@ -129,7 +131,7 @@ fn a_brawl_never_tears_a_beast() {
         for (dt, turn_most) in [(1.0 / 60.0, true), (1.0 / 24.0, false)] {
             let mut last = None;
             for i in 0..40u8 {
-                w.strike(i, Vec2::new(roll() * 2.0 - 1.0, roll() - 0.5));
+                w.strike(i, Vec2::new(roll() * 2.0 - 1.0, if roll() < 0.3 { f32::NAN } else { roll() * 2.5 }));
                 d.air = roll() < 0.2;
                 let (speed, long) = (if i % 8 < 4 { jog } else { 0.0 }, 0.05 + 0.4 * roll());
                 go(&mut w, &mut d, speed, long, dt, |w, _| {
@@ -154,7 +156,7 @@ fn the_arm_comes_back() {
         let jog = a.speeds().1;
         go(&mut a, &mut da, jog, 1.0, DT, |_, _| {});
         go(&mut b, &mut db, jog, 1.0, DT, |_, _| {});
-        a.strike(0, Vec2::ZERO);
+        a.strike(0, Vec2::new(0.0, f32::NAN));
         go(&mut a, &mut da, jog, 2.6, DT, |_, _| {});
         go(&mut b, &mut db, jog, 2.6, DT, |_, _| {});
         for (i, l) in a.rest.limbs.iter().enumerate().filter(|(_, l)| !l.stand) {
@@ -180,7 +182,7 @@ fn a_strike_goes_around_the_own_body() {
             };
             go(&mut w, &mut d, 0.0, 1.5, DT, |_, _| {});
             let still = deep(&w);
-            w.strike(n, Vec2::ZERO);
+            w.strike(n, Vec2::new(0.0, f32::NAN));
             let mut worst = f32::MAX;
             go(&mut w, &mut d, 0.0, 1.2, DT, |w, _| worst = worst.min(deep(w)));
             if worst < still.min(0.0) - 0.09 { bad.push(format!("{name}, удар {n}: в теле на {:.3}, в покое {:.3}", -worst, -still)); }

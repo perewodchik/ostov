@@ -5,10 +5,14 @@ extends AnimatableBody3D
 
 const LATE := 0.11
 
+## Дошла очередь показать его удар: он виден с той же задержкой, что и бег.
+signal due(m: Dictionary)
+
 var view: CreatureView
 ## Стоит ли он сейчас у себя на столе редактора.
 var home := true
 var _path: Array[Dictionary] = []
+var _events: Array[Dictionary] = []
 var _clock := INF # насколько наши часы впереди его, с учётом дороги
 var _shape := CapsuleShape3D.new()
 var _col := CollisionShape3D.new()
@@ -36,6 +40,11 @@ func take(m: Dictionary) -> void:
 	_path.append({t = t, at = m.at, yaw = m.yaw, vel = m.vel, how = m.how})
 	if _path.size() > 40:
 		_path.pop_front()
+
+
+func later(m: Dictionary) -> void:
+	if _events.size() < 16:
+		_events.append(m)
 
 
 ## Где он был в миг `t` своих часов.
@@ -67,8 +76,11 @@ func _process(dt: float) -> void:
 	home = s.how == 0
 	_col.disabled = home
 	if home:
+		_events.clear()
 		view.at_home()
 		return
 	Walk.fit(_shape, _col, view.body.frame())
 	view.stride(minf(dt, 0.05), s.at, s.yaw, s.vel, s.how == 2)
 	global_position = view.position
+	while _events and now() - _clock - LATE >= _events[0].ms / 1000.0:
+		due.emit(_events.pop_front())

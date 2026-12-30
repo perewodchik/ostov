@@ -1298,7 +1298,7 @@ impl Sculptor {
         self.walker.probes(&Drive { pos: inn(pos), yaw, vel: inn(vel), ..Default::default() }).into_iter().map(out).collect()
     }
 
-    /// Бьёт: `n` который по счёту удар, `aim` куда, вбок от своего носа и вверх. Отдаёт, через сколько секунд можно снова.
+    /// Бьёт: `n` который по счёту удар, `aim` куда, вбок от своего носа, рад, и на какой высоте над стопами, м (NAN без цели). Отдаёт, через сколько секунд можно снова.
     #[func]
     fn hit_out(&mut self, n: i64, aim: Vector2) -> f32 {
         self.walker.strike(n as u8, Vec2::new(aim.x, aim.y))
@@ -1316,17 +1316,16 @@ impl Sculptor {
         }
     }
 
-    /// Через сколько секунд от начала удара рука летит быстрее всего.
+    /// Докуда вперёд от середины тела достаёт удар по цели на высоте `y` (NAN: всё равно), м.
     #[func]
-    fn blow_peak(&self) -> f32 {
-        self.walker.blow.peak()
+    fn reach_out(&self, y: f32) -> f32 {
+        motion::strike::reach(&self.walker.rest, y)
     }
 
-    /// Докуда достаёт от середины тела, м, и сила от 0 до 1.
+    /// Сила удара от 0 до 1.
     #[func]
-    fn punch(&self) -> Vector2 {
-        let (far, power) = self.walker.punch();
-        Vector2::new(far, power)
+    fn punch(&self) -> f32 {
+        self.walker.punch()
     }
 
     /// Путь кулаков за кадр, по 12 чисел: конечность (минус один у головы), плечо, откуда, куда, радиус, дошёл ли до земли.

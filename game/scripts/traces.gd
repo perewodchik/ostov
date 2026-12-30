@@ -12,8 +12,9 @@ var _born := PackedFloat32Array()
 var _next := 0
 var _rings := PackedVector4Array()
 var _ring := 0
-var _spray := _swarm(900, 0.95, true)
-var _dust := _swarm(160, 1.6, false)
+var _spray := _swarm(900, 0.95, "drop")
+var _dust := _swarm(160, 1.6, "puff")
+var _leaves := _swarm(90, 1.8, "leaf")
 var _time := 0.0
 
 
@@ -22,13 +23,14 @@ func _ready() -> void:
 	_rings.fill(Vector4(0, 0, -99, 0))
 	add_child(_spray)
 	add_child(_dust)
+	add_child(_leaves)
 
 
 ## Запас летящих частиц. Полёт считает шейдер по мигу рождения, скрипт только запускает.
-static func _swarm(n: int, life: float, wet: bool) -> MultiMeshInstance3D:
+static func _swarm(n: int, life: float, look: String) -> MultiMeshInstance3D:
 	var q := QuadMesh.new()
 	var s := ShaderMaterial.new()
-	s.shader = load("res://shaders/%s.gdshader" % ("drop" if wet else "puff"))
+	s.shader = load("res://shaders/%s.gdshader" % look)
 	s.set_shader_parameter("life", life)
 	q.material = s
 	var mm := MultiMesh.new()
@@ -72,6 +74,20 @@ func step(at: Vector3, yaw: float, r: float, kind: int, force: float, way: Vecto
 			_throw(_dust, at + Vector3(randf_range(-r, r), 0.03, randf_range(-r, r)), -way * randf_range(0.05, 0.25) + Vector3(randf_range(-0.5, 0.5), randf_range(0.15, 0.7), randf_range(-0.5, 0.5)) * force, maxf(r, 0.09) * randf_range(1.6, 3.2), c)
 
 
+## Облачко от удара: пыль с песка, крошка с камня, пух со шкуры.
+func burst(at: Vector3, out: Vector3, n: int, r: float, c: Color) -> void:
+	for i in n:
+		var any := Vector3(randf_range(-1, 1), randf_range(-0.3, 1), randf_range(-1, 1))
+		_throw(_dust, at + any * r * 0.5, (out * randf_range(0.3, 1.0) + any * 0.8) * randf_range(0.8, 2.4), maxf(r, 0.05) * randf_range(0.7, 1.9), c)
+
+
+## Листья с куста, размахом `r` метров.
+func leaves(at: Vector3, way: Vector3, n: int, r: float) -> void:
+	for i in n:
+		var any := Vector3(randf_range(-1, 1), randf_range(-0.2, 1), randf_range(-1, 1))
+		_throw(_leaves, at + any * r * 0.5, way * randf_range(0.6, 2.6) + any * 1.6, randf_range(0.020, 0.045), Color(0.20, 0.33, 0.08).lerp(Color(0.42, 0.48, 0.14), randf()))
+
+
 func splash(at: Vector3, r: float, force: float, way: Vector3) -> void:
 	_rings[_ring] = Vector4(at.x, at.z, _time, clampf(force * (0.6 + r * 4.0), 0.1, 1.4))
 	_ring = (_ring + 1) % _rings.size()
@@ -111,7 +127,7 @@ func _print(at: Vector3, yaw: float, r: float, kind: int, sand: float) -> void:
 
 func _process(dt: float) -> void:
 	_time += dt
-	for swarm: MultiMeshInstance3D in [_spray, _dust]:
+	for swarm: MultiMeshInstance3D in [_spray, _dust, _leaves]:
 		swarm.multimesh.mesh.material.set_shader_parameter("now", _time)
 	if water:
 		water.set_shader_parameter("rings", _rings)
