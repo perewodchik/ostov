@@ -1,35 +1,60 @@
 class_name Editor
 extends Control
-# Руки скульптора: мышь превращается в действия над телом, карандаш показывает, за что взялись.
+# Руки скульптора. Берут часть с лотка или со зверя, несут по коже, поворачивают и гнут за ручки,
+# тянут само тело. Карандаш рисует поверх только то, за что можно взяться прямо сейчас.
 
 signal used
-## Взялись за голову (0) или за пару конечностей (1 и дальше).
-signal picked(part: int)
+signal selected(part: int)
 
-const GRIP := 17.0
+const NEAR := 17.0
 
 var view: CreatureView
 var camera: Orbit
-var skeleton := false
+var tray: Tray
+## Слой поверх лотка: там рисуется то, что в руке.
+var over: Control
 
-enum { IDLE, NODE, SKIN, TURN, LIMB }
-var _mode := IDLE
-var _node := -1
-var _spot := {}
-var _part := -1 # что под мышью, кроме туловища
-var _from := Vector3.ZERO # точка тела, за которую взялись, в координатах тела
+enum { IDLE, TURN, SLIDE, NODE, SKIN, PRESS, CARRY, END, TIP, RING, JOINT }
+var mode := IDLE
+var part := -1 # выбранная часть
+var part_flip := false
 var _mouse := Vector2.ZERO
+var _was := Vector2.ZERO # где нажали
+var _hit := {} # что под мышью
+var _grip := "" # ручка под мышью: tip, ring, joint1..3, node3
+var _from := Vector3.ZERO
+var _plane := Vector3.ZERO
+var _node := 0
+var _node_from := Vector3.ZERO
+var _angle := 0.0
+var _off := Vector2.ZERO # от мыши до корня части, если взялись не за корень
+var _look := -1 # что несут с лотка
+var _tile: Tile
+var _sticky := false # взяли щелчком: кнопка отпущена, часть всё ещё в руке
+var _landed := false
+var _limb := -1
+var _swing := 0.0
+var _ghost := 0.0
 var _wheel := 0.0
-var _wheel_at := 0.0
-var _wheel_flat := false
-var _wheel_part := -1
 var _wheel_quiet := 0.0
-var _seen := 0.0 # насколько проявились ручки
+var _wheel_on := ""
+var _wheel_at := 0.0
+var _handles := {}
+var _seen := 0.0
+var _glance := 0.0 # ещё столько секунд зверь смотрит на новую часть
+var _glance_at := Vector3.ZERO
+var _puffs: Array[Dictionary] = []
+var skeleton := false
 
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	mouse_filter = MOUSE_FILTER_STOP
+	over.draw.connect(_draw_over)
+
+
+func body() -> Sculptor:
+	return view.body
 
 
 func _ray(at: Vector2) -> Array:
@@ -37,243 +62,524 @@ func _ray(at: Vector2) -> Array:
 	return [inv * camera.project_ray_origin(at), (inv.basis * camera.project_ray_normal(at)).normalized()]
 
 
-func _screen(p: Vector3) -> Vector2:
+func screen(p: Vector3) -> Vector2:
 	return camera.unproject_position(view.global_transform * p)
 
 
-func _grip_at(at: Vector2) -> int:
-	var best := -1
-	var near := GRIP
-	var nodes := view.body.nodes()
-	for i in nodes.size():
-		var d := _screen(nodes[i]).distance_to(at)
-		if d < near:
-			near = d
-			best = i
-	return best
-
-
 func busy() -> bool:
-	return _mode in [NODE, SKIN, LIMB]
+	return mode not in [IDLE, TURN, SLIDE, PRESS]
 
+
+func select(i: int, flipped := false) -> void:
+	part = i
+	part_flip = flipped
+	_handles = body().handles(i, flipped) if i >= 0 else {}
+	selected.emit(i)
+
+
+## Точка под мышью на плоскости через `p`.
+func _on_plane(p: Vector3, normal: Vector3, at := _mouse) -> Vector3:
+	var r := _ray(at)
+	var hit: Variant = Plane(normal, p.dot(normal)).intersects_ray(r[0], r[1])
+	if hit == null:
+		hit = Plane(-normal, -p.dot(normal)).intersects_ray(r[0], r[1])
+	return p if hit == null else p + (hit - p).limit_length(6.0)
+
+
+# --- с лотка
+
+func take(look: int, tile: Tile, at: Vector2) -> void:
+	let_go()
+	select(-1)
+	_look = look
+	_tile = tile
+	_tile.gone = true
+	_mouse = at
+	_was = at
+	_sticky = false
+	_landed = false
+	_swing = 0.0
+	_ghost = 0.0
+	if Sculptor.design_group(look) == 6:
+		mode = END
+		_limb = -1
+		body().grab()
+	else:
+		mode = CARRY
+		_off = Vector2.ZERO
+		body().carry_new(look)
+
+
+## Пока часть с лотка в руке, мышь слушаем раньше всех остальных: она начала путь над лотком.
+func _input(e: InputEvent) -> void:
+	if _look < 0 or mode not in [CARRY, END] or not e is InputEventMouse:
+		return
+	_mouse = e.position
+	if e is InputEventMouseButton:
+		if e.button_index == MOUSE_BUTTON_LEFT and not e.pressed:
+			if not _sticky and _mouse.distance_to(_was) < 8.0:
+				_sticky = true
+			else:
+				_drop()
+		elif e.button_index == MOUSE_BUTTON_RIGHT and e.pressed:
+			let_go()
+		elif e.pressed and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+			body().carry_grow(1.08 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.08)
+
+
+func _over_tray() -> bool:
+	return tray.get_global_rect().has_point(_mouse)
+
+
+# --- мышь по зверю
 
 func _gui_input(e: InputEvent) -> void:
-	if view == null:
+	if view == null or _look >= 0:
 		return
-	if e is InputEventMouseButton:
-		_button(e)
-	elif e is InputEventMouseMotion:
+	if e is InputEventMouseMotion:
 		_mouse = e.position
-		match _mode:
+		match mode:
 			TURN: camera.turn(e.relative)
-			NODE: _drag_node()
-			SKIN: _drag_skin()
-			LIMB: _drag_limb()
-			_: _hover()
+			SLIDE: camera.slide(e.relative)
+			PRESS:
+				if _mouse.distance_to(_was) > 5.0:
+					_lift(e.ctrl_pressed or e.meta_pressed, e.alt_pressed)
+	elif e is InputEventMouseButton:
+		_mouse = e.position
+		_button(e)
+		accept_event()
 
 
 func _button(e: InputEventMouseButton) -> void:
-	_mouse = e.position
+	var steps := e.factor if e.factor > 0.0 else 1.0
 	match e.button_index:
 		MOUSE_BUTTON_LEFT when e.pressed:
 			_end_wheel()
-			_hover()
-			if _node >= 0:
-				_mode = NODE
-				_from = view.body.nodes()[_node]
-				_from_node = _node
-				_pull_by = Vector3.ZERO
-				view.body.grab()
-			elif _part == 0:
-				# голова едет вместе с первым позвонком
-				_mode = NODE
-				_from_node = 0
-				_from = view.body.nodes()[0]
-				_pull_by = _from - _on_plane(_from, Vector3.RIGHT)
-				view.body.grab()
-				picked.emit(0)
-			elif _part > 0:
-				_mode = LIMB
-				_from = _on_plane(Vector3.ZERO, Vector3.RIGHT)
-				_limb_at = _place_of(view.body.knob("limb%d.at" % (_part - 1)))
-				view.body.grab()
-				picked.emit(_part)
-			elif _spot:
-				_mode = SKIN
-				_from = _spot.pos
-				view.body.grab()
-			else:
-				_mode = TURN
+			_point()
+			_was = _mouse
+			_press()
 		MOUSE_BUTTON_LEFT:
-			if busy():
-				view.body.release()
-				used.emit()
-			_mode = IDLE
-			_hover()
+			_release()
 		MOUSE_BUTTON_RIGHT:
 			if not busy():
-				_mode = TURN if e.pressed else IDLE
+				mode = TURN if e.pressed else IDLE
+		MOUSE_BUTTON_MIDDLE:
+			if not busy():
+				mode = SLIDE if e.pressed else IDLE
 		MOUSE_BUTTON_WHEEL_UP when e.pressed:
-			_roll(e.factor if e.factor > 0.0 else 1.0, e.shift_pressed)
+			_roll(steps, e.shift_pressed)
 		MOUSE_BUTTON_WHEEL_DOWN when e.pressed:
-			_roll(-(e.factor if e.factor > 0.0 else 1.0), e.shift_pressed)
+			_roll(-steps, e.shift_pressed)
 		# с зажатым Shift некоторые мыши и Mac крутят колесо вбок
 		MOUSE_BUTTON_WHEEL_LEFT when e.pressed and e.shift_pressed:
 			_roll(1.0, true)
 		MOUSE_BUTTON_WHEEL_RIGHT when e.pressed and e.shift_pressed:
 			_roll(-1.0, true)
-	accept_event()
 
 
-var _from_node := 0
-var _pull_by := Vector3.ZERO # от мыши до позвонка, если взялись за голову с краю
-var _limb_at := 0.0
-
-
-func _hover() -> void:
-	_node = _grip_at(_mouse)
+## Что под мышью: ручка выбранной части, позвонок, часть или кожа.
+func _point() -> void:
+	_grip = ""
 	var r := _ray(_mouse)
-	_spot = view.body.hit(r[0], r[1])
-	_part = -1 if _node >= 0 else view.body.part(r[0], r[1])
-	if _part >= 0:
-		_spot = {}
+	_hit = body().pick(r[0], r[1])
+	var best := NEAR
+	if part >= 0 and _handles:
+		var joints: PackedVector3Array = _handles.joints
+		for j in range(1, joints.size()):
+			var d := screen(joints[j]).distance_to(_mouse)
+			if d < best:
+				best = d
+				_grip = "joint%d" % j
+		if joints.is_empty():
+			var d := screen(_tip()).distance_to(_mouse)
+			if d < best:
+				best = d
+				_grip = "tip"
+			if _grip == "" and _ring_near() < 9.0:
+				_grip = "ring"
+	if _grip == "" and _hit.get("part", -1) < 0:
+		var nodes := body().nodes()
+		for i in nodes.size():
+			var d := screen(nodes[i]).distance_to(_mouse)
+			if d < best:
+				best = d
+				_grip = "node%d" % i
 
 
-## Точка под мышью на плоскости через `p`.
-func _on_plane(p: Vector3, normal: Vector3) -> Vector3:
-	var r := _ray(_mouse)
-	var hit: Variant = Plane(normal, p).intersects_ray(r[0], r[1])
-	if hit == null:
-		return p
-	return p + (hit - p).limit_length(6.0)
+func _tip() -> Vector3:
+	return _handles.at + _handles.axis * _handles.reach
+
+
+func _ring() -> PackedVector3Array:
+	var v := PackedVector3Array()
+	var c: Vector3 = _handles.at + _handles.axis * _handles.reach * 0.30
+	for i in 41:
+		var a := i * TAU / 40.0
+		v.append(c + (_handles.up * cos(a) + _handles.side * sin(a)) * _handles.wide)
+	return v
+
+
+func _ring_near() -> float:
+	var best := 1e9
+	var pen := _ring()
+	for i in pen.size() - 1:
+		best = minf(best, _mouse.distance_to(Geometry2D.get_closest_point_to_segment(_mouse, screen(pen[i]), screen(pen[i + 1]))))
+	return best
+
+
+func _press() -> void:
+	var b := body()
+	if _grip.begins_with("node"):
+		mode = NODE
+		_node = int(_grip.substr(4))
+		_from = b.nodes()[_node]
+		_node_from = b.rest_nodes()[_node]
+		b.grab()
+	elif _grip == "tip":
+		mode = TIP
+		_plane = -(_ray(_mouse)[1] as Vector3)
+		_from = _tip()
+		b.grab()
+	elif _grip == "ring":
+		mode = RING
+		_angle = _ring_angle()
+		b.grab()
+	elif _grip:
+		mode = JOINT
+		_plane = -(_ray(_mouse)[1] as Vector3)
+		_from = _handles.joints[int(_grip.substr(5))]
+		b.grab()
+	elif _hit.get("part", -1) >= 0:
+		mode = PRESS
+		select(_hit.part, _hit.flip)
+	elif _hit:
+		mode = SKIN
+		_from = _hit.pos
+		b.grab()
+	else:
+		mode = TURN
+
+
+## Часть, на которую нажали, потянули: она отрывается и едет за мышью.
+func _lift(copy: bool, turn: bool) -> void:
+	if turn:
+		if _handles.joints.is_empty():
+			mode = TIP
+			_plane = -(_ray(_mouse)[1] as Vector3)
+			_from = _tip()
+			_was = _mouse
+			body().grab()
+		return
+	_off = screen(_handles.at) - _was
+	mode = CARRY
+	_landed = true
+	body().carry_part(part, copy)
+
+
+func _release() -> void:
+	match mode:
+		CARRY:
+			_drop()
+			return
+		NODE, SKIN, TIP, RING, JOINT:
+			body().release()
+			used.emit()
+			if part >= 0:
+				select(part, part_flip)
+		TURN:
+			if _mouse.distance_to(_was) < 4.0:
+				select(-1)
+	mode = IDLE
+
+
+func _drop() -> void:
+	var b := body()
+	var got := -1
+	if mode == END:
+		if _limb >= 0:
+			got = _limb
+			b.release()
+			b.idle(0.0, true, view._bones)
+		else:
+			b.revert()
+	else:
+		if _look >= 0 and _over_tray():
+			b.carry_to(Vector3(0, 90, 0), Vector3.UP, false)
+		else:
+			_carry()
+		got = b.carry_end()
+	mode = IDLE
+	_look = -1
+	if _tile:
+		_tile.gone = false
+		_tile = null
+	select(got)
+	if got >= 0:
+		view.pop(_handles.at)
+		_glance_at = _handles.at
+		_glance = 1.1
+		_puff(screen(_handles.at), true)
+	else:
+		_puff(_mouse, false)
+	used.emit()
+
+
+## Всё бросить: часть возвращается, откуда взяли.
+func let_go() -> void:
+	if busy():
+		body().revert()
+	mode = IDLE
+	_look = -1
+	_limb = -1
+	if _tile:
+		_tile.gone = false
+		_tile = null
+	if part >= body().parts():
+		select(-1)
+
+
+func throw_away() -> void:
+	if part >= 0 and not busy():
+		_puff(screen(_handles.at), false)
+		body().remove_part(part)
+		select(-1)
+		used.emit()
+
+
+func _carry() -> void:
+	var r := _ray(_mouse + _off)
+	var on: bool = body().carry_to(r[0], r[1], Input.is_key_pressed(KEY_SHIFT) or one_side)
+	if on and not _landed:
+		_puff(_mouse + _off, true)
+	_landed = on
+	part = body().carried()
+	if part >= 0:
+		_handles = body().handles(part, false)
+
+
+## Для проверок: будто держат Shift.
+var one_side := false
+
+
+func _drag() -> void:
+	var b := body()
+	match mode:
+		CARRY:
+			if _look >= 0 and _over_tray():
+				if _landed:
+					b.carry_to(Vector3(0, 90, 0), Vector3.UP, false)
+				_landed = false
+				part = -1
+			else:
+				_carry()
+		END:
+			var r := _ray(_mouse)
+			var was := _limb
+			_limb = -1 if _over_tray() else b.limb_near(r[0], r[1])
+			if _limb != was:
+				b.try_end(_limb, _look)
+				if _limb >= 0:
+					_puff(_mouse, true)
+			_landed = _limb >= 0
+		NODE: _drag_node()
+		SKIN: _drag_skin()
+		TIP:
+			var to := _on_plane(_from, _plane)
+			b.aim(part, part_flip, to, to.distance_to(_handles.at) / maxf(_from.distance_to(_handles.at), 0.01))
+		RING: b.spin(part, (_ring_angle() - _angle) * (-1.0 if part_flip else 1.0))
+		JOINT: b.bend(part, part_flip, int(_grip.substr(5)), _on_plane(_from, _plane) - _from)
+
+
+func _ring_angle() -> float:
+	var c := screen(_handles.at)
+	var turn := (_mouse - c).angle()
+	# с изнанки кольцо крутится в другую сторону
+	return turn * (-1.0 if _handles.axis.dot(_ray(c)[1]) < 0.0 else 1.0)
 
 
 func _drag_node() -> void:
-	var look := _ray(_mouse)[1] as Vector3
-	var to: Vector3
+	var look := _ray(_was)[1] as Vector3
+	var by: Vector3
 	if absf(look.x) > 0.3:
-		to = _on_plane(_from, Vector3.RIGHT) + _pull_by
+		by = _on_plane(_from, Vector3.RIGHT) - _on_plane(_from, Vector3.RIGHT, _was)
 	else:
 		# смотрим вдоль тела: глубину мышью не показать, поэтому двигаем только вверх и вниз
-		to = _on_plane(_from, look)
-		to.z = _from.z
-	_node = view.body.drag(_from_node, to)
-
-
-## Доля ползунка «место» <-> место вдоль тела, м.
-func _place_of(v: float) -> float:
-	var nodes := view.body.nodes()
-	var at := lerpf(0.8, nodes.size() - 2.0, v)
-	return lerpf(nodes[int(at)].z, nodes[mini(int(at) + 1, nodes.size() - 1)].z, at - int(at))
-
-
-func _drag_limb() -> void:
-	if absf(_ray(_mouse)[1].x) < 0.25:
-		return
-	var z := _limb_at + _on_plane(Vector3.ZERO, Vector3.RIGHT).z - _from.z
-	var nodes := view.body.nodes()
-	for i in nodes.size() - 1:
-		if z <= nodes[i].z and z > nodes[i + 1].z:
-			var at := i + inverse_lerp(nodes[i].z, nodes[i + 1].z, z)
-			view.body.turn("limb%d.at" % (_part - 1), inverse_lerp(0.8, nodes.size() - 2.0, at))
-			return
+		by = _on_plane(_from, look) - _on_plane(_from, look, _was)
+		by.z = 0.0
+	_grip = "node%d" % body().drag(_node, _node_from + by)
 
 
 func _drag_skin() -> void:
 	var eye := -(_ray(_mouse)[1] as Vector3)
-	var n: Vector3 = _spot.normal
+	var n: Vector3 = _hit.normal
 	var d := _on_plane(_from, eye) - _from
 	var facing := smoothstep(0.55, 0.95, n.dot(eye))
 	# Бок смотрит прямо в камеру: вытянуть его «на себя» мышью нельзя, поэтому вверх = толще.
 	var up_screen := (view.global_transform.basis.inverse() * camera.global_basis.y).normalized()
 	var push := d.dot(up_screen) * facing * 0.8
 	var side := d.x * signf(_from.x if absf(_from.x) > 0.01 else eye.x) * (1.0 - facing) + push
-	view.body.pull(_spot.node, _spot.up, d.y, side)
+	body().pull(_hit.node, _hit.up, d.y, side)
 
+
+# --- колесо
 
 func _roll(steps: float, flat: bool) -> void:
+	if mode == CARRY:
+		body().carry_grow(pow(1.08, steps))
+		return
 	if busy():
 		return
 	if _wheel_quiet <= 0.0:
-		_hover()
-		if _spot.is_empty() and _node < 0 and _part < 0:
-			camera.zoom(steps)
+		_point()
+		var on := "part" if _hit.get("part", -1) >= 0 or _grip in ["tip", "ring"] else _grip if _grip.begins_with("joint") else "body" if _hit or _grip else ""
+		if on == "":
+			camera.zoom(steps, view.global_transform * _on_plane(camera.home - view.position, -(_ray(_mouse)[1] as Vector3)))
 			return
-		_wheel_part = _part
-		_wheel_at = float(_node) if _node >= 0 else float(_spot.node) if _spot else 0.0
+		if on == "part" and _hit.get("part", -1) >= 0:
+			select(_hit.part, _hit.flip)
+		_wheel_on = on
+		_wheel_at = float(int(_grip.substr(4))) if _grip.begins_with("node") else _hit.get("node", 0.0)
 		_wheel = 0.0
-		view.body.grab()
-	elif flat != _wheel_flat:
-		view.body.release()
-		view.body.grab()
-		_wheel = 0.0
-	_wheel_flat = flat
+		body().grab()
 	_wheel_quiet = 0.45
-	_wheel = clampf(_wheel + steps, -30.0, 30.0)
-	if _wheel_part == 0:
-		view.body.nudge("head.snout" if flat else "head.size", _wheel * 0.05)
-	elif _wheel_part > 0:
-		view.body.nudge("limb%d.%s" % [_wheel_part - 1, "foot" if flat else "thick"], _wheel * 0.05)
-	elif flat:
-		view.body.flatten(_wheel_at, _wheel)
-	else:
-		view.body.swell(_wheel_at, _wheel)
+	_wheel = clampf(_wheel + steps, -40.0, 40.0)
+	match _wheel_on:
+		"part": body().scale_part(part, pow(1.07, _wheel))
+		"body":
+			if flat:
+				body().flatten(_wheel_at, _wheel)
+			else:
+				body().swell(_wheel_at, _wheel)
+		_: body().thicken(part, int(_wheel_on.substr(5)) - 1, pow(1.07, _wheel))
 
 
 func _end_wheel() -> void:
 	if _wheel_quiet > 0.0:
 		_wheel_quiet = 0.0
-		view.body.release()
+		body().release()
 		used.emit()
-		_hover()
 
 
 func _process(dt: float) -> void:
+	if view == null:
+		return
 	if _wheel_quiet > 0.0:
 		_wheel_quiet -= dt
 		if _wheel_quiet <= 0.0:
 			_wheel_quiet = 0.01
 			_end_wheel()
 	skeleton = Input.is_physical_key_pressed(KEY_X) and get_viewport().gui_get_focus_owner() is not LineEdit
-	var want := 1.0 if skeleton or busy() or _wheel_quiet > 0.0 or _spot or _node >= 0 or _part >= 0 else 0.0
-	_seen = move_toward(_seen, want, dt * 5.0)
+	if busy():
+		_drag()
+	elif mode == IDLE and _wheel_quiet <= 0.0:
+		if get_viewport().gui_get_hovered_control() == self:
+			_point()
+		else:
+			_hit = {}
+			_grip = ""
+	if part >= 0 and mode != CARRY:
+		_handles = body().handles(part, part_flip)
+		if _handles.is_empty():
+			select(-1)
+	# живая реакция: следит за мышью и за тем, что ему лепят
+	view.calm = busy() or _grip != "" or _wheel_quiet > 0.0 or not _hit.is_empty()
+	_glance -= dt
+	if _glance > 0.0:
+		view.gaze = _glance_at + (_glance_at - Vector3(0, _glance_at.y, 0)).normalized() * 0.5
+	else:
+		var r := _ray(_mouse)
+		var head: Vector3 = body().nodes()[0]
+		view.gaze = r[0] + r[1] * maxf((head - r[0]).dot(r[1]) - 0.9, 0.3)
+	view.hot = part if mode == CARRY else -1 if busy() else _limb if mode == END else _hit.get("part", -1)
+	if mode == END:
+		view.hot = _limb
+	var want := 1.0 if skeleton or busy() or _wheel_quiet > 0.0 or _hit or _grip or part >= 0 else 0.0
+	_seen = move_toward(_seen, want, dt * 6.0)
+	_ghost = move_toward(_ghost, 0.0 if _landed else 1.0, dt * 7.0)
+	_swing = lerpf(_swing, 0.0, 1.0 - exp(-dt * 6.0))
+	for p in _puffs:
+		p.age += dt
+	_puffs = _puffs.filter(func(p: Dictionary) -> bool: return p.age < 0.6)
+	mouse_default_cursor_shape = CURSOR_DRAG if busy() else CURSOR_POINTING_HAND if _grip or _hit.get("part", -1) >= 0 else CURSOR_ARROW
 	queue_redraw()
+	over.queue_redraw()
+
+
+# --- карандаш
+
+func _puff(at: Vector2, good: bool) -> void:
+	_puffs.append({ at = at, age = 0.0, good = good, turn = randf() * TAU })
+
+
+func _draw_over() -> void:
+	for p in _puffs:
+		var t: float = p.age / 0.6
+		var c := Color(Look.OCHRE if p.good else Look.PAPER, 1.0 - t)
+		for i in 9:
+			var d := Vector2.from_angle(p.turn + i * TAU / 9.0)
+			var r := lerpf(12.0, 46.0 if p.good else 34.0, ease(t, 0.35))
+			if p.good:
+				over.draw_line(p.at + d * r, p.at + d * (r + 11.0 * (1.0 - t)), c, 3.0, true)
+			else:
+				over.draw_circle(p.at + d * r * (0.6 + 0.4 * float(i % 3)), 8.0 * (1.0 - t), Color(c, c.a * 0.7), true, -1.0, true)
+	if _look >= 0 and mode in [CARRY, END] and _ghost > 0.01 and _tile:
+		var s := Vector2.ONE * lerpf(70.0, 168.0, ease(_ghost, 0.5))
+		over.draw_set_transform(_mouse + Vector2(0, 10), clampf(_swing, -0.5, 0.5))
+		over.draw_texture_rect(_tile.picture, Rect2(-s * 0.5 + Vector2(6, 16), s), false, Color(0.1, 0.07, 0.03, 0.22 * _ghost))
+		over.draw_texture_rect(_tile.picture, Rect2(-s * 0.5, s), false, Color(1, 1, 1, _ghost))
+		over.draw_set_transform(Vector2.ZERO)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_MOUSE_EXIT and mode == IDLE:
+		_hit = {}
 
 
 func _draw() -> void:
-	if view == null or _seen <= 0.01 or _mode == TURN:
+	if view == null or _seen <= 0.01 or mode in [TURN, SLIDE]:
 		return
-	var body := view.body
-	var nodes := body.nodes()
-	var sections := body.sections()
-	var ink := Color(Look.PAPER, 0.85 * _seen)
-	var line := PackedVector2Array()
-	for p in nodes:
-		line.append(_screen(p))
-	_pencil(line, Color(ink, ink.a * (1.0 if skeleton else 0.45)), 2.0 if skeleton else 1.4)
-	if skeleton:
-		for i in nodes.size():
-			_ring(nodes, sections, i, Color(ink, ink.a * 0.7), 1.2)
-	if _part >= 0 and _mode != SKIN:
-		for l: PackedVector3Array in body.outline(_part):
-			var flat_line := PackedVector2Array()
-			for p in l:
-				flat_line.append(_screen(p))
-			_pencil(flat_line, Color(Look.OCHRE, _seen), 2.2)
-			for p in flat_line:
-				draw_circle(p, 5.0, Color(Look.INK, 0.5 * _seen), true, -1.0, true)
-				draw_circle(p, 3.5, Color(Look.OCHRE, _seen), true, -1.0, true)
-	var held := _node >= 0
-	if held:
-		_ring(nodes, sections, _node, Color(Look.OCHRE, _seen), 2.0)
-	elif _spot:
-		_ring(nodes, sections, _wheel_at if _wheel_quiet > 0.0 else float(_spot.node), Color(Look.OCHRE, _seen), 2.0)
-	for i in line.size():
-		var hot := i == _node
-		var r := 6.5 if hot else 4.5
-		var end := i == 0 or i == line.size() - 1
-		draw_circle(line[i], r + 1.6, Color(Look.INK, 0.55 * _seen), true, -1.0, true)
-		draw_circle(line[i], r, Color(Look.OCHRE if hot or end else Look.PAPER, _seen), true, -1.0, true)
+	var nodes := body().nodes()
+	var sections := body().sections()
+	var trunk := mode in [NODE, SKIN] or _grip.begins_with("node") or skeleton or (mode == IDLE and _hit.get("part", 0) < 0) or (_wheel_quiet > 0.0 and _wheel_on == "body")
+	if trunk:
+		var ink := Color(Look.PAPER, 0.85 * _seen)
+		var line := PackedVector2Array()
+		for p in nodes:
+			line.append(screen(p))
+		_pencil(line, Color(ink, ink.a * (1.0 if skeleton else 0.45)), 2.0 if skeleton else 1.4)
+		if skeleton:
+			for i in nodes.size():
+				_hoop(nodes, sections, i, Color(ink, ink.a * 0.7), 1.2)
+		if _grip.begins_with("node"):
+			_hoop(nodes, sections, int(_grip.substr(4)), Color(Look.OCHRE, _seen), 2.2)
+		elif _hit.has("node"):
+			_hoop(nodes, sections, _wheel_at if _wheel_quiet > 0.0 else float(_hit.node), Color(Look.OCHRE, _seen), 2.2)
+		for i in line.size():
+			_bead(line[i], 6.5 if _grip == "node%d" % i else 4.5, _grip == "node%d" % i or i == 0 or i == line.size() - 1)
+	if part < 0 or _handles.is_empty() or mode in [NODE, SKIN]:
+		return
+	var joints: PackedVector3Array = _handles.joints
+	if joints:
+		var line := PackedVector2Array()
+		for p in joints:
+			line.append(screen(p))
+		_pencil(line, Color(Look.PAPER, 0.75 * _seen), 2.0)
+		for j in range(1, joints.size()):
+			_bead(line[j], 9.0 if _grip == "joint%d" % j else 7.0, _grip == "joint%d" % j or j == joints.size() - 1)
+	elif mode != CARRY:
+		var ring := PackedVector2Array()
+		for p in _ring():
+			ring.append(screen(p))
+		_pencil(ring, Color(Look.OCHRE if _grip == "ring" else Look.PAPER, 0.95 * _seen), 3.4 if _grip == "ring" else 2.2)
+		var tip := screen(_tip())
+		_pencil(PackedVector2Array([screen(_handles.at), tip]), Color(Look.PAPER, 0.6 * _seen), 1.8)
+		_bead(tip, 10.0 if _grip == "tip" else 8.0, true)
+
+
+func _bead(at: Vector2, r: float, warm: bool) -> void:
+	draw_circle(at + Vector2(0, 1.5), r + 1.8, Color(Look.INK, 0.5 * _seen), true, -1.0, true)
+	draw_circle(at, r, Color(Look.OCHRE if warm else Look.PAPER, _seen), true, -1.0, true)
+	draw_circle(at + Vector2(-0.3, -0.35) * r, r * 0.26, Color(1, 1, 1, 0.55 * _seen), true, -1.0, true)
 
 
 func _pencil(points: PackedVector2Array, color: Color, width: float) -> void:
@@ -282,13 +588,14 @@ func _pencil(points: PackedVector2Array, color: Color, width: float) -> void:
 
 
 ## Кольцо вокруг тела в месте `at`. Дальняя половина бледнее.
-func _ring(nodes: PackedVector3Array, sections: PackedVector3Array, at: float, color: Color, width: float) -> void:
+func _hoop(nodes: PackedVector3Array, sections: PackedVector3Array, at: float, color: Color, width: float) -> void:
 	var i := clampi(int(at), 0, nodes.size() - 2)
 	var t := at - i
 	var s := sections[i].lerp(sections[i + 1], t)
 	var way := (nodes[mini(i + 1 + int(t > 0.5), nodes.size() - 1)] - nodes[maxi(i - int(t <= 0.5), 0)]).normalized()
-	var up := Vector3(0, -way.z, way.y)
-	var c := nodes[i].lerp(nodes[i + 1], t) + Vector3.UP * s.z
+	var side := Vector3.UP.cross(way).normalized() if absf(way.y) < 0.95 else Vector3.RIGHT
+	var up := way.cross(side)
+	var c := nodes[i].lerp(nodes[i + 1], t) + up * s.z
 	var eye := view.global_transform.affine_inverse() * camera.global_position
 	var front := PackedVector2Array()
 	var back := PackedVector2Array()
@@ -297,8 +604,8 @@ func _ring(nodes: PackedVector3Array, sections: PackedVector3Array, at: float, c
 	const N := 48
 	for k in N + 1:
 		var a := k * TAU / N
-		var o := Vector3.RIGHT * sin(a) * s.x * 1.09 + up * cos(a) * s.y * 1.09
-		dots.append(_screen(c + o))
+		var o := side * sin(a) * s.x * 1.09 + up * cos(a) * s.y * 1.09
+		dots.append(screen(c + o))
 		facing.append(o.dot(eye - c - o) > 0.0)
 	for k in N:
 		var into := front if facing[k] else back

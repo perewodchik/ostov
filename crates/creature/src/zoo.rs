@@ -159,7 +159,7 @@ pub fn blob() -> Genome {
         1, 2, 0.5,
         Hide {
             cover: Cover::Skin, back: [64, 158, 150], belly: [246, 226, 190], accent: [244, 128, 60], mark: [22, 60, 74], pattern: Pattern::Plain,
-            scale: 0.12, contrast: 0.7, grain: 0.012, gloss: 0.45, mane: 0.0,
+            scale: 0.12, contrast: 0.7, grain: 0.0055, gloss: 0.5, mane: 0.0,
         },
     );
     g.nodes.iter_mut().for_each(|n| n.at.y = 0.5);

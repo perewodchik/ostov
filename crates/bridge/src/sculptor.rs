@@ -114,6 +114,8 @@ struct Carry {
     canvas: Option<Built>,
     waiting: Option<Receiver<Built>>,
     grown: f32,
+    /// Обычно с парой на другой стороне или ровно посередине.
+    pairs: bool,
     now: Option<usize>,
 }
 
@@ -311,7 +313,7 @@ impl Sculptor {
             None
         };
         let shape = Creature::new(&bare, 0.02);
-        self.carry = Some(Carry { piece, from: from.filter(|_| !copy), bare, shape, back, canvas: None, waiting, grown: 1.0, now: None });
+        self.carry = Some(Carry { piece, from: from.filter(|_| !copy), bare, shape, back, canvas: None, waiting, grown: 1.0, pairs: from.is_none() || piece.twin || piece.dir.x.abs() < 1e-3, now: None });
     }
 
     fn solid_of(&self, c: &Creature, part: usize, flipped: bool) -> Option<Bind> {
@@ -503,10 +505,11 @@ impl Sculptor {
         }
     }
 
-    /// Несёт часть к месту под лучом. `both`: с зеркальной парой. Правда, если она на теле.
+    /// Несёт часть к месту под лучом. `other`: наоборот, с парой или без. Правда, если она на теле.
     #[func]
-    fn carry_to(&mut self, from: Vector3, dir: Vector3, both: bool) -> bool {
+    fn carry_to(&mut self, from: Vector3, dir: Vector3, other: bool) -> bool {
         let Some(mut c) = self.carry.take() else { return false };
+        let both = c.pairs != other;
         if let Some(rx) = &c.waiting
             && let Ok(b) = rx.try_recv()
         {
@@ -778,13 +781,22 @@ impl Sculptor {
     /// Ставит комочек с одной частью: с него снимают картинку для лотка.
     #[func]
     fn sample(&mut self, look: i64) {
-        let b = zoo::blob();
+        if look < 0 {
+            self.studio.show(zoo::blob());
+            return self.rebuild();
+        }
+        let mut b = zoo::blob();
+        if Self::design_group(look) == 7 {
+            // ряду нужна спина подлиннее
+            b.nodes.iter_mut().for_each(|n| (n.at.x, n.half_w, n.half_h) = (n.at.x * 1.9, n.half_w * 0.62, n.half_h * 0.62));
+        }
         let (u, dir) = match Self::design_group(look) {
             0 => (1.2, Vec3::new(1.0, 0.25, 0.0)),
             1 => (0.0, Vec3::Z),
             2 | 3 => (1.0, Vec3::new(0.55, 0.85, 0.0)),
             7 => (1.5, Vec3::Y),
-            8 => (1.5, Vec3::new(0.95, 0.25, 0.0)),
+            8 if look == 43 => (1.5, Vec3::new(0.95, 0.25, 0.0)),
+            8 => (3.0, Vec3::NEG_Z),
             _ => (1.5, Vec3::new(0.95, -0.3, 0.0)),
         };
         let dir = dir.normalize();
@@ -793,7 +805,7 @@ impl Sculptor {
             b.with_piece(Piece { u, dir, twin: false, ..Piece::new(25) }, 1).with_end(0, k)
         } else {
             let p = Piece { u, dir, size: b.natural_size(k, 0, u), twin: false, ..Piece::new(k) };
-            b.with_piece(if Self::design_group(look) == 7 { Piece { tune: [0.75, 0.5, 0.5, 0.5], ..p } } else { p }, 1)
+            b.with_piece(if Self::design_group(look) == 7 { Piece { tune: [0.88, 0.5, 0.5, 0.5], size: p.size * 1.5, ..p } } else { p }, 1)
         };
         self.studio.show(g);
         self.rebuild();

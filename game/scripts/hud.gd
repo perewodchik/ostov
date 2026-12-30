@@ -4,13 +4,20 @@ extends CanvasLayer
 signal simple_changed(on: bool)
 
 var net: Net
+var body: Sculptor
 var editor := Editor.new()
+var tray := Tray.new()
+var card := Card.new()
 
-var bench := Bench.new()
-var _fps := Label.new()
+var _fps := Look.note("", 14)
 var _quality := Button.new()
 var _simple := false
+var _net_card: PanelContainer
+var _gear_card: PanelContainer
 var _net_box := VBoxContainer.new()
+var _undo: RoundButton
+var _redo: RoundButton
+var _tip := Look.hand("", 21)
 var _message := ""
 var _address := ""
 
@@ -25,74 +32,174 @@ func _ready() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.theme = Look.theme()
 	add_child(root)
+	var over := Control.new()
+	over.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	over.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	over.z_index = 10
+	editor.over = over
+	editor.tray = tray
+	tray.over = over
+	tray.body = body
+	card.body = body
 	root.add_child(editor)
+	root.add_child(tray)
+	root.add_child(over)
+	tray.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 16)
+	tray.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	tray.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	tray.taken.connect(editor.take)
+	tray.coat_wanted.connect(func() -> void:
+		editor.select(-1)
+		card.show_coat())
 
-	var left := _card(root, Control.PRESET_TOP_LEFT, 0)
-	left.add_child(bench)
-	editor.picked.connect(func(part: int) -> void: bench.open(1) if part == 0 else bench.open(2, part - 1))
+	# слева вверху: назад, вперёд, готовые звери и случай
+	var left := _bar(root, Control.PRESET_TOP_LEFT)
+	_undo = _round(left, "undo", back)
+	_redo = _round(left, "redo", forth)
+	_space(left)
+	for i in 3:
+		var b := _round(left, "", func() -> void:
+			_fresh()
+			body.preset(i))
+		b.picture = Look.thumb("beast%d" % i)
+		b.zoom = 0.92
+		b.name = "beast%d" % i
+	_round(left, "dice", func() -> void:
+		_fresh()
+		body.surprise(randi()))
 
-	var right := _card(root, Control.PRESET_TOP_RIGHT, 330)
-	right.add_child(Look.hand("Домашняя сеть", 28))
+	# справа вверху: сосед по сети и картинка
+	var right := _bar(root, Control.PRESET_TOP_RIGHT)
+	var house := _round(right, "net", func() -> void: _toggle(_net_card))
+	var gear := _round(right, "gear", func() -> void: _toggle(_gear_card))
+	net.players_changed.connect(func() -> void: house.on = net.players() > 1)
+	gear.name = "gear"
+	house.name = "house"
+	_net_card = _paper(root, 340)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 8)
+	box.add_child(Look.hand("Играть вместе", 28))
 	_net_box.add_theme_constant_override("separation", 8)
-	right.add_child(_net_box)
-
-	var hints := PanelContainer.new()
-	hints.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hints.add_theme_stylebox_override("panel", Look.paper(0.80, 9.0))
-	var words := HBoxContainer.new()
-	words.add_theme_constant_override("separation", 22)
-	for h: Array in [["Левая кнопка", "тянуть тело, голову, ноги"], ["Колесо", "толще, тоньше"], ["Shift + колесо", "сплющить"], ["Правая кнопка", "повернуть"], ["X", "скелет"], ["Ctrl+Z", "отменить"]]:
-		var pair := HBoxContainer.new()
-		pair.add_theme_constant_override("separation", 6)
-		pair.add_child(Look.hand(h[0], 19))
-		var what := Look.note(h[1], 15)
-		what.autowrap_mode = TextServer.AUTOWRAP_OFF
-		pair.add_child(what)
-		words.add_child(pair)
-	hints.add_child(words)
-	root.add_child(hints)
-	hints.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 18)
-	hints.grow_horizontal = Control.GROW_DIRECTION_BOTH
-
-	var corner := VBoxContainer.new()
-	corner.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_fps.add_theme_font_size_override("font_size", 15)
-	_fps.add_theme_color_override("font_color", Look.PAPER)
-	_fps.add_theme_color_override("font_shadow_color", Color(Look.INK, 0.8))
-	_fps.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	corner.add_child(_fps)
+	box.add_child(_net_box)
+	_net_card.add_child(box)
+	_gear_card = _paper(root, 220)
+	var more := VBoxContainer.new()
+	more.add_child(_fps)
 	_quality = Look.press("", func() -> void:
 		_simple = not _simple
 		simple_changed.emit(_simple)
 		_name_quality())
-	_quality.add_theme_stylebox_override("normal", Look.paper(0.80, 7.0))
-	_quality.add_theme_font_size_override("font_size", 15)
 	_name_quality()
-	corner.add_child(_quality)
-	root.add_child(corner)
-	corner.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 18)
-	corner.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	corner.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	more.add_child(_quality)
+	_gear_card.add_child(more)
+
+	# карточка выбранной части
+	root.add_child(card)
+	card.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT, Control.PRESET_MODE_MINSIZE, 20)
+	card.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	card.grow_vertical = Control.GROW_DIRECTION_BOTH
+	card.throw_wanted.connect(editor.throw_away)
+	card.tint_wanted.connect(func(at: Control) -> void: tray.swatches(at, func(c: Color) -> void: body.set_tint(card.part, c)))
+	editor.selected.connect(card.show_part)
+
+	# одна строка подсказки над лотком, только когда она к месту
+	var paper := Look.paper(0.92, 12, 14)
+	paper.content_margin_top = 3
+	paper.content_margin_bottom = 5
+	paper.shadow_size = 5
+	_tip.add_theme_stylebox_override("normal", paper)
+	_tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	root.add_child(_tip)
+	_tip.modulate.a = 0.0
 
 	net.games_changed.connect(refresh_net)
 	net.players_changed.connect(refresh_net)
 	net.left.connect(func(why: String) -> void:
 		_message = why
+		_net_card.visible = _net_card.visible or why != ""
 		refresh_net())
 	refresh_net()
 
 
-func _card(root: Control, where: Control.LayoutPreset, width: float) -> VBoxContainer:
-	var p := PanelContainer.new()
-	p.custom_minimum_size = Vector2(width, 0)
-	root.add_child(p)
-	p.set_anchors_and_offsets_preset(where, Control.PRESET_MODE_MINSIZE, 18)
+func _bar(root: Control, where: Control.LayoutPreset) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(row)
+	row.set_anchors_and_offsets_preset(where, Control.PRESET_MODE_MINSIZE, 16)
 	if where == Control.PRESET_TOP_RIGHT:
-		p.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 7)
-	p.add_child(box)
-	return box
+		row.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	return row
+
+
+func _round(row: Control, icon: String, act: Callable) -> RoundButton:
+	var b := RoundButton.new(58)
+	b.icon = icon
+	b.name = icon if icon else "b"
+	b.pressed.connect(act)
+	row.add_child(b)
+	return b
+
+
+func _space(row: Control) -> void:
+	var gap := Control.new()
+	gap.custom_minimum_size.x = 12
+	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(gap)
+
+
+func _paper(root: Control, width: float) -> PanelContainer:
+	var p := PanelContainer.new()
+	p.custom_minimum_size.x = width
+	p.visible = false
+	root.add_child(p)
+	p.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 16)
+	p.offset_top = 84
+	p.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	return p
+
+
+func _toggle(which: PanelContainer) -> void:
+	for p: PanelContainer in [_net_card, _gear_card]:
+		p.visible = p == which and not p.visible
+
+
+## Другой зверь на столе: прежний выбор ни к чему.
+func _fresh() -> void:
+	editor.let_go()
+	editor.select(-1)
+
+
+func back() -> void:
+	_fresh()
+	body.undo()
+
+
+func forth() -> void:
+	_fresh()
+	body.redo()
+
+
+## Что сказать прямо сейчас. Пусто, если и так понятно.
+func _hint() -> String:
+	match editor.mode:
+		Editor.CARRY:
+			if editor._look >= 0 and not editor._landed:
+				return "Неси на зверя"
+			return "Shift: только с одной стороны" if editor._landed else "Отпусти, и часть исчезнет"
+		Editor.END:
+			return "Приложи к ноге или руке" if editor._limb < 0 else ""
+		Editor.IDLE:
+			if editor._grip.begins_with("node"):
+				return "Тяни: изогнуть.  Колесо: толще, тоньше"
+			if editor._grip.begins_with("joint"):
+				return "Тяни сустав.  Колесо: толще, тоньше"
+			if editor._grip == "tip":
+				return "Тяни: повернуть и вырастить"
+			if editor._grip == "ring":
+				return "Крути кольцо"
+	return ""
 
 
 func _name_quality() -> void:
@@ -155,5 +262,15 @@ func _leave() -> void:
 	net.leave("")
 
 
-func _process(_dt: float) -> void:
+func _process(dt: float) -> void:
 	_fps.text = "%d кадров/с" % Engine.get_frames_per_second()
+	_undo.disabled = not body.can_undo()
+	_redo.disabled = not body.can_redo()
+	_undo.queue_redraw()
+	_redo.queue_redraw()
+	var say := _hint()
+	if say:
+		_tip.text = say
+		_tip.reset_size()
+		_tip.position = Vector2((_tip.get_viewport_rect().size.x - _tip.size.x) * 0.5, tray.position.y - _tip.size.y - 12)
+	_tip.modulate.a = move_toward(_tip.modulate.a, 1.0 if say else 0.0, dt * 6.0)

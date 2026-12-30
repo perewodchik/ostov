@@ -3,10 +3,11 @@ extends Camera3D
 # Камера ходит вокруг зверя, как оператор с длинным объективом.
 
 var target := Vector3.ZERO
+var home := Vector3.ZERO
 var yaw := 0.0
 var pitch := 0.12
 var dist := 6.2
-## Сколько точек экрана слева занято бумагой: зверь стоит посередине того, что осталось.
+## Сколько точек экрана снизу занято лотком: зверь стоит посередине того, что осталось.
 var covered := 0.0
 var _now := Vector3(0, 0.12, 6.2)
 var _look := Vector3.ZERO
@@ -29,14 +30,25 @@ func turn(by: Vector2) -> void:
 	pitch = clampf(pitch + by.y * 0.005, -0.10, 1.35)
 
 
-func zoom(steps: float) -> void:
-	dist = clampf(dist * pow(0.9, steps), 1.6, 16.0)
+## Приближает к точке под мышью: навёл на голову, покрутил, и голова во весь экран.
+func zoom(steps: float, to: Variant = null) -> void:
+	var was := dist
+	dist = clampf(dist * pow(0.9, steps), 0.9, 16.0)
+	if to != null:
+		target = to + (target - to) * dist / was
+	target = home + (target - home).limit_length(clampf(4.0 - dist * 0.4, 0.0, 2.6))
+
+
+func slide(by: Vector2) -> void:
+	var k := 2.0 * tan(deg_to_rad(fov * 0.5)) * dist / maxf(get_viewport().get_visible_rect().size.y, 1.0)
+	target += (-global_basis.x * by.x + global_basis.y * by.y) * k
+	target = home + (target - home).limit_length(2.6)
 
 
 func snap() -> void:
 	_now = Vector3(yaw, pitch, dist)
 	_look = target
-	h_offset = _aside()
+	v_offset = _aside()
 	_place()
 
 
@@ -47,7 +59,7 @@ func _aside() -> float:
 func _process(dt: float) -> void:
 	var k := 1.0 - exp(-dt * 14.0)
 	_now = _now.lerp(Vector3(yaw, pitch, dist), k)
-	h_offset = lerpf(h_offset, _aside(), k)
+	v_offset = lerpf(v_offset, _aside(), k)
 	_look = _look.lerp(target, 1.0 - exp(-dt * 5.0))
 	_place()
 

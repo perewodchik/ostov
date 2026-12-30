@@ -95,7 +95,7 @@ void fragment() {
 	AO = mix(1.0, open, 0.9) * (1.0 - 0.5 * pit);
 	AO_LIGHT_AFFECT = 0.35;
 	SSS_STRENGTH = cover == 2 ? 0.05 : 0.22;
-	BACKLIGHT = vec3(0.85, 0.28, 0.18) * more.z * 0.8;
+	BACKLIGHT = vec3(0.85, 0.28, 0.18) * more.z * 0.45;
 	RIM = 0.12;
 	RIM_TINT = 0.6;
 	EMISSION = warm(owner, clamp(dot(NORMAL, VIEW), 0.0, 1.0), at);

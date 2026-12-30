@@ -16,14 +16,13 @@ func _ready() -> void:
 	add_child(camera)
 	add_child(net)
 	hud = Hud.new(net)
-	add_child(hud)
 	mine = _view(0)
+	hud.body = mine.body
+	add_child(hud)
 	if FileAccess.file_exists(SAVE):
 		mine.body.show(FileAccess.get_file_as_bytes(SAVE))
 	hud.editor.view = mine
 	hud.editor.camera = camera
-	hud.bench.body = mine.body
-	hud.bench.open(0)
 	hud.simple_changed.connect(shore.simple)
 	net.joined.connect(_take_place)
 	net.left.connect(func(_why: String) -> void: _take_place(0))
@@ -61,13 +60,14 @@ func _take_place(slot: int) -> void:
 		views[slot].queue_free()
 	views[slot] = mine
 	mine.position = Shore.place(slot)
-	camera.target = mine.position + Vector3(0, 0.95, -0.1)
+	camera.home = mine.position + Vector3(0, 0.95, -0.1)
+	camera.target = camera.home
 	camera.yaw = 1.02
 	net.offer(mine.body.bytes())
 
 
 func _process(_dt: float) -> void:
-	camera.covered = hud.bench.size.x + 40.0 if hud.visible else 0.0
+	camera.covered = hud.tray.size.y + 30.0 if hud.visible else 0.0
 	net.offer(mine.body.bytes())
 
 
@@ -78,9 +78,13 @@ func _unhandled_key_input(e: InputEvent) -> void:
 	var key: int = e.physical_keycode
 	if e.is_command_or_control_pressed():
 		if key == KEY_Z and not e.shift_pressed:
-			mine.body.undo()
+			hud.back()
 		elif key == KEY_Y or key == KEY_Z:
-			mine.body.redo()
+			hud.forth()
+	elif key in [KEY_DELETE, KEY_BACKSPACE]:
+		hud.editor.throw_away()
+	elif key == KEY_ESCAPE:
+		hud.editor.let_go()
 	elif key == KEY_F11 and not e.echo:
 		var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)

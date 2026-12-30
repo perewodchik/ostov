@@ -66,7 +66,11 @@ impl Eye {
         // внутренний угол глаза ниже наружного, верхнее веко круглее нижнего
         let v = v + 0.10 * h;
         let arch = (1.0 - (h / 1.02).powi(2)).max(-0.5);
-        ((v - self.top * arch).max(-self.low * arch - v), a, q.length())
+        let almond = (v - self.top * arch).max(-self.low * arch - v);
+        // распахнутый глаз круглый, без уголков
+        let round = h.hypot(v) - 0.93;
+        let k = smooth(0.70, 1.05, self.top);
+        (almond + (round - almond) * k, a, q.length())
     }
 }
 

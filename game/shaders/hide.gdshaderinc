@@ -64,6 +64,6 @@ vec3 coat(vec4 rest, vec4 skin, vec4 more, vec3 n) {
 	// носки на лапах
 	c = mix(c, mark * 1.3, limb * smoothstep(0.62, 0.90, skin.b + soft * 0.25) * 0.80);
 	// ушная раковина изнутри: тёплая тонкая кожа
-	c = mix(c, vec3(0.86, 0.50, 0.46), smoothstep(0.35, 0.9, more.z) * 0.85);
+	c = mix(c, vec3(0.62, 0.30, 0.27), smoothstep(0.35, 0.9, more.z) * 0.85);
 	return c * (0.90 + 0.28 * fine + 0.10 * soft);
 }
