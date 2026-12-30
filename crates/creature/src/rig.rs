@@ -103,6 +103,7 @@ pub struct RestLimb {
     pub ankle: Vec3,
     pub ball: Vec3,
     pub toe: Vec3,
+    pub end: crate::plan::End,
 }
 
 /// Мягкая часть в покое: корень, кончик и за что держится.
@@ -148,6 +149,7 @@ impl Rest {
                     ankle: f(r.ankle),
                     ball: f(r.ball),
                     toe: f(r.toe),
+                    end: r.limb.end,
                 })
             })
             .collect();

@@ -693,6 +693,8 @@ func _run() -> void:
 	if "side" in args:
 		c._idle = -99.0
 		c.yaw = float(args.side)
+	c.dist *= float(args.get("zoom", "1"))
+	c.pitch = float(args.get("pitch", str(c.pitch)))
 	c.snap()
 	var turn0 := float(args.get("turn", "0"))
 	w.yaw = turn0
@@ -738,12 +740,14 @@ func _run() -> void:
 			was = w.position
 			was_cam = c.global_position
 			if shots and t >= from and t <= till:
+				if "live" in args and n % each >= each - int(args.live):
+					RenderingServer.render_loop_enabled = true
 				if n % each == 0:
 					# рисуем только те кадры, что сохраняем: остальные считаются, но не рисуются
 					RenderingServer.render_loop_enabled = true
 					await RenderingServer.frame_post_draw
 					get_viewport().get_texture().get_image().save_jpg("%s/%04d.jpg" % [args.run, n / each], 0.92)
-					RenderingServer.render_loop_enabled = false
+					RenderingServer.render_loop_enabled = int(args.get("live", "0")) >= each
 				n += 1
 			if t > till:
 				break

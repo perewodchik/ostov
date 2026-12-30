@@ -6,10 +6,17 @@ uniform float blink = 0.0;
 varying flat vec4 own; // цвет радужки и зрачок: 0 круг, 1 щель, 2 полоса
 varying vec3 dir;
 varying vec3 eye;
+varying flat vec3 ax;
+varying flat vec3 ay;
+varying flat vec3 az;
 
 void vertex() {
 	dir = normalize(VERTEX);
 	own = INSTANCE_CUSTOM;
+	// поворот глаза: во фрагментном шейдере матрица одна на все глаза сразу
+	ax = normalize(MODEL_MATRIX[0].xyz);
+	ay = normalize(MODEL_MATRIX[1].xyz);
+	az = normalize(MODEL_MATRIX[2].xyz);
 	eye = (inverse(MODEL_MATRIX) * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz - VERTEX;
 }
 
@@ -39,10 +46,19 @@ void fragment() {
 	float lid = smoothstep(0.03, -0.03, mix(1.2, -0.75, blink) - d.y) + smoothstep(0.03, -0.03, d.y + mix(1.2, 0.72, blink));
 	lid = clamp(lid, 0.0, 1.0) * step(0.001, blink);
 	col = mix(col, back * 0.55, lid);
+	// слёзная плёнка: у нижнего века вода собирается валиком и ловит свет
+	float brim = smoothstep(0.16, 0.02, abs(d.y + 0.50 + 0.10 * d.x * d.x)) * smoothstep(0.0, 0.4, d.z) * (1.0 - lid);
+	vec3 wet = normalize(d + vec3(0.0, 0.55, 0.12) * brim);
+	NORMAL = normalize((VIEW_MATRIX * vec4(ax * wet.x + ay * wet.y + az * wet.z, 0.0)).xyz);
+	// в роговице отражается небо и полоска берега
+	vec3 rw = (INV_VIEW_MATRIX * vec4(reflect(-VIEW, NORMAL), 0.0)).xyz;
+	vec3 sky = mix(vec3(0.20, 0.27, 0.20), mix(vec3(0.80, 0.90, 1.0), vec3(0.32, 0.52, 0.85), smoothstep(0.1, 0.8, rw.y)), smoothstep(-0.04, 0.10, rw.y));
+	float fres = 0.045 + 0.95 * pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 5.0);
+	vec3 shine = sky * (fres + 0.05 * brim) * (1.0 - lid);
 	ALBEDO = col;
 	ROUGHNESS = mix(0.04, 0.5, lid);
 	SPECULAR = 0.75;
 	CLEARCOAT = 1.0 - lid;
 	CLEARCOAT_ROUGHNESS = 0.02;
-	EMISSION = col * 0.10;
+	EMISSION = col * 0.10 + shine * 0.9;
 }

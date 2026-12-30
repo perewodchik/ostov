@@ -10,6 +10,8 @@ uniform float sway = 0.06;
 uniform float stiff = 0.0;
 varying vec3 tint;
 varying float leaf;
+varying vec3 at;
+varying vec3 lean;
 
 void vertex() {
 	vec3 root = MODEL_MATRIX[3].xyz;
@@ -17,22 +19,44 @@ void vertex() {
 	float t = UV.x, seed = INSTANCE_CUSTOM.x;
 	float gust = vnoise(vec3(root.xz * 0.35 - vec2(TIME * 0.9, TIME * 0.4), 0.0)) + 0.35 * sin(TIME * 2.6 + seed * 20.0 + w.x * 2.0);
 	float h = VERTEX.y;
+	at = VERTEX;
+	lean = NORMAL;
 	VERTEX.xz += (inverse(mat3(MODEL_MATRIX)) * vec3(0.8, 0.0, 0.5)).xz * gust * sway * h * mix(1.0, 0.25, stiff);
 	float patch_ = fbm(vec3(root.xz * 0.45, 3.0));
 	vec3 g = mix(dark, light, clamp(t * 0.85 + 0.12 + (patch_ - 0.5) * 0.5, 0.0, 1.0));
 	g = mix(g, dry * (0.6 + 0.5 * t), smoothstep(0.50, 0.75, patch_ * 0.7 + seed * 0.4) * 0.45 * t);
 	leaf = 1.0;
 	if (UV.y > 0.75) { g = mix(bloom, bloom * vec3(1.1, 1.5, 1.3), fract(seed * 5.0)) * (0.7 + 0.5 * t); }
-	else if (UV.y > 0.25) { g = bark * (0.6 + 0.9 * vnoise(vec3(VERTEX.xz * 14.0, VERTEX.y * 26.0))); leaf = 0.0; }
+	else if (UV.y > 0.25) { g = bark * mix(1.25, 0.85, t); leaf = 0.0; }
+	else if (UV.y > 0.10) { g = mix(vec3(0.085, 0.055, 0.032), vec3(0.23, 0.165, 0.090), t); }
+	else if (stiff > 0.5) {
+		// у каждого дерева свой тон, у каждого листа тоже
+		g *= mix(vec3(0.80, 0.92, 0.90), vec3(1.25, 1.08, 0.62), fract(seed * 17.0));
+		VERTEX += vec3(sin(TIME * 2.3 + w.x * 3.1 + w.z), cos(TIME * 1.9 + w.z * 2.7), sin(TIME * 2.1 + w.y * 3.0)) * 0.012 * smoothstep(0.4, 1.0, t) * (0.5 + gust);
+	}
 	tint = g * (0.82 + 0.36 * fract(seed * 11.0));
 }
 
 void fragment() {
 	ALBEDO = tint;
 	vec3 n = FRONT_FACING ? NORMAL : -NORMAL;
+	if (leaf < 0.5) {
+		// кора: кольца от опавших листьев, волокна между ними и серый лишайник
+		float a = atan(at.z, at.x);
+		float wob = vnoise(vec3(a * 1.5, at.y * 3.0, 1.0));
+		float k = fract(at.y * 7.0 + wob * 0.7);
+		float groove = smoothstep(0.0, 0.10, k) * smoothstep(1.0, 0.72, k);
+		vec4 fib = dnoise(vec3(at.x * 70.0, at.y * 7.0, at.z * 70.0));
+		float moss = smoothstep(0.52, 0.72, fbm(vec3(at * vec3(5.0, 2.2, 5.0))));
+		float near = 1.0 - smoothstep(18.0, 40.0, -VERTEX.z);
+		ALBEDO = tint * mix(1.0, mix(0.38, 1.0, groove) * (0.65 + 0.7 * fib.w), near);
+		ALBEDO = mix(ALBEDO, vec3(0.34, 0.37, 0.30), moss * 0.5);
+		vec3 bend = vec3(fib.x, (1.0 - groove) * 6.0 + fib.y * 0.2, fib.z) * 0.05 * near;
+		n = normalize(n - (VIEW_MATRIX * MODEL_MATRIX * vec4(bend, 0.0)).xyz * 1.2);
+	}
 	// трава освещается как поляна, а не как россыпь ножей
 	NORMAL = normalize(mix(n, (VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz, 0.45 * leaf));
 	ROUGHNESS = mix(0.9, 0.52, leaf);
 	SPECULAR = 0.30;
-	BACKLIGHT = tint * vec3(0.75, 0.80, 0.45) * leaf;
+	BACKLIGHT = tint * vec3(0.85, 0.90, 0.42) * leaf * mix(1.0, 1.35, stiff);
 }

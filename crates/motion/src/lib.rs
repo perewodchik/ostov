@@ -432,7 +432,7 @@ impl Walker {
         }
         let (mut pitch, mut roll) = (0.0, 0.0);
         if fore.2 > 0.0 && aft.2 > 0.0 {
-            pitch = ((fore.0 / fore.2 - aft.0 / aft.2) / (fore.1 / fore.2 - aft.1 / aft.2).max(0.1)).atan().clamp(-0.6, 0.6);
+            pitch = ((fore.0 / fore.2 - aft.0 / aft.2) / (fore.1 / fore.2 - aft.1 / aft.2).max(0.1)).atan().clamp(-0.45, 0.45);
         }
         if left.1 > 0.0 && right.1 > 0.0 {
             roll = (right.0 / right.1 - left.0 / left.1).clamp(-0.3, 0.3) * 0.5;
@@ -474,10 +474,10 @@ impl Walker {
                 let core = smooth(mid, r.hip, u);
                 let t = ((u - r.hip) / (last - r.hip)).clamp(0.0, 1.0);
                 let quiet = 0.45 * 1.6 * (t * 3.6).sin() * t.sqrt() * (1.0 - 0.6 * go) + 0.10 * t * (self.time * 0.8 - t * 2.2).sin() * (1.0 - go);
-                let swing = (0.22 * walk + 0.13 * run) * t * (beat - t * 2.6).sin();
+                let swing = (0.24 * walk + 0.30 * run) * t * (beat - t * 3.0).sin();
                 // хвост опаздывает за поворотом и подхватывает качку
                 let late = (self.turn * 0.20 * t).clamp(-0.7, 0.7);
-                let up = -flex * core + t * (0.10 * run + 0.10 * gallop * (beat - 1.2 - t * 1.8).sin()) + 0.015 * breath * t * (1.0 - go);
+                let up = -flex * core + t * (0.10 * run + 0.17 * run * (1.0 - gallop) * (2.0 * beat - 0.8 - t * 2.4).sin() + 0.24 * gallop * (beat - 1.2 - t * 2.2).sin()) + 0.015 * breath * t * (1.0 - go);
                 // пружина хвоста: у корня гнётся середина груза, к концу догоняет кончик
                 let own = whip[0].lerp(whip[1] * 1.5, t) * smooth(0.0, 0.35, t);
                 (-wag * core - bend * core + quiet * hush + swing + late + own.x, up + own.y)
@@ -550,9 +550,11 @@ impl Walker {
             for (k, n) in ends.into_iter().enumerate() {
                 let at = back[n].transform_point3(nodes[n]);
                 let long = at.distance(root).max(0.05);
-                let rate = [2.3, 1.5][k] / long.max(0.35).sqrt();
-                let off = home * self.tail[k].chase(d.pos + world * at, rate, 0.32, 0.8, 0.55 * long, dt) * (1.0 - self.calm);
-                whip[k] = Vec2::new(-off.x, -off.y) / long;
+                let rate = [1.7, 1.05][k] / long.max(0.35).sqrt();
+                let off = home * self.tail[k].chase(d.pos + world * at, rate, 0.24, 0.5, 0.55 * long, dt) * (1.0 - self.calm);
+                // хвост ложится на землю, а не уходит в неё
+                let low = (self.rise + 0.10 - at.y).min(0.0);
+                whip[k] = Vec2::new(-off.x, -off.y.max(low)) / long;
             }
             back = spine(lift, whip);
         }
@@ -586,6 +588,8 @@ impl Walker {
             let (l1, l2) = (l.hip.distance(l.knee), l.knee.distance(l.ankle));
             let crook = l.knee - l.hip.lerp(l.ankle, l1 / (l1 + l2));
             let crook = crook.normalize_or(if l.hind { Vec3::Z } else { Vec3::NEG_Z });
+            // ось, вокруг которой нога сгибается: бедро качается поперёк неё и не выворачивается наизнанку
+            let hinge = (l.ankle - l.hip).cross(crook).normalize_or(Vec3::X);
             if !l.stand {
                 // руки качаются навстречу ногам, на бегу поджаты
                 let s = (beat + if l.side > 0.0 { 0.0 } else { TAU * 0.5 }).sin();
@@ -597,8 +601,8 @@ impl Walker {
                 let wrist = hip + (wrist - hip).clamp_length_max(arm * 0.99);
                 let bent = trunk * crook;
                 let elbow = knee(hip, wrist, l1, l2, bent);
-                self.bones[base] = carry(l.hip, l.knee, crook, hip, elbow, bent);
-                self.bones[base + 1] = carry(l.knee, l.ankle, crook, elbow, wrist, bent);
+                self.bones[base] = carry(l.hip, l.knee, hinge, hip, elbow, trunk * hinge);
+                self.bones[base + 1] = carry(l.knee, l.ankle, hinge, elbow, wrist, trunk * hinge);
                 let palm = trunk * Quat::from_rotation_x(0.10 * s * go + calm * 2.0);
                 self.bones[base + 2] = about(l.ankle, palm, wrist);
                 self.bones[base + 3] = self.bones[base + 2];
@@ -643,12 +647,12 @@ impl Walker {
                 }
                 ankle = hip + (ankle - hip).normalize() * most;
             }
-            let bent = facing.slerp(trunk, 0.35) * crook;
+            let lean = facing.slerp(trunk, 0.35);
+            let (bent, pin) = (lean * crook, lean * hinge);
             let kn = knee(hip, ankle, l1, l2, bent);
-            let fore = Vec3::Z;
-            self.bones[base] = carry(l.hip, l.knee, crook, hip, kn, bent);
-            self.bones[base + 1] = carry(l.knee, l.ankle, crook, kn, ankle, bent);
-            self.bones[base + 2] = carry(l.ankle, l.ball, fore, ankle, ball, facing * fore);
+            self.bones[base] = carry(l.hip, l.knee, hinge, hip, kn, pin);
+            self.bones[base + 1] = carry(l.knee, l.ankle, hinge, kn, ankle, pin);
+            self.bones[base + 2] = carry(l.ankle, l.ball, hinge, ankle, ball, facing * hinge);
             // пальцы лежат на земле, а в воздухе свисают
             let droop = if d.air || f.swing.is_some() { (heel * 0.9).clamp(0.0, 0.9) } else { 0.0 };
             let at = ankle + (ball - ankle).normalize_or(Vec3::NEG_Y) * m;

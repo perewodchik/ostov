@@ -29,7 +29,7 @@ var _was_space := false
 
 func _init() -> void:
 	collision_layer = 2
-	collision_mask = 3
+	collision_mask = 1 | 2 | 8
 	floor_max_angle = deg_to_rad(52)
 	floor_snap_length = 0.35
 	_col.shape = _shape

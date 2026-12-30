@@ -4,6 +4,8 @@ extends Node3D
 # Он живой и на столе: дышит, водит хвостом, моргает и смотрит туда, где интересно.
 
 signal changed
+## Лапа встала на землю: место в мире, поворот, радиус, вид отпечатка, сила, куда бежит.
+signal stepped(at: Vector3, yaw: float, r: float, kind: int, force: float, way: Vector3)
 
 const CUSTOM := Mesh.ARRAY_CUSTOM_RGBA_FLOAT
 const FORMAT := (CUSTOM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) | (CUSTOM << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT) | (CUSTOM << Mesh.ARRAY_FORMAT_CUSTOM2_SHIFT)
@@ -20,6 +22,10 @@ var home := Vector3.ZERO
 
 var _walks := false
 var _shades: Array[Decal] = []
+var _up := PackedByteArray() # какие лапы сейчас в воздухе
+var _way := Vector3.ZERO
+var _brisk := 0.0
+var _fall := 0.0
 var _bones := Skeleton3D.new()
 var _skin := MeshInstance3D.new()
 var _hard := MeshInstance3D.new()
@@ -130,7 +136,12 @@ func stride(dt: float, at: Vector3, yaw: float, vel: Vector3, air: bool) -> void
 	for p in body.probes(at, yaw, vel):
 		ground.append(_ground(p, at.y))
 	body.stride(dt, at, yaw, vel, air, false, ground, _bones)
+	_way = Vector3(vel.x, 0, vel.z)
+	_brisk = clampf(_way.length() / maxf(body.paces().z, 0.1), 0.0, 1.0)
+	_fall = maxf(_fall * 0.9, -vel.y) if air else _fall
 	_shade(air)
+	if not air:
+		_fall = 0.0
 
 
 func at_home() -> void:
@@ -151,7 +162,7 @@ func _ground(p: Vector3, near: float) -> float:
 ## Мягкая тень там, где лапа почти касается земли: без неё зверь будто парит.
 func _shade(air: bool) -> void:
 	var s := body.soles()
-	while _shades.size() < s.size() / 6:
+	while _shades.size() < s.size() / 7:
 		var d := Decal.new()
 		d.texture_albedo = _blot()
 		d.cull_mask = 1
@@ -161,19 +172,24 @@ func _shade(air: bool) -> void:
 		_shades.append(d)
 	for i in _shades.size():
 		var d := _shades[i]
-		d.visible = i * 6 < s.size()
+		d.visible = i * 7 < s.size()
 		if not d.visible:
 			continue
-		var p := Vector3(s[i * 6], s[i * 6 + 1], s[i * 6 + 2])
-		var r := s[i * 6 + 4] + 0.035
-		var lift := s[i * 6 + 5]
+		var p := Vector3(s[i * 7], s[i * 7 + 1], s[i * 7 + 2])
+		var r := s[i * 7 + 4] + 0.035
+		var lift := s[i * 7 + 5]
 		if air:
 			var w := global_transform * p
 			var y := Land.height(w.x, w.z)
 			lift = maxf(w.y - y, 0.0)
 			p.y -= lift
-		d.position = p + Basis(Vector3.UP, s[i * 6 + 3]) * Vector3(0, 0, r * 0.25)
-		d.rotation.y = s[i * 6 + 3]
+		d.position = p + Basis(Vector3.UP, s[i * 7 + 3]) * Vector3(0, 0, r * 0.25)
+		d.rotation.y = s[i * 7 + 3]
+		if _up.size() <= i:
+			_up.append(0)
+		if _walks and _up[i] and not air and lift < 0.02:
+			stepped.emit(global_transform * p, rotation.y + s[i * 7 + 3], s[i * 7 + 4], int(s[i * 7 + 6]), clampf(_brisk + _fall * 0.14, 0.08, 1.0), _way)
+		_up[i] = int(air or lift > 0.03 or (_up[i] and lift >= 0.02))
 		var wide := r * (2.5 + lift * 5.0)
 		d.size = Vector3(wide, 0.35, wide * 1.35)
 		d.albedo_mix = 0.80 * exp(-lift * 9.0)

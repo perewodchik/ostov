@@ -1,0 +1,161 @@
+class_name Traces
+extends Node3D
+# Что остаётся после зверя: следы на песке, пыль из-под лап, брызги и круги на воде.
+# Всё в готовых запасах: сколько бы ни бегали, новых предметов не появляется.
+
+const PRINTS := 110
+const KEEP := 45.0 # секунд след виден целиком
+
+var water: ShaderMaterial
+var _prints: Array[Decal] = []
+var _born := PackedFloat32Array()
+var _next := 0
+var _rings := PackedVector4Array()
+var _ring := 0
+var _spray := _swarm(900, 0.95, true)
+var _dust := _swarm(160, 1.6, false)
+var _time := 0.0
+
+
+func _ready() -> void:
+	_rings.resize(16)
+	_rings.fill(Vector4(0, 0, -99, 0))
+	add_child(_spray)
+	add_child(_dust)
+
+
+## Запас летящих частиц. Полёт считает шейдер по мигу рождения, скрипт только запускает.
+static func _swarm(n: int, life: float, wet: bool) -> MultiMeshInstance3D:
+	var q := QuadMesh.new()
+	var s := ShaderMaterial.new()
+	s.shader = load("res://shaders/%s.gdshader" % ("drop" if wet else "puff"))
+	s.set_shader_parameter("life", life)
+	q.material = s
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.use_custom_data = true
+	mm.mesh = q
+	mm.instance_count = n
+	for i in n:
+		mm.set_instance_custom_data(i, Color(0, 0, 0, -99))
+	var node := MultiMeshInstance3D.new()
+	node.multimesh = mm
+	node.custom_aabb = AABB(Vector3(-90, -10, -90), Vector3(180, 40, 180))
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return node
+
+
+func _throw(swarm: MultiMeshInstance3D, at: Vector3, v: Vector3, size: float, c: Color) -> void:
+	var mm := swarm.multimesh
+	var i: int = swarm.get_meta("next", 0)
+	swarm.set_meta("next", (i + 1) % mm.instance_count)
+	mm.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * size), at))
+	mm.set_instance_color(i, c)
+	mm.set_instance_custom_data(i, Color(v.x, v.y, v.z, _time))
+
+
+## Лапа встала: `r` её радиус, `kind` чем она кончается, `force` 0..1 как сильно.
+func step(at: Vector3, yaw: float, r: float, kind: int, force: float, way: Vector3) -> void:
+	var land := Land.height(at.x, at.z)
+	if land < Land.water() - 0.02:
+		splash(Vector3(at.x, Land.water(), at.z), r, 0.25 + 0.75 * force, way)
+		return
+	if at.y > land + 0.06:
+		return # стоит на камне
+	var sand := 1.0 - Land.grass(at.x, at.z)
+	if sand > 0.45:
+		_print(Vector3(at.x, land, at.z), yaw, r, kind, sand)
+	if land > Land.water() + 0.07 and force > 0.35:
+		var c := Color(0.60, 0.50, 0.37, 0.55 * sand + 0.08)
+		for i in int(1 + 7 * force * sand):
+			_throw(_dust, at + Vector3(randf_range(-r, r), 0.03, randf_range(-r, r)), -way * randf_range(0.05, 0.25) + Vector3(randf_range(-0.5, 0.5), randf_range(0.15, 0.7), randf_range(-0.5, 0.5)) * force, maxf(r, 0.09) * randf_range(1.6, 3.2), c)
+
+
+func splash(at: Vector3, r: float, force: float, way: Vector3) -> void:
+	_rings[_ring] = Vector4(at.x, at.z, _time, clampf(force * (0.6 + r * 4.0), 0.1, 1.4))
+	_ring = (_ring + 1) % _rings.size()
+	for i in int(8 + 58 * force):
+		var a := randf() * TAU
+		# капель мелких много, крупных единицы; веер шире туда, куда бежит
+		var out := Vector3(cos(a), 0, sin(a)) * randf_range(0.3, 1.7) * force
+		_throw(_spray, at + out * r * 0.6, out + way * randf_range(0.1, 0.45) + Vector3.UP * randf_range(0.6, 3.6) * sqrt(force), lerpf(0.0035, 0.016, pow(randf(), 3.0)) * (0.8 + 0.5 * force), Color(0.92, 0.97, 1.0, randf_range(0.5, 1.0)))
+
+
+func _print(at: Vector3, yaw: float, r: float, kind: int, sand: float) -> void:
+	if _prints.size() < PRINTS:
+		var d := Decal.new()
+		d.cull_mask = 1
+		d.upper_fade = 0.4
+		d.lower_fade = 0.4
+		d.normal_fade = 0.6
+		d.distance_fade_enabled = true
+		d.distance_fade_begin = 22.0
+		d.distance_fade_length = 8.0
+		add_child(d)
+		_prints.append(d)
+		_born.append(0.0)
+	var d := _prints[_next]
+	var t := _stamp(kind)
+	d.texture_albedo = t[0]
+	d.texture_normal = t[1]
+	var wide := maxf(r * 3.0, 0.30)
+	d.size = Vector3(wide, 0.24, wide)
+	d.position = at
+	d.rotation = Vector3(0, yaw, 0)
+	# сырой песок у воды держит след чётче
+	d.set_meta("much", sand * lerpf(1.0, 0.8, smoothstep(0.05, 0.30, at.y - Land.water())))
+	_born[_next] = _time
+	_next = (_next + 1) % PRINTS
+
+
+func _process(dt: float) -> void:
+	_time += dt
+	for swarm: MultiMeshInstance3D in [_spray, _dust]:
+		swarm.multimesh.mesh.material.set_shader_parameter("now", _time)
+	if water:
+		water.set_shader_parameter("rings", _rings)
+		water.set_shader_parameter("now", _time)
+	for i in _prints.size():
+		var old := _time - _born[i]
+		_prints[i].albedo_mix = _prints[i].get_meta("much", 0.0) * (1.0 - smoothstep(KEEP, KEEP + 12.0, old))
+		_prints[i].visible = old < KEEP + 12.0
+
+
+static var _stamps := {}
+
+## Оттиск: тёмная ямка и её наклоны. 0 лапа, 1 копыто, 2 птичья, 3 круглая подошва и остриё.
+static func _stamp(kind: int) -> Array:
+	if kind in _stamps:
+		return _stamps[kind]
+	const N := 72
+	var spots: Array = {
+		0: [[0.0, -0.10, 0.20, 0.17], [-0.21, 0.16, 0.075, 0.10], [-0.075, 0.25, 0.075, 0.105], [0.075, 0.25, 0.075, 0.105], [0.21, 0.16, 0.075, 0.10]],
+		1: [[-0.085, 0.0, 0.085, 0.21], [0.085, 0.0, 0.085, 0.21]],
+		2: [[0.0, 0.08, 0.05, 0.27], [-0.13, 0.05, 0.05, 0.20], [0.13, 0.05, 0.05, 0.20], [0.0, -0.20, 0.05, 0.10]],
+		3: [[0.0, 0.0, 0.24, 0.26]],
+	}[kind]
+	var deep := func(x: float, y: float) -> float:
+		var v := 1.0
+		for s: Array in spots:
+			var q := Vector2((x - s[0]) / s[2], (y - s[1]) / s[3]).length()
+			v = minf(v, smoothstep(0.55, 1.15, q) + 0.22 * smoothstep(1.15, 1.3, q) * smoothstep(1.7, 1.35, q))
+		return v
+	var dark := Image.create_empty(N, N, false, Image.FORMAT_RGBA8)
+	var bend := Image.create_empty(N, N, false, Image.FORMAT_RGBA8)
+	for j in N:
+		for i in N:
+			var x := (i + 0.5) / N - 0.5
+			var y := 0.5 - (j + 0.5) / N
+			var h: float = deep.call(x, y)
+			var e := 0.012
+			var sx: float = (deep.call(x + e, y) - deep.call(x - e, y)) * 1.8
+			var sy: float = (deep.call(x, y + e) - deep.call(x, y - e)) * 1.8
+			var n := Vector3(-sx, -sy, 1.0).normalized()
+			var a := clampf(1.0 - h, 0.0, 1.0)
+			dark.set_pixel(i, j, Color(0.135, 0.10, 0.065, minf(a * 1.15, 1.0) * 0.86))
+			bend.set_pixel(i, j, Color(n.x * 0.5 + 0.5, n.y * 0.5 + 0.5, n.z * 0.5 + 0.5, 1.0))
+	dark.generate_mipmaps()
+	bend.generate_mipmaps()
+	_stamps[kind] = [ImageTexture.create_from_image(dark), ImageTexture.create_from_image(bend)]
+	return _stamps[kind]

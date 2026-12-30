@@ -15,6 +15,7 @@ var roof := 0.0
 var chase := false
 var _idle := 9.0 # сколько секунд мышь не трогали
 var _rush := 0.0
+var _rest := 0.0
 var _kick := 0.0
 var _kick_v := 0.0
 var _tall := 1.0
@@ -54,8 +55,8 @@ func start_chase(size: Vector3, behind: float) -> void:
 	_idle = 9.0
 	_tall = size.z
 	yaw = behind + PI
-	pitch = 0.16
-	dist = clampf(1.7 + size.z * 1.9, 2.4, 8.0)
+	pitch = 0.13
+	dist = clampf(1.15 + size.z * 1.45, 1.9, 6.5)
 	_lens(true)
 
 
@@ -74,6 +75,12 @@ func follow(at: Vector3, face: float, rush: float, size: Vector3, vel: Vector3) 
 	_idle += dt
 	var side := angle_difference(yaw, face + PI)
 	yaw += side * (1.0 - exp(-dt * 1.3 * rush * smoothstep(0.6, 1.6, _idle) * (1.0 - smoothstep(2.2, 3.0, absf(side)))))
+	# постоял немного, и камера обходит его кругом: посмотреть в морду
+	_rest = _rest + dt if rush < 0.02 and _idle > 1.0 else 0.0
+	if _rest > 2.5:
+		var turn := angle_difference(yaw, face + (0.55 if angle_difference(face, yaw) > 0.0 else -0.55))
+		yaw += clampf(turn * 0.8, -0.55, 0.55) * smoothstep(2.5, 4.5, _rest) * dt
+		pitch = lerpf(pitch, 0.06, 1.0 - exp(-dt * 0.8))
 
 
 ## Приземление чуть просаживает камеру.

@@ -59,6 +59,7 @@ func _view(slot: int) -> CreatureView:
 	var v := CreatureView.new()
 	v.home = Shore.place(slot)
 	v.at_home()
+	v.stepped.connect(shore.traces.step)
 	add_child(v)
 	views[slot] = v
 	return v

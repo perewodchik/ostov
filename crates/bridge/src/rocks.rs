@@ -18,7 +18,7 @@ fn arrays(pos: &[Vec3], normal: &[Vec3], uv: Option<Vec<Vector2>>, index: &[u32]
 }
 
 fn kind(i: i64) -> Kind {
-    [Kind::Meadow, Kind::Sedge, Kind::Flower, Kind::Fern, Kind::Tree][i.clamp(0, 4) as usize]
+    [Kind::Meadow, Kind::Sedge, Kind::Flower, Kind::Fern, Kind::Tree, Kind::TreeFern][i.clamp(0, 5) as usize]
 }
 
 /// Земля, камни и растения массивами для Godot.
@@ -62,12 +62,18 @@ impl Land {
         land::height(creature::glam::Vec2::new(x, z))
     }
 
+    /// Густота травы: 0 голый песок, 1 луг.
+    #[func]
+    fn grass(x: f32, z: f32) -> f32 {
+        land::grass(creature::glam::Vec2::new(x, z))
+    }
+
     #[func]
     fn water() -> f32 {
         land::WATER
     }
 
-    /// Сетка одного растения: 0 трава, 1 осока, 2 цветок, 3 папоротник, 4 дерево.
+    /// Сетка одного растения: 0 трава, 1 осока, 2 цветок, 3 папоротник, 4 пальма, 5 древовидный папоротник.
     #[func]
     fn plant_mesh(i: i64) -> VarArray {
         let l = match kind(i) {
@@ -76,6 +82,7 @@ impl Land {
             Kind::Flower => plants::flower(),
             Kind::Fern => plants::fern(),
             Kind::Tree => plants::tree(),
+            Kind::TreeFern => plants::tree_fern(),
         };
         arrays(&l.pos, &l.normal, Some(l.uv.iter().map(|u| Vector2::new(u[0], u[1])).collect()), &l.index)
     }

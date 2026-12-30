@@ -137,39 +137,147 @@ pub fn fern() -> Leafy {
     l
 }
 
+/// Как растёт ствол: высота, радиусы, изгиб.
+struct Trunk {
+    high: f32,
+    foot: f32,
+    neck: f32,
+    lean: f32,
+    rows: usize,
+}
+
+impl Leafy {
+    /// Ствол в кольцах от опавших листьев. Отдаёт верхушку.
+    fn trunk(&mut self, t: &Trunk, seed: i32) -> Vec3 {
+        let sides = 10;
+        let mid = |k: f32| Vec3::new(t.lean * k * k * (1.6 - 0.6 * k), t.high * k, 0.10 * t.high * 0.4 * (k * 3.0).sin() * 0.3);
+        let base = self.pos.len() as u32;
+        for j in 0..=t.rows {
+            let k = j as f32 / t.rows as f32;
+            // низ расходится корнями, под кроной ствол снова толще
+            let flare = 0.75 * t.foot * (-(k * t.high * 3.2)).exp();
+            let ring = 1.0 + 0.045 * if j % 2 == 0 { 1.0 } else { -1.0 };
+            let r = (t.foot + (t.neck - t.foot) * k.powf(0.7)) * ring + flare + 0.35 * t.neck * smooth_top(k);
+            for i in 0..=sides {
+                let a = i as f32 / sides as f32 * TAU;
+                let o = Vec3::new(a.cos(), 0.0, a.sin());
+                let lump = 0.94 + 0.12 * hash(i as i32 % sides as i32, j as i32, seed, 61) + 0.5 * flare / t.foot * (a * 5.0).sin().max(0.0);
+                self.pos.push(mid(k) - Vec3::Y * 0.12 * (1.0 - k) + o * r * lump);
+                self.normal.push(o);
+                self.uv.push([k, 0.5]);
+            }
+        }
+        let w = sides as u32 + 1;
+        for j in 0..t.rows as u32 {
+            for i in 0..sides as u32 {
+                let q = base + i + j * w;
+                self.index.extend([q, q + 1, q + w, q + 1, q + w + 1, q + w]);
+            }
+        }
+        mid(1.0)
+    }
+
+    /// Пальмовый лист: жёсткий черешок и длинные узкие листочки, сложенные лодочкой и свисающие.
+    /// `age`: 0 молодой и торчит вверх, 1 сухой и висит.
+    fn palm_leaf(&mut self, root: Vec3, dir: Vec3, len: f32, age: f32, seed: i32) {
+        let kind = if age > 0.86 { 0.18 } else { 0.0 };
+        let side = dir.cross(Vec3::Y).normalize_or(Vec3::X);
+        // лист чуть скручен, поэтому крона не выглядит зонтиком
+        let side = Quat::from_axis_angle(dir.normalize(), (hash(seed, 1, 1, 71) - 0.5) * 0.9) * side;
+        let droop = 1.25 + 0.9 * age + 0.5 * hash(seed, 2, 1, 71);
+        self.blade(root, dir, side, len, 0.05, droop, 7, kind);
+        for u in self.uv.iter_mut().rev().take(15) {
+            u[0] = 0.55 + 0.35 * u[0];
+        }
+        let pairs = 30;
+        let (mut p, mut d) = (root, dir.normalize());
+        for i in 0..pairs {
+            let t = (i as f32 + 0.5) / pairs as f32;
+            p += d * len / pairs as f32;
+            d = (d + Vec3::NEG_Y * droop / pairs as f32).normalize();
+            if t < 0.16 {
+                continue;
+            }
+            let l = len * 0.27 * ((t - 0.10) * 3.3).min(1.0).powf(0.6) * (1.0 - 0.72 * ((t - 0.45) / 0.55).max(0.0).powi(2));
+            let up = side.cross(d).normalize_or(Vec3::Y);
+            let up = if up.y < 0.0 { -up } else { up };
+            for s in [-1.0f32, 1.0] {
+                let j = hash(seed, i, s as i32, 73) - 0.5;
+                // ветер обтрепал часть листочков
+                if hash(seed, i, s as i32, 79) < 0.05 + 0.25 * age {
+                    continue;
+                }
+                let out = (side * s * (1.0 - 0.45 * t) + d * (0.45 + 0.7 * t) + up * (0.42 - 0.55 * age + 0.35 * j)).normalize();
+                let flat = (d - out * d.dot(out)).normalize_or(up);
+                let flat = Quat::from_axis_angle(out, s * (0.55 + 0.5 * j)) * flat;
+                self.blade(p, out, flat, l * (0.88 + 0.35 * j), 0.052, 0.75 + 0.9 * age + 0.6 * j, 3, kind);
+                let from = self.uv.len() - 7;
+                for u in &mut self.uv[from..] {
+                    // старые листья темнее, у молодых кончики светлые
+                    u[0] = (0.30 + 0.34 * (1.0 - age)) * (0.75 + 0.35 * t) + 0.28 * u[0] + 0.10 * j;
+                }
+            }
+        }
+    }
+
+    fn ball(&mut self, c: Vec3, r: f32) {
+        let base = self.pos.len() as u32;
+        for j in 0..=4 {
+            for i in 0..=6 {
+                let (a, b) = (i as f32 / 6.0 * TAU, j as f32 / 4.0 * std::f32::consts::PI);
+                let n = Vec3::new(a.cos() * b.sin(), b.cos(), a.sin() * b.sin());
+                self.pos.push(c + n * r * Vec3::new(1.0, 1.2, 1.0));
+                self.normal.push(n);
+                self.uv.push([0.9, 0.5]);
+            }
+        }
+        for j in 0..4 {
+            for i in 0..6 {
+                let q = base + i + j * 7;
+                self.index.extend([q, q + 1, q + 7, q + 1, q + 8, q + 7]);
+            }
+        }
+    }
+}
+
+/// Древовидный папоротник: невысокий, с юбкой сухих листьев под кроной.
+pub fn tree_fern() -> Leafy {
+    let mut l = Leafy::default();
+    let top = l.trunk(&Trunk { high: 2.7, foot: 0.15, neck: 0.12, lean: 0.25, rows: 22 }, 1);
+    for i in 0..26 {
+        let r = |k: i32| hash(i, k, 6, 67);
+        let a = i as f32 * 2.4 + r(1) * 0.7;
+        let old = i as f32 / 26.0;
+        let dir = Vec3::new(a.cos(), 1.35 - 1.75 * old + 0.3 * (r(2) - 0.5), a.sin());
+        l.frond(top - Vec3::Y * 0.12 * old, dir, (1.5 + 0.7 * r(3)) * (1.0 - 0.25 * old), 1.55 + 0.6 * r(4), i + 50, 21);
+    }
+    for i in 0..9 {
+        let a = i as f32 * 2.4 + 0.8 * hash(i, 1, 8, 67);
+        let at = l.uv.len();
+        l.frond(top - Vec3::Y * 0.22, Vec3::new(a.cos(), -0.75, a.sin()), 1.0 + 0.5 * hash(i, 2, 8, 67), 2.2, i + 90, 13);
+        l.uv[at..].iter_mut().for_each(|u| u[1] = 0.18);
+    }
+    l
+}
+
+/// Кокосовая пальма: высокая, гнутая, с редкой растрёпанной кроной.
 pub fn tree() -> Leafy {
     let mut l = Leafy::default();
-    let h = 4.2;
-    let (rows, sides) = (14, 9);
-    let mid = |t: f32| Vec3::new(0.35 * t * t, h * t, 0.18 * (t * 3.0).sin());
-    for j in 0..=rows {
-        let t = j as f32 / rows as f32;
-        let r = 0.17 - 0.07 * t + 0.10 * (-(t * 9.0)).exp() + 0.045 * smooth_top(t);
-        for i in 0..=sides {
-            let a = i as f32 / sides as f32 * TAU;
-            let o = Vec3::new(a.cos(), 0.0, a.sin());
-            l.pos.push(mid(t) + o * r * (0.90 + 0.2 * hash(i as i32 % sides as i32, j as i32, 1, 61)));
-            l.normal.push(o);
-            l.uv.push([t, 0.5]);
-        }
+    let top = l.trunk(&Trunk { high: 6.2, foot: 0.15, neck: 0.085, lean: 1.5, rows: 44 }, 2);
+    for i in 0..23 {
+        let r = |k: i32| hash(i, k, 7, 83);
+        let age = i as f32 / 22.0;
+        let a = i as f32 * 2.4 + r(1) * 0.8;
+        let dir = Vec3::new(a.cos(), 1.7 - 2.6 * age + 0.5 * (r(2) - 0.5), a.sin()).normalize();
+        l.palm_leaf(top + Vec3::Y * 0.10 * (1.0 - age), dir, (2.1 + 0.7 * r(3)) * (1.0 - 0.2 * age), age, i + 300);
     }
-    let w = sides as u32 + 1;
-    for j in 0..rows as u32 {
-        for i in 0..sides as u32 {
-            let q = i + j * w;
-            l.index.extend([q, q + 1, q + w, q + 1, q + w + 1, q + w]);
-        }
-    }
-    for i in 0..30 {
-        let r = |k: i32| hash(i, k, 6, 67);
-        let a = i as f32 * 2.4 + r(1) * 0.4;
-        let old = i as f32 / 30.0;
-        let dir = Vec3::new(a.cos(), 1.35 - 1.75 * old, a.sin());
-        l.frond(mid(1.0) - Vec3::Y * 0.12 * old, dir, 1.7 + 0.5 * r(3), 1.75, i + 50, 21);
+    for i in 0..6 {
+        let a = i as f32 * 1.1 + hash(i, 1, 9, 83);
+        l.ball(top + Vec3::new(a.cos() * 0.17, -0.16 - 0.10 * hash(i, 2, 9, 83), a.sin() * 0.17), 0.085 + 0.025 * hash(i, 3, 9, 83));
     }
     l
 }
 
 fn smooth_top(t: f32) -> f32 {
-    ((t - 0.85) / 0.15).clamp(0.0, 1.0)
+    ((t - 0.93) / 0.07).clamp(0.0, 1.0)
 }

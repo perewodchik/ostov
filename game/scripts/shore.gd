@@ -5,6 +5,9 @@ extends Node3D
 
 var _env := Environment.new()
 var _sun := DirectionalLight3D.new()
+var traces := Traces.new()
+var _motes := MultiMeshInstance3D.new()
+var _shafts := MeshInstance3D.new()
 var _green: Array[MultiMeshInstance3D] = []
 
 
@@ -18,6 +21,8 @@ func _ready() -> void:
 	_water()
 	_stones()
 	_plants()
+	_air()
+	add_child(traces)
 
 
 func _material(which: String) -> ShaderMaterial:
@@ -74,11 +79,66 @@ func _light() -> void:
 	env.glow_bloom = 0.03
 	env.glow_hdr_threshold = 1.1
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.13
-	env.adjustment_contrast = 1.10
+	env.adjustment_color_correction = _grade()
 	var w := WorldEnvironment.new()
 	w.environment = env
 	add_child(w)
+
+
+## Киношный цвет: тени чуть уходят в сине-зелёный, свет в тёплый, середина плотнее.
+static func _grade() -> ImageTexture3D:
+	const N := 24
+	var layers: Array[Image] = []
+	for b in N:
+		var img := Image.create_empty(N, N, false, Image.FORMAT_RGB8)
+		for g in N:
+			for r in N:
+				var c := Vector3(r, g, b) / (N - 1.0)
+				var l := c.dot(Vector3(0.2126, 0.7152, 0.0722))
+				# зелень и синева спокойнее, тёплое сочнее: взгляд держится на звере
+				var cold := clampf((maxf(c.y, c.z) - c.x) * 2.2, 0.0, 1.0)
+				c = Vector3.ONE * l + (c - Vector3.ONE * l) * lerpf(1.16, 0.90, cold)
+				c.x += 0.035 * clampf((c.y - maxf(c.x, c.z)) * 3.0, 0.0, 1.0) * smoothstep(0.03, 0.25, l)
+				# мягкая S-кривая вокруг середины, чёрное остаётся чёрным
+				var s := func(x: float) -> float: return lerpf(clampf(x, 0.0, 1.0), smoothstep(0.0, 1.0, clampf(x, 0.0, 1.0)), 0.36)
+				c = Vector3(s.call(c.x), s.call(c.y), s.call(c.z))
+				var dark := (1.0 - smoothstep(0.0, 0.45, l)) * smoothstep(0.0, 0.08, l)
+				var bright := smoothstep(0.45, 0.95, l)
+				c += Vector3(-0.014, 0.006, 0.022) * dark + Vector3(0.030, 0.008, -0.040) * bright
+				img.set_pixel(r, g, Color(clampf(c.x, 0, 1), clampf(c.y, 0, 1), clampf(c.z, 0, 1)))
+		layers.append(img)
+	var t := ImageTexture3D.new()
+	t.create(Image.FORMAT_RGB8, N, N, N, false, layers)
+	return t
+
+
+## Пыльца вокруг камеры и лучи от солнца.
+func _air() -> void:
+	var to_sun := _sun.global_basis.z
+	var q := QuadMesh.new()
+	q.material = _material("motes")
+	q.material.set_shader_parameter("sun", to_sun)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = q
+	mm.instance_count = 420
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	for i in mm.instance_count:
+		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, Vector3(rng.randf() * 15.0, rng.randf() * 5.0, rng.randf() * 15.0)))
+	_motes.multimesh = mm
+	_motes.custom_aabb = AABB(Vector3.ONE * -500.0, Vector3.ONE * 1000.0)
+	_motes.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_motes)
+	var full := QuadMesh.new()
+	full.size = Vector2(2, 2)
+	full.material = _material("shafts")
+	full.material.set_shader_parameter("sun", to_sun)
+	full.material.render_priority = 20
+	_shafts.mesh = full
+	_shafts.custom_aabb = AABB(Vector3.ONE * -500.0, Vector3.ONE * 1000.0)
+	_shafts.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_shafts)
 
 
 ## Для слабого второго компьютера: выключаем самое дорогое и рисуем в меньшем размере.
@@ -86,6 +146,8 @@ func simple(on: bool) -> void:
 	_env.ssil_enabled = not on
 	_env.ssao_enabled = not on
 	_env.volumetric_fog_enabled = not on
+	_shafts.visible = not on
+	_motes.visible = not on
 	_sun.light_angular_distance = 0.0 if on else 0.55
 	for g in _green:
 		g.visibility_range_end = (14.0 if on else 0.0) if g.name in ["g0", "g2"] else 0.0
@@ -103,6 +165,7 @@ func _water() -> void:
 	s.mesh = p
 	s.position.y = Land.water()
 	s.material_override = _material("water")
+	traces.water = s.material_override
 	s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(s)
 
@@ -147,17 +210,17 @@ func _stones() -> void:
 
 
 func _plants() -> void:
-	for i in 5:
+	for i in 6:
 		var mesh := ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, Land.plant_mesh(i))
 		var m := _material("plant")
 		if i == 1:
 			m.set_shader_parameter("light", Color(0.50, 0.58, 0.22))
 		elif i >= 3:
-			m.set_shader_parameter("dark", Color(0.02, 0.085, 0.035))
-			m.set_shader_parameter("light", Color(0.22, 0.46, 0.12))
+			m.set_shader_parameter("dark", Color(0.022, 0.066, 0.024))
+			m.set_shader_parameter("light", Color(0.25, 0.37, 0.095))
 			m.set_shader_parameter("stiff", 1.0)
-			m.set_shader_parameter("sway", 0.05 if i == 3 else 0.012)
+			m.set_shader_parameter("sway", 0.05 if i == 3 else 0.010)
 		var buffer := Land.plant(i)
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -173,3 +236,23 @@ func _plants() -> void:
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(node)
 		_green.append(node)
+		if i >= 4:
+			_trunks(buffer, 0.17 if i == 4 else 0.19)
+
+
+## Стволы твёрдые, но камера их не боится: они тонкие, и сквозь них не страшно пролететь.
+func _trunks(buffer: PackedFloat32Array, r: float) -> void:
+	var body := StaticBody3D.new()
+	body.collision_layer = 8
+	for k in range(0, buffer.size(), 16):
+		var at := Vector3(buffer[k + 3], buffer[k + 7], buffer[k + 11])
+		if at.length() > 62.0:
+			continue
+		var c := CylinderShape3D.new()
+		c.radius = r * buffer[k + 13]
+		c.height = 2.4
+		var s := CollisionShape3D.new()
+		s.shape = c
+		s.position = at + Vector3(0, 1.0, 0)
+		body.add_child(s)
+	add_child(body)

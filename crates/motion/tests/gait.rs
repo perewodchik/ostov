@@ -97,6 +97,11 @@ fn bones_move_smoothly_and_keep_their_shape() {
                     }
                 }
                 if let Some(old) = &last {
+                    // бедро, вывернутое наизнанку, за один кадр поворачивается почти на пол-оборота
+                    for (b, m) in w.bones.iter().enumerate().skip(LIMB).take(LOOSE - LIMB) {
+                        let turn = Quat::from_mat3a(&m.matrix3).angle_between(Quat::from_mat3a(&old[b].matrix3));
+                        assert!(turn < 0.9, "зверь {n}: кость {b} повернулась за кадр на {turn} рад, скорость {speed}");
+                    }
                     for (k, m) in w.bones.iter().enumerate().take(LIMB) {
                         let p = w.rest.nodes[k.min(w.rest.nodes.len() - 1)];
                         let jump = m.transform_point3(p).distance(old[k].transform_point3(p));

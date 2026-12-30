@@ -119,7 +119,10 @@ pub enum Kind {
     Sedge,
     Flower,
     Fern,
+    /// Кокосовая пальма.
     Tree,
+    /// Древовидный папоротник.
+    TreeFern,
 }
 
 pub fn plant(kind: Kind) -> Vec<Plant> {
@@ -129,7 +132,8 @@ pub fn plant(kind: Kind) -> Vec<Plant> {
         Kind::Sedge => (0.26, 24.0),
         Kind::Flower => (0.55, 20.0),
         Kind::Fern => (1.9, 34.0),
-        Kind::Tree => (7.5, 95.0),
+        Kind::Tree => (4.6, 95.0),
+        Kind::TreeFern => (5.2, 80.0),
     };
     let n = (reach / step) as i32;
     let mid = Vec2::new(-1.0, -4.0);
@@ -137,7 +141,9 @@ pub fn plant(kind: Kind) -> Vec<Plant> {
     for j in -n..=n {
         for i in -n..=n {
             let r = |k: i32| hash(i, j, k, salt);
-            let p = mid + Vec2::new(i as f32 + r(1) - 0.5, j as f32 + r(2) - 0.5) * step;
+            // деревья отходят от клетки дальше, чем на её размер: рядов и кучек не видно
+            let loose = if matches!(kind, Kind::Tree | Kind::TreeFern) { 2.6 } else { 1.0 };
+            let p = mid + Vec2::new(i as f32 + (r(1) - 0.5) * loose, j as f32 + (r(2) - 0.5) * loose) * step;
             let away = p.distance(mid);
             if away > reach {
                 continue;
@@ -151,7 +157,16 @@ pub fn plant(kind: Kind) -> Vec<Plant> {
                 Kind::Sedge => (smooth(-1.4, -0.3, d) * smooth(2.6, 1.0, d) * smooth(0.45, 0.70, clump) * smooth(2.0, 3.0, near), 0.7 + 0.6 * r(5)),
                 Kind::Flower => (g * smooth(0.55, 0.80, clump) * 0.42 * smooth(1.5, 2.5, near), 0.55 + 0.5 * r(5)),
                 Kind::Fern => (g * smooth(0.35, 0.6, clump) * 0.65 * smooth(3.2, 4.6, near), 0.65 + 0.7 * r(5)),
-                Kind::Tree => (smooth(5.0, 12.0, d) * smooth(0.40, 0.55, clump) * smooth(10.0, 15.0, near) * 0.85, 0.75 + 0.6 * r(5)),
+                // пальмы любят берег и стоят врозь, папоротники прячутся выше и гуще
+                Kind::Tree => {
+                    let grove = 0.5 + fbm(Vec3::new(p.x * 0.055, 1.0, p.y * 0.055), 91) * 1.7;
+                    let shore = 1.0 - 0.75 * smooth(9.0, 40.0, d);
+                    (smooth(3.6, 6.5, d) * smooth(9.0, 13.0, near) * (0.05 + 0.42 * smooth(0.42, 0.75, grove)) * shore, 0.62 + 0.75 * r(5).powf(0.8))
+                }
+                Kind::TreeFern => {
+                    let grove = 0.5 + fbm(Vec3::new(p.x * 0.07, 2.0, p.y * 0.07), 92) * 1.7;
+                    (smooth(8.0, 18.0, d) * smooth(10.0, 15.0, near) * (0.02 + 0.40 * smooth(0.45, 0.8, grove)), 0.55 + 1.0 * r(5))
+                }
             };
             if r(3) < chance && (kind == Kind::Sedge || height(p) > WATER + 0.03) {
                 out.push(Plant { at: Vec3::new(p.x, height(p), p.y), turn: r(4) * std::f32::consts::TAU, size: size * (0.85 + 0.3 * r(6)), seed: r(7) });
@@ -220,7 +235,7 @@ mod tests {
 
     #[test]
     fn plants_grow_where_they_should() {
-        for k in [Kind::Meadow, Kind::Sedge, Kind::Flower, Kind::Fern, Kind::Tree] {
+        for k in [Kind::Meadow, Kind::Sedge, Kind::Flower, Kind::Fern, Kind::Tree, Kind::TreeFern] {
             let v = plant(k);
             assert!(v.len() > 20, "{k:?}: {}", v.len());
             assert!(v.iter().all(|p| (p.at.y - height(Vec2::new(p.at.x, p.at.z))).abs() < 1e-3));

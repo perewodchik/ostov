@@ -4,7 +4,7 @@ use creature::design::{Family, Group, count, design};
 use creature::form::Hard;
 use creature::fur::{Fur, grow};
 use creature::glam::{Affine3A, Vec2, Vec3};
-use creature::plan::{Cover, Pattern, Piece};
+use creature::plan::{Cover, End, Pattern, Piece};
 use creature::rig::{BONES, Bind, Rest};
 use creature::stick::{Joint, Spot};
 use creature::{Genome, Mesh, Studio, mesh::{Cache, cell_for}, zoo};
@@ -1022,13 +1022,19 @@ impl Sculptor {
         Vector3::new(r.half_w.max(0.1), self.walker.hip_height(), back)
     }
 
-    /// Стопы для теней и следов: место в осях зверя, поворот, радиус и высота над землёй, по 6 чисел.
+    /// Стопы для теней и следов: место в осях зверя, поворот, радиус и высота над землёй, вид отпечатка, по 7 чисел.
     #[func]
     fn soles(&self) -> PackedFloat32Array {
         let r = &self.walker.rest;
         r.limbs.iter().enumerate().filter(|(_, l)| l.stand).flat_map(|(i, l)| {
             let (p, lift, yaw) = self.walker.step_mark(i);
-            [p.x, p.y - lift, p.z, yaw, l.ball.distance(l.toe).max(0.03), lift]
+            let mark = match l.end {
+                End::Paw | End::Hand => 0.0,
+                End::Hoof => 1.0,
+                End::Bird | End::Claw => 2.0,
+                End::Pad | End::Point => 3.0,
+            };
+            [p.x, p.y - lift, p.z, yaw, l.ball.distance(l.toe).max(0.03), lift, mark]
         }).collect()
     }
 

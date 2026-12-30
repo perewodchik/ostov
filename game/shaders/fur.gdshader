@@ -1,13 +1,15 @@
 shader_type spatial;
-render_mode cull_disabled, diffuse_lambert_wrap, specular_schlick_ggx;
+render_mode cull_disabled, specular_schlick_ggx;
 #include "hide.gdshaderinc"
 #include "touch.gdshaderinc"
 uniform float wind = 1.0;
 varying vec3 tint;
 varying vec3 lit;
+varying float tip;
 
 void vertex() {
 	float t = UV.x, seed = UV.y;
+	tip = t;
 	// цвет берётся у корня и один на весь пучок: так рисунок остаётся чётким
 	vec3 c = coat(CUSTOM0, COLOR, CUSTOM2, NORMAL);
 	c *= 0.78 + 0.44 * fract(seed * 7.13);
@@ -25,8 +27,19 @@ void fragment() {
 	NORMAL = FRONT_FACING ? NORMAL : NORMAL;
 	ROUGHNESS = 0.62;
 	SPECULAR = 0.28;
-	BACKLIGHT = tint * 0.55;
-	RIM = 0.25;
-	RIM_TINT = 0.7;
 	EMISSION = lit * 0.7;
+}
+
+// Мех светится по краю, когда солнце за зверем: свет проходит сквозь кончики волос.
+void light() {
+	float nl = dot(NORMAL, LIGHT);
+	vec3 sun = LIGHT_COLOR * ATTENUATION / PI;
+	DIFFUSE_LIGHT += sun * max(nl + 0.45, 0.0) / 2.1;
+	float edge = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 2.2);
+	float against = pow(clamp(dot(-VIEW, LIGHT) * 0.5 + 0.5, 0.0, 1.0), 2.0);
+	DIFFUSE_LIGHT += sun * edge * against * smoothstep(0.15, 1.0, tip) * 3.8;
+	SPECULAR_LIGHT += sun * vec3(1.0, 0.90, 0.74) * edge * against * smoothstep(0.45, 1.0, tip) * 0.42;
+	// шелковистый блик поперёк волоса
+	vec3 h = normalize(LIGHT + VIEW);
+	SPECULAR_LIGHT += sun * pow(clamp(dot(NORMAL, h), 0.0, 1.0), 22.0) * 0.10 * smoothstep(0.2, 0.9, tip) * max(nl, 0.0);
 }
