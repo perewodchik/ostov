@@ -22,6 +22,15 @@ func _ready() -> void:
 	b = main.mine.body
 	if "shots" in args:
 		_shots()
+	elif "make" in args:
+		get_tree().root.size = Vector2i(1600, 900)
+		b.preset(0)
+		await _build(int(args.make))
+		var f := FileAccess.open(args.out, FileAccess.WRITE)
+		f.store_buffer(b.bytes())
+		f.close()
+		print("кадр ", args.out, " частей ", b.parts())
+		get_tree().quit()
 	elif "stages" in args:
 		_stages()
 	elif "clip" in args:
@@ -205,10 +214,11 @@ func still() -> void:
 
 func _build(i: int) -> void:
 	await settle(main.mine)
+	await look(1.02, 0.10)
 	match i:
 		0: await _build_ram()
 		1: await _build_bird()
-		2: await _build_beetle()
+		2: await _build_crab()
 		3: await _build_silly()
 	ed.select(-1)
 	await settle(main.mine)
@@ -216,58 +226,88 @@ func _build(i: int) -> void:
 
 func _paint(cover: int, pattern: int, palette: int) -> void:
 	await click_on(tray._tabs[Tray.PAINT])
-	await frames(3)
+	await still()
 	for n: String in ["cover%d" % cover, "pattern%d" % pattern, "palette%d" % palette]:
 		await click_on(tray._row.find_child(n, true, false))
 		await frames(3)
-	await glide(Vector2(500, 200), 3)
+	await glide(Vector2(360, 300), 3)
 	await settle(main.mine)
 
 
-## Сорвать всё лишнее: каждую часть тащим за пределы зверя.
+## Сорвать лишнее: часть тащат за пределы зверя.
 func _strip(looks: Array) -> void:
 	for l: int in looks:
-		for i in b.parts():
-			if b.part_look(i) == l:
-				var h := b.handles(i, false)
-				var at := ed.screen(h.joints[1].lerp(h.joints[2], 0.5)) if h.joints else on_part(i, 0.5)
-				await stroke(at, at + Vector2(0, -420) if at.y > 430 else Vector2(200, 160), 8)
-				await settle(main.mine)
-				break
+		var i := _find(l)
+		if i < 0:
+			continue
+		ed.look_whole()
+		await still()
+		var h := b.handles(i, false)
+		var at := ed.screen(h.joints[1].lerp(h.joints[2], 0.5)) if h.joints else on_part(i, 0.5)
+		await stroke(at, Vector2(330, 230), 10)
+		if _find(l) >= 0 and _find(l) == i:
+			print(">> не оторвал ", Look.part_name(l))
+		await settle(main.mine)
+
+
+## Тянет позвонок на столько метров вверх и вперёд.
+func _bend(i: int, up: float, ahead: float) -> void:
+	ed.select(-1)
+	ed.look_whole()
+	await still()
+	var n := b.nodes()[i]
+	await stroke(ed.screen(n), ed.screen(n + Vector3(0, up, ahead)), 10)
+	await settle(main.mine)
 
 
 func _build_ram() -> void:
-	# из лисы: баран с толстой шеей
-	await look(1.02, 0.10)
 	await _strip([15, 31])
-	await stick(22, (func() -> Vector2: return on_part(0, 0.12, 0.9, -0.2)))
-	await stick(18, (func() -> Vector2: return on_part(0, 0.10, 0.2, -1.0)))
-	await stick(28, (func() -> Vector2: return on_body(3.4, -0.45, 1)))
-	await wheel(on_body(4, 0.5), 5)
+	await _bend(0, -0.16, 0.10)
+	await stick(22, (func() -> Vector2: return on_part(0, 0.10, 0.85, -0.45)))
+	await stick(18, (func() -> Vector2: return on_part(0, 0.02, 0.35, -0.9)))
+	await stick(27, (func() -> Vector2: return on_body(3.3, -0.2, 1)))
+	await stick(35, (func() -> Vector2: return ed.screen(b.handles(_find(25), false).joints[3])))
+	ed.select(-1)
+	ed.look_whole()
+	await still()
+	await wheel(on_body(4.0, 0.3, 0.6), 6)
 	await _paint(2, 0, 6)
 
 
 func _build_bird() -> void:
-	await look(1.02, 0.10)
 	await _strip([7, 31])
-	await stick(12, (func() -> Vector2: return on_body(0, 0.0, 1)))
-	await stick(0, (func() -> Vector2: return on_body(0.6, 0.35, 1)))
-	await stick(43, (func() -> Vector2: return on_body(4.0, 0.3, 1)))
+	await stick(12, (func() -> Vector2: return on_body(0.0, 0.1, 0.6)))
+	await stick(5, (func() -> Vector2: return on_body(0.7, 0.45, 0.8)))
+	await stick(43, (func() -> Vector2: return on_body(3.3, 0.35, 0.8)))
+	for k in 3:
+		await wheel(on_part(ed.part, 0.4), 3)
 	await stick(37, (func() -> Vector2: return ed.screen(b.handles(_find(25), false).joints[3])))
 	await _paint(2, 2, 3)
 
 
-func _build_beetle() -> void:
-	await look(1.02, 0.10)
-	await _strip([15, 31, 25])
+func _build_crab() -> void:
+	await _strip([7, 31, 25])
+	await _bend(0, -0.35, 0.05)
+	await _bend(1, -0.25, 0.10)
+	await stick(10, (func() -> Vector2: return on_body(0.0, 0.0, 0.5)))
+	await stick(4, (func() -> Vector2: return on_part(0, 0.12, 0.85, -0.3)))
+	for u: float in [3.0, 4.4, 5.8]:
+		await stick(30, (func() -> Vector2: return on_body(u, 0.1, 0.9)))
+	await stick(32, (func() -> Vector2: return on_body(2.2, -0.2, 0.9)))
+	await stick(41, (func() -> Vector2: return on_body(4.5, 0.97, 0.1)))
 	await _paint(1, 0, 5)
 
 
 func _build_silly() -> void:
-	await look(1.02, 0.10)
-	await stick(4, (func() -> Vector2: return on_body(4.5, 0.9, 0.3)))
-	await stick(4, (func() -> Vector2: return on_body(6.0, 0.9, 0.3)))
-	await stick(10, (func() -> Vector2: return on_body(5.0, 0.0, 1)), true)
+	await stick(4, (func() -> Vector2: return on_body(4.0, 0.75, 0.6)))
+	await stick(4, (func() -> Vector2: return on_body(8.0, 0.6, 0.7)))
+	await stick(10, (func() -> Vector2: return on_body(5.0, 0.05, 0.98)), true)
+	await stick(16, (func() -> Vector2:
+		var j: PackedVector3Array = b.handles(_find(25), false).joints
+		return ed.screen(j[1])))
+	await stick(33, (func() -> Vector2: return on_part(0, 0.2, 0.7, -0.3)))
+	await stick(24, (func() -> Vector2: return on_part(0, 0.75, 0.6, 0.0)))
+	await stick(43, (func() -> Vector2: return on_body(9.0, 0.3, 0.9)))
 	await _paint(0, 2, 4)
 
 
@@ -341,11 +381,7 @@ func _shots() -> void:
 		c.target = c.home
 		c.dist = 6.2
 		if who.begins_with("b"):
-			main.hud.visible = true
-			b.preset(0)
-			c.snap()
-			await frames(3)
-			await _build(int(who.substr(1)))
+			b.show(FileAccess.get_file_as_bytes("/tmp/zver%s" % who.substr(1)))
 		elif who.begins_with("p"):
 			b.preset(int(who.substr(1)))
 		else:

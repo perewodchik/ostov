@@ -361,8 +361,17 @@ impl Lump {
         if let Some(e) = &self.eye
             && (p - e.c).length() < e.r * 2.6
         {
+            d = smin(d, ((p - e.c).length() / e.r - 1.17) * e.r, 0.38 * e.r);
+        }
+        d
+    }
+
+    /// Прорезает веки. Отдельно и после всех: соседний глаз не должен затянуть щель.
+    pub fn slit(&self, mut d: f32, p: Vec3) -> f32 {
+        if let Some(e) = &self.eye
+            && (p - e.c).length() < e.r * 2.6
+        {
             let (gap, out, r) = e.gap(p);
-            d = smin(d, (r - 1.17) * e.r, 0.38 * e.r);
             let hole = (gap * 0.8).max(0.15 - out).max(r - 1.9);
             d = smax(d, -(hole.min(r - 1.0)) * e.r, 0.09 * e.r);
         }

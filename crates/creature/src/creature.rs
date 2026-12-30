@@ -493,6 +493,11 @@ impl Creature {
                 d = l.over(d, flip(p, s.flip));
             }
         }
+        for (i, _) in &near.solids {
+            if let (s, Body::Lump(l)) = self.body(*i) {
+                d = l.slit(d, flip(p, s.flip));
+            }
+        }
         d
     }
 
