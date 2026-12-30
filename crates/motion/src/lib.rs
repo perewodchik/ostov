@@ -4,7 +4,6 @@
 //! Всё считается в осях зверя: +Z вперёд, +Y вверх, ноль на земле под серединой тела.
 use creature::form::{knee, smooth};
 use creature::glam::{Affine3A, Mat3, Quat, Vec2, Vec3};
-use creature::plan::End;
 use creature::rig::{BONES, HEAD, LIMB, PER_LIMB, Rest, RestLimb, SPINE};
 
 pub const GRAVITY: f32 = 9.8;
@@ -123,7 +122,7 @@ impl Walker {
     }
 
     fn legs(&self) -> impl Iterator<Item = (usize, &RestLimb)> {
-        self.rest.limbs.iter().enumerate().filter(|(_, l)| l.end != End::Hand)
+        self.rest.limbs.iter().enumerate().filter(|(_, l)| l.stand)
     }
 
     /// Высота бедра: от неё считается всё, что связано со скоростью.
@@ -149,7 +148,7 @@ impl Walker {
         let l = &self.rest.limbs[i];
         // на бегу ноги сходятся под тело; в редакторе и стоя одна чуть впереди другой
         let run = smooth(0.8, 2.6, self.froude());
-        let pair = i / 2;
+        let pair = self.rest.limbs[..i].iter().filter(|o| o.side == l.side && o.stand).count();
         let step = if (pair % 2 == 0) ^ l.hind { 0.07 } else { -0.07 } * l.side * l.hip.y * (1.0 - smooth(0.1, 0.4, self.speed));
         let p = Vec3::new(l.ball.x * (1.0 - 0.45 * run), 0.0, l.ball.z + step);
         d.pos + Quat::from_rotation_y(d.yaw) * p
@@ -196,10 +195,10 @@ impl Walker {
     fn offset(&self, i: usize) -> f32 {
         let l = &self.rest.limbs[i];
         // пары считаются от задней к передней
-        let rank = self.legs().filter(|(k, o)| k % 2 == 0 && o.at > l.at + 0.01).count() as f32;
+        let rank = self.legs().filter(|(_, o)| o.side == l.side && o.at > l.at + 0.01).count() as f32;
         let f = self.froude();
         let (trot, gallop) = (smooth(0.35, 1.0, f), smooth(2.9, 4.0, f));
-        let pairs = self.legs().count() / 2;
+        let pairs = self.legs().count().div_ceil(2);
         let along = if pairs < 2 { 0.0 } else { rank * (0.25 + 0.25 * trot) };
         let across = if pairs == 2 { 0.5 - 0.36 * gallop } else { 0.5 };
         (along + if l.side > 0.0 { 0.0 } else { across }).fract()
@@ -253,12 +252,12 @@ impl Walker {
         let flying = self.feet.iter().filter(|f| f.swing.is_some()).count();
         // стоя переступает по одной, начиная с самой неудобной
         let worst = (0..self.feet.len())
-            .filter(|i| self.rest.limbs[*i].end != End::Hand && self.feet[*i].swing.is_none())
+            .filter(|i| self.rest.limbs[*i].stand && self.feet[*i].swing.is_none())
             .map(|i| (i, self.neutral(i, d).with_y(0.0).distance(self.feet[i].plant.with_y(0.0))))
             .max_by(|a, b| a.1.total_cmp(&b.1));
         for i in 0..self.feet.len() {
             let l = self.rest.limbs[i];
-            if l.end == End::Hand {
+            if !l.stand {
                 continue;
             }
             let to = self.goal(i, d).with_y(ground.get(i).copied().unwrap_or(d.pos.y));
@@ -329,7 +328,7 @@ impl Walker {
         // земля под ногами: общий подъём и наклон
         let (mut fore, mut aft, mut left, mut right, mut mean) = ((0.0, 0.0, 0.0f32), (0.0, 0.0, 0.0f32), (0.0, 0.0f32), (0.0, 0.0f32), (0.0, 0.0f32));
         let mid_z = (r.nodes[r.chest as usize].z + r.nodes[r.hip as usize].z) * 0.5;
-        for (i, l) in r.limbs.iter().enumerate().filter(|(_, l)| l.end != End::Hand) {
+        for (i, l) in r.limbs.iter().enumerate().filter(|(_, l)| l.stand) {
             let y = local(self.feet[i].plant).y;
             let g = if l.ball.z > mid_z { &mut fore } else { &mut aft };
             *g = (g.0 + y, g.1 + l.ball.z, g.2 + 1.0);
@@ -424,7 +423,7 @@ impl Walker {
         let mut back = spine(lift);
         if !d.air {
             let mut drop = 0.0f32;
-            for (i, l) in r.limbs.iter().enumerate().filter(|(i, l)| l.end != End::Hand && self.feet[*i].swing.is_none()) {
+            for (i, l) in r.limbs.iter().enumerate().filter(|(i, l)| l.stand && self.feet[*i].swing.is_none()) {
                 let hip = hold(&back, l.at, l.hip);
                 let ball = local(self.feet[i].plant) + Vec3::Y * l.ball.y;
                 let long = span(l) * 0.985;
@@ -460,7 +459,7 @@ impl Walker {
             let (l1, l2) = (l.hip.distance(l.knee), l.knee.distance(l.ankle));
             let crook = l.knee - l.hip.lerp(l.ankle, l1 / (l1 + l2));
             let crook = crook.normalize_or(if l.hind { Vec3::Z } else { Vec3::NEG_Z });
-            if l.end == End::Hand {
+            if !l.stand {
                 // руки качаются навстречу ногам, на бегу поджаты
                 let s = (beat + if l.side > 0.0 { 0.0 } else { TAU * 0.5 }).sin();
                 let calm = (self.time * 1.1 + l.side).sin() * 0.02 * (1.0 - go);
@@ -521,6 +520,11 @@ impl Walker {
             let at = ankle + (ball - ankle).normalize_or(Vec3::NEG_Y) * m;
             self.bones[base + 3] = about(l.ball, facing * Quat::from_rotation_x(droop), at);
         }
+    }
+
+    /// Живая отдача: на зверя что-то прилепили, и он присел.
+    pub fn poke(&mut self, how: f32) {
+        self.dip_v -= how * self.hip_height().min(1.2);
     }
 
     /// Где сейчас подушечка стопы `i` и стоит ли она: для проверок и следов.

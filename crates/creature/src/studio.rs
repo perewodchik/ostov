@@ -1,6 +1,6 @@
 //! Мастерская: тело на столе, жест под рукой, отмена и повтор.
-use crate::{Flesh, Genome, flesh::Spot};
-use glam::{Vec2, Vec3};
+use crate::Genome;
+use glam::Vec2;
 
 const HISTORY: usize = 200;
 
@@ -23,6 +23,11 @@ impl Studio {
         &self.now
     }
 
+    /// Тело, от которого считается идущий жест.
+    pub fn start(&self) -> &Genome {
+        self.before.as_ref().unwrap_or(&self.now)
+    }
+
     pub fn grab(&mut self) {
         self.release();
         self.before = Some(self.now.clone());
@@ -30,7 +35,7 @@ impl Studio {
 
     /// Меняет тело, считая от начала жеста. Вне жеста это сразу отдельный шаг истории.
     pub fn change(&mut self, f: impl FnOnce(&Genome) -> Genome) -> bool {
-        let next = f(self.before.as_ref().unwrap_or(&self.now));
+        let next = f(self.start());
         if next == self.now {
             return false;
         }
@@ -90,9 +95,6 @@ impl Studio {
         (now, changed)
     }
 
-    pub fn hit(&self, from: Vec3, dir: Vec3) -> Option<Spot> {
-        Flesh::new(&self.now, 0.01).hit(from, dir)
-    }
 }
 
 #[cfg(test)]

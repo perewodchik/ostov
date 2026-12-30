@@ -110,8 +110,10 @@ pub struct Hard {
     pub index: Vec<u32>,
     /// x: вдоль детали 0..1, y: вокруг 0..1.
     pub uv: Vec<[f32; 2]>,
-    /// 0 рог и коготь, 1 зуб, 2 гребень из кожи.
+    /// 0 рог и коготь, 1 зуб, 1,5 язык, 2 гребень из кожи, 3 клюв.
     pub kind: Vec<f32>,
+    /// Своё случайное число у каждой детали: оттенок и узор.
+    pub seed: Vec<f32>,
 }
 
 impl Hard {
@@ -129,6 +131,8 @@ impl Hard {
             (p, radii[i] + (radii[i + 1] - radii[i]) * f)
         };
         let base = self.pos.len() as u32;
+        let q = path[0] * 37.0;
+        let seed = ((q.x.abs() * 12.9 + q.y * 78.2 + q.z * 37.7).sin() * 43758.5).fract().abs();
         let rows = n * STEPS;
         for j in 0..=rows {
             let t = j as f32 / rows as f32;
@@ -143,6 +147,7 @@ impl Hard {
                 self.normal.push((x * (a.cos() / squash.max(0.05)) + y * a.sin()).normalize());
                 self.uv.push([t, i as f32 / SIDES as f32]);
                 self.kind.push(kind);
+                self.seed.push(seed);
             }
         }
         let w = SIDES as u32 + 1;

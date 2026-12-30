@@ -135,19 +135,19 @@ impl Genome {
 
     /// Переставляет часть `i` на новое место. Основа может оказаться позже в списке,
     /// поэтому порядок наводится заново: сначала основы, потом то, что на них.
-    pub fn moved(&self, i: usize, on: u8, u: f32, dir: Vec3, twin: bool) -> Genome {
+    pub fn moved(&self, i: usize, on: u8, u: f32, dir: Vec3, twin: bool) -> (Genome, usize) {
         let mut g = self.clone();
         if i >= g.pieces.len() || on as usize > g.pieces.len() || on > 0 && (g.family_of(i)[on as usize - 1] || !g.pieces[on as usize - 1].hosts()) {
-            return g;
+            return (g, i);
         }
         let p = &mut g.pieces[i];
         (p.on, p.u, p.dir, p.twin) = (on, u, dir, twin);
-        g.sort_pieces();
+        let at = g.sort_pieces(i);
         g.fix(self.nodes.len() / 2);
-        g
+        (g, at)
     }
 
-    fn sort_pieces(&mut self) {
+    fn sort_pieces(&mut self, watch: usize) -> usize {
         let n = self.pieces.len();
         let mut order: Vec<usize> = vec![];
         while order.len() < n {
@@ -170,6 +170,15 @@ impl Genome {
             }
             self.pieces.push(p);
         }
+        order.iter().position(|k| *k == watch).unwrap_or(watch)
+    }
+
+    /// Поднимает или опускает всё тело: ноги длиннее или короче.
+    pub fn lifted(&self, by: f32) -> Genome {
+        let mut g = self.clone();
+        g.nodes.iter_mut().for_each(|n| n.at.y += by);
+        g.fix(self.nodes.len() / 2);
+        g
     }
 
     pub fn tweak(&self, i: usize, f: impl FnOnce(&mut Piece)) -> Genome {

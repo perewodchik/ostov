@@ -552,6 +552,7 @@ impl Hard {
         self.normal.extend(o.normal.iter().map(|p| flip(*p, mirrored)));
         self.uv.extend(&o.uv);
         self.kind.extend(&o.kind);
+        self.seed.extend(&o.seed);
         for t in o.index.chunks(3) {
             self.index.extend(if mirrored { [t[0], t[2], t[1]] } else { [t[0], t[1], t[2]] }.map(|i| i + base));
         }
