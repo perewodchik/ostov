@@ -264,6 +264,9 @@ func stick(which: int, at: Callable, one := false) -> int:
 func still() -> void:
 	if _film:
 		await frames(8)
+		for k in 24:
+			if main.camera._look.distance_to(main.camera.target) < 0.01 and absf(main.camera._now.z - main.camera.dist) < 0.03: break
+			await frames(1)
 	else:
 		main.camera.snap()
 		await frames(2)

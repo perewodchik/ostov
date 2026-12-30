@@ -12,12 +12,10 @@ const WHOLE := 1090.0
 const CLOSE := 930.0
 const BESIDE := 985.0
 var centre := WHOLE
+var _check := 0.0
 var _fit := -1.0 # каким кадром показан весь зверь; меньше нуля, если кадр выбрал игрок
 
-var view: CreatureView:
-	set(v):
-		view = v
-		view.changed.connect(_grown)
+var view: CreatureView
 var camera: Orbit
 var tray: Tray
 ## Слой поверх лотка: там рисуется то, что в руке.
@@ -84,7 +82,7 @@ func look_whole(beside := false) -> void:
 ## Прилепили ноги, и зверь встал вдвое выше: камера, которая показывала его целиком, отходит сама.
 ## Если игрок сам приблизил или сдвинул кадр, не мешаем.
 func _grown() -> void:
-	if _fit < 0.0 or busy() or not is_visible_in_tree():
+	if _fit < 0.0 or mode != IDLE or not is_visible_in_tree():
 		return
 	var r := _whole(view.box())
 	if r > _fit * 1.08 or r < _fit * 0.7:
@@ -655,6 +653,10 @@ func _process(dt: float) -> void:
 	# живая реакция: следит за мышью и за тем, что ему лепят
 	view.pinned = mode in [CARRY, END]
 	view.calm = busy() or _grip != "" or _wheel_quiet > 0.0 or not _hit.is_empty()
+	_check -= dt
+	if _check < 0.0:
+		_check = 0.3
+		_grown()
 	_glance -= dt
 	if _glance > 0.0:
 		view.gaze = _glance_at + (_glance_at - Vector3(0, _glance_at.y, 0)).normalized() * 0.5
