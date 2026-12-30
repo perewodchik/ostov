@@ -42,6 +42,13 @@ func press(on: bool) -> void:
 		_want = 0.30
 
 
+## Окно ушло из-под рук: отпущенную там кнопку игра уже не увидит.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		press(false)
+		_want = 0.0
+
+
 func _process(dt: float) -> void:
 	dt = minf(dt, 0.05)
 	var walk: Walk = main.walk
@@ -60,7 +67,7 @@ func _process(dt: float) -> void:
 		_want = 0.0
 	if _wait < -0.05:
 		walk.face = NAN
-	for v: CreatureView in _live.keys():
+	for v: Variant in _live.keys(): # сосед мог уйти посреди удара, поэтому без типа
 		if not is_instance_valid(v) or v.body.blow() < 0:
 			_live.erase(v)
 		else:
@@ -111,6 +118,8 @@ func _strike() -> void:
 		# столько не хватает руке: зверь срывается с места ровно на это расстояние
 		var step := clampf(gap + 0.24, 0.0, 0.9) if gap < 9.0 else 0.04 * size.y
 		walk.speed = maxf(walk.speed, sqrt(32.0 * step))
+	else:
+		walk.face = NAN
 	var aim := Vector2(clampf(side, -1.1, 1.1), up)
 	last = [aim, gap]
 	_want = 0.0
@@ -193,7 +202,7 @@ func _players(v: CreatureView, e: Dictionary, limb: int, from: Vector3, to: Vect
 			var at := p - o.global_basis * Vector3(t.x, t.y, t.z) * t.w
 			power = minf(power * (1.0 + 0.4 * main.walk.speed / main.walk.view.body.paces().z), 1.0)
 			v.body.bounce(limb, (1.0 - f) * dt, 0.04 + 0.05 * power)
-			if slot not in e.touched:
+			if slot + 100 not in e.touched:
 				# вторая рука того же удара уже ничего не добавляет
 				e.touched[slot + 100] = 1
 				var out := o.position - v.position

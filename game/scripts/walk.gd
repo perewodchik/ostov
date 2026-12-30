@@ -35,6 +35,7 @@ var _was_space := false
 var _push := Vector3.ZERO # куда несёт помимо своей воли: толчки, отдача, осыпь
 var _grade := 0.0
 var _quiet := 0.0
+var _tossed := false # подбросило, хотя лапы ещё на земле
 var _jam := 0.0 # сколько секунд хочет идти, а не выходит
 
 
@@ -75,6 +76,7 @@ func shove(v: Vector3) -> void:
 	if v.y > 0.0:
 		velocity.y = maxf(velocity.y, minf(v.y * k, 6.0))
 		if velocity.y > 1.0:
+			_tossed = true
 			_ground = 0.0
 			floor_snap_length = 0.0
 
@@ -149,11 +151,12 @@ func _process(dt: float) -> void:
 		_want_jump = 0.0
 		_ground = 0.0
 		floor_snap_length = 0.0
-	elif is_on_floor():
+	elif is_on_floor() and not _tossed:
 		velocity.y = -0.5
 	else:
 		# вода держит и тормозит падение
 		velocity.y = (velocity.y - GRAVITY * (1.0 - 0.7 * sunk) * dt) * exp(-dt * 2.5 * sunk)
+	_tossed = false
 	velocity = _stay_ashore(velocity, f)
 	if velocity.y <= 0.0:
 		floor_snap_length = 0.35

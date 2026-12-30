@@ -269,6 +269,23 @@ func _check() -> void:
 		main.views.erase(1)
 		main.strikes._live.clear()
 	await wear(main.mine, "p0")
+	# сосед ушёл посреди своего удара: мои удары после этого работают как прежде
+	await foe("p0", home + Vector3(0, 0, 5), 0.0)
+	main.strikes.begin(main.views[1], 0, Vector2(0, NAN))
+	await get_tree().process_frame
+	main._forget(1)
+	expect(has(await blow(here, 0.0, 2), Strikes.SAND), "сосед ушёл посреди удара, а мои удары работают")
+	main.strikes.press(true)
+	main.strikes.notification(NOTIFICATION_APPLICATION_FOCUS_OUT)
+	await wait(1.5)
+	expect(main.mine.body.blow() < 0, "окно потеряло мышь: зверь не бьёт сам по себе")
+	main.walk.shove(Vector3(3, 2.5, 0))
+	var high := 0.0
+	var was: Vector3 = main.walk.position
+	for i in 60:
+		await get_tree().process_frame
+		high = maxf(high, main.walk.position.y - was.y)
+	expect(high > 0.08, "удар подбрасывает стоящего на %.2f м и относит на %.1f м" % [high, main.walk.position.distance_to(was)])
 	var body: Sculptor = main.mine.body
 	var best := {}
 	for s: Array in Land.stones():

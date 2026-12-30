@@ -24,14 +24,15 @@ void vertex() {
 	float h = VERTEX.y;
 	at = VERTEX;
 	lean = NORMAL;
-	VERTEX.xz += (inverse(mat3(MODEL_MATRIX)) * vec3(0.8, 0.0, 0.5)).xz * gust * sway * h * mix(1.0, 0.25, stiff);
+	mat3 back = inverse(mat3(MODEL_MATRIX));
+	VERTEX.xz += (back * vec3(0.8, 0.0, 0.5)).xz * gust * sway * h * mix(1.0, 0.25, stiff);
 	for (int i = 0; i < knocks; i++) {
 		// отшатнулось от удара и качается, пока не успокоится: высокое реже и дольше, чем трава
 		vec2 off = root.xz - knock[i].xy;
 		float t0 = knock[i].z, slow = mix(1.0, 0.45, stiff);
 		float much = knock[i].w * exp(-t0 * 4.5 * slow) * sin(t0 * 26.0 * slow + 0.5) * smoothstep(1.5, 0.2, length(off));
 		vec3 go = vec3(off.x, 0.0, off.y) / max(length(off), 0.05);
-		VERTEX += (inverse(mat3(MODEL_MATRIX)) * go) * much * mix(0.30 * min(h, 1.0), 0.030 * h * h * 0.5, stiff);
+		VERTEX += (back * go) * much * mix(0.30 * min(h, 1.0), 0.030 * h * h * 0.5, stiff);
 	}
 	float patch_ = fbm(vec3(root.xz * 0.45, 3.0));
 	vec3 g = mix(dark, light, clamp(t * 0.85 + 0.12 + (patch_ - 0.5) * 0.5, 0.0, 1.0));

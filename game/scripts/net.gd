@@ -267,11 +267,12 @@ func _take(from: int, bytes: PackedByteArray) -> void:
 func _fair(who: int, m: Dictionary) -> bool:
 	if who not in _where or _where[who][1] == 0:
 		return false # со стола редактора не бьют
-	var last: Array = _blows.get(who, [-9999, 0])
+	var last: Array = _blows.get(who, [-9999, 0, -9999])
 	if m.kind == "blow":
-		if Time.get_ticks_msec() - last[0] < 90:
+		# по часам бившего: на плохой связи два честных удара приходят разом
+		if absi(m.ms - last[2]) < 90:
 			return false
-		_blows[who] = [Time.get_ticks_msec(), 0]
+		_blows[who] = [Time.get_ticks_msec(), 0, m.ms]
 		return true
 	last[1] += 1
 	if last[1] > 4 or Time.get_ticks_msec() - last[0] > 2500:

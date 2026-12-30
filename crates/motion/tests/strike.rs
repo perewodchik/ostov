@@ -190,3 +190,18 @@ fn a_strike_goes_around_the_own_body() {
     }
     assert!(bad.is_empty(), "{} бед\n{}", bad.len(), bad.join("\n"));
 }
+
+/// Зверь без единой конечности, только что загруженный из файла, бьёт головой и задевает ею.
+#[test]
+fn a_worm_hits_with_its_head() {
+    let mut r = rest(&beasts()[0].1);
+    r.limbs.clear();
+    let mut w = Walker::new(Rest::default());
+    w.adopt(r);
+    let mut d = Drive::default();
+    go(&mut w, &mut d, 0.0, 0.5, DT, |_, _| {});
+    w.strike(0, Vec2::new(0.0, f32::NAN));
+    let mut cuts = 0;
+    go(&mut w, &mut d, 0.0, 1.0, DT, |w, _| cuts += w.cuts.len());
+    assert!(cuts > 2, "голова ничего не задела");
+}

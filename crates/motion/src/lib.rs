@@ -256,7 +256,7 @@ impl Walker {
         } else {
             self.fresh = true;
         }
-        if self.arms.len() != rest.limbs.len() {
+        if self.fists.len() != rest.limbs.len() + 1 {
             // рук стало больше или меньше: начатый удар к новым не подходит
             self.arms = vec![Arm::default(); rest.limbs.len()];
             self.fists = vec![Vec3::NAN; rest.limbs.len() + 1];
