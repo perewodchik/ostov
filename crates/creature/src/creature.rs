@@ -4,6 +4,7 @@ use crate::form::{Hard, Part, smin, smooth};
 use crate::genome::Genome;
 use crate::limbs::Rig;
 use crate::plan::{Cover, End, Hide, Pose};
+use crate::rig::{Bind, HEAD, LIMB, PER_LIMB};
 use crate::skull::Skull;
 use glam::{Quat, Vec3};
 
@@ -13,6 +14,8 @@ pub struct Creature {
     pub rigs: Vec<Rig>,
     pub hide: Hide,
     pub hard: Hard,
+    /// За какую кость держится каждая точка твёрдых деталей.
+    pub hard_bind: Vec<Bind>,
     pose: Pose,
     /// Поворот и сдвиг середины тела вбок по кольцам: место, поворот, новая середина.
     bend: Vec<(f32, f32, Vec3, Vec3)>,
@@ -44,12 +47,14 @@ pub struct Spotlight {
     pub part: f32,
     pub flow: Vec3,
     pub fur: f32,
+    pub bind: Bind,
 }
 
 impl Creature {
     pub fn new(g: &Genome, pose: Pose, cell: f32) -> Creature {
         let torso = Flesh::new(g, cell);
         let mut hard = Hard::default();
+        let mut hard_bind = vec![];
         let n0 = &g.nodes[0];
         let mut skull = Skull::new(g.head, Vec3::new(0.0, n0.at.y + n0.sag, n0.at.x));
         let start = std::mem::take(&mut skull.hard);
@@ -61,9 +66,12 @@ impl Creature {
                 let step = pose.step * side * if (i % 2 == 0) ^ l.hind { 1.0 } else { -1.0 };
                 let hip = c + if l.hind { Vec3::new(side * size.x * 0.56, -size.y * 0.12, 0.0) } else { Vec3::new(side * size.x * 0.62, -size.y * 0.30, 0.0) };
                 rigs.push(Rig::new(*l, side, hip, step, l.len, &mut hard));
+                // копыта и когти сидят на пальцах, ногти на кисти
+                let last = if l.end == End::Hand { 2 } else { 3 };
+                hard_bind.resize(hard.pos.len(), Bind::one(LIMB + (rigs.len() - 1) * PER_LIMB + last));
             }
         }
-        let mut c = Creature { torso, skull, rigs, hide: g.hide, hard, pose, bend: vec![], ground: 0.0 };
+        let mut c = Creature { torso, skull, rigs, hide: g.hide, hard, hard_bind, pose, bend: vec![], ground: 0.0 };
         c.make_bend();
         // детали конечностей стоят как есть, детали головы поворачиваются вместе с ней
         let mut head = start;
@@ -72,6 +80,7 @@ impl Creature {
         }
         c.grow_crest(g);
         c.hard.append(head);
+        c.hard_bind.resize(c.hard.pos.len(), Bind::one(HEAD));
         c
     }
 
@@ -133,6 +142,8 @@ impl Creature {
                 let (p, n) = self.posed(hard.pos[j], hard.normal[j], s);
                 (hard.pos[j], hard.normal[j]) = (p, n);
             }
+            let hold = self.hold(Vec3::ZERO, s, 0.0, &[]);
+            self.hard_bind.resize(self.hard.pos.len() + hard.pos.len(), hold);
         }
         self.hard.append(hard);
     }
@@ -205,9 +216,12 @@ impl Creature {
         let tail = smooth(self.torso.hip_at(), end, s);
         // грива на загривке, пышный хвост, короткая шерсть на боках
         o.fur = 0.85 + (self.hide.crest * 9.0).min(1.3) * neck * smooth(0.1, 0.8, v) + 0.45 * neck * o.belly + 0.9 * (tail * std::f32::consts::PI).sin().max(0.0);
+        let spine = s;
+        let (mut skull, mut held) = (0.0, vec![]);
         if near.head {
             let d = self.skull.dist(p);
             let w = smooth(0.05 * self.skull.l, -0.05 * self.skull.l, d - torso);
+            skull = w;
             if w > 0.0 {
                 let f = self.skull.face(p, n);
                 o.s *= 1.0 - w;
@@ -233,6 +247,7 @@ impl Creature {
             let w = smooth(0.55 * r.root_k, -0.35 * r.root_k, d - torso);
             if w > 0.0 {
                 let (t, bone) = r.along(p);
+                held.push((*i as usize, w));
                 let inner = smooth(0.35, 1.0, -n.x * r.side) * (1.0 - smooth(0.12, 0.38, t));
                 // у туловища нога красится как туловище, иначе на бедре видна заплата
                 o.belly *= 1.0 - 0.9 * w * smooth(-0.35, 0.35, n.x * r.side);
@@ -255,6 +270,7 @@ impl Creature {
                 o.part += (-1.0 - o.part) * w;
             }
         }
+        o.bind = self.hold(p, spine, skull, &held);
         o.fur = (o.fur * (1.0 - o.bare)).max(0.0);
         o.flow = (o.flow - n * o.flow.dot(n)).normalize_or(n.any_orthonormal_vector());
         o

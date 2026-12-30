@@ -35,7 +35,7 @@ impl Rig {
         let (mut ankle, ball, bend);
         if hand {
             // рука согнута и чуть вынесена вперёд, левая и правая по-разному
-            let to = Vec3::new(side * 0.10, -0.62 + 0.10 * step.signum(), 0.62 + step * 1.2) * len;
+            let to = Vec3::new(side * 0.10, -0.62 + if step == 0.0 { 0.0 } else { 0.10 * step.signum() }, 0.62 + step * 1.2) * len;
             ankle = hip + to * (0.80 + 0.12 * limb.straight);
             // низкому зверю руки не должны уходить в землю
             ankle.y = ankle.y.max(r * 1.3);
@@ -180,6 +180,27 @@ impl Rig {
             let q = &self.parts[*i as usize];
             smin(d, q.dist(p), q.k)
         })
+    }
+
+    /// Ближайшая кость (0 верх, 1 низ, 2 плюсна или ладонь, 3 пальцы) и доля вдоль неё.
+    pub fn bone_at(&self, p: Vec3) -> (usize, f32) {
+        let toe = self.ball + (self.ball - self.ankle).with_y(0.0).normalize_or(Vec3::Z) * self.limb.foot;
+        let chain = [self.hip, self.knee, self.ankle, self.ball, toe];
+        // пальцы кисти не гнутся отдельно от ладони
+        let count = if self.limb.end == End::Hand { 3 } else { 4 };
+        let mut best = (f32::MAX, 0, 0.0);
+        for i in 0..count {
+            let (a, d) = (chain[i], chain[i + 1] - chain[i]);
+            let t = ((p - a).dot(d) / d.length_squared().max(1e-8)).clamp(0.0, 1.0);
+            let q = (p - a - d * t).length();
+            if q < best.0 {
+                best = (q, i, t);
+            }
+        }
+        if self.limb.end == End::Hand && best.1 == 2 {
+            best.2 = best.2.min(0.5);
+        }
+        (best.1, best.2)
     }
 
     /// Доля пути от бедра к пальцам и направление вдоль кости.

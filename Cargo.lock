@@ -17,6 +17,7 @@ version = "0.1.0"
 dependencies = [
  "creature",
  "godot",
+ "motion",
  "rayon",
  "wire",
  "world",
@@ -233,6 +234,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965"
 dependencies = [
  "scopeguard",
+]
+
+[[package]]
+name = "motion"
+version = "0.1.0"
+dependencies = [
+ "creature",
 ]
 
 [[package]]

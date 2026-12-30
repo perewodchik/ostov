@@ -374,7 +374,7 @@ impl Flesh {
         None
     }
 
-    fn node_at(&self, s: f32) -> f32 {
+    pub fn node_at(&self, s: f32) -> f32 {
         let i = self.marks.partition_point(|m| *m <= s).clamp(1, self.marks.len() - 1);
         i as f32 - 1.0 + ((s - self.marks[i - 1]) / (self.marks[i] - self.marks[i - 1])).clamp(0.0, 1.0)
     }

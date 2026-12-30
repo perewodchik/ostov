@@ -1,0 +1,122 @@
+use creature::glam::{Affine3A, Quat, Vec3};
+use creature::plan::{End, Pose};
+use creature::rig::{BONES, LIMB, PER_LIMB, Rest};
+use creature::{Creature, Genome, zoo};
+use motion::{Drive, Walker};
+
+const DT: f32 = 1.0 / 60.0;
+
+fn rest(g: &Genome) -> Rest {
+    let c = Creature::new(g, Pose::STILL, 0.02);
+    Rest { kilos: 150.0, ..Rest::new(g, &c) }
+}
+
+fn beasts() -> Vec<Genome> {
+    let mut all: Vec<Genome> = zoo::all().to_vec();
+    all.extend((0..40).map(Genome::surprise));
+    // шестиногий и с парой рук сверх ног
+    all.push(zoo::hunter().with_limb(End::Paw));
+    all.push(zoo::strider().with_limb(End::Hand));
+    all.iter_mut().for_each(|g| g.fix(5));
+    all
+}
+
+/// Пробегает `secs` секунд с поворотом `turn` рад/с. `hill`: высота земли в точке.
+fn run(w: &mut Walker, d: &mut Drive, speed: f32, turn: f32, secs: f32, hill: impl Fn(Vec3) -> f32, mut see: impl FnMut(&Walker, &Drive)) {
+    for _ in 0..(secs / DT) as usize {
+        d.yaw += turn * DT;
+        let now = d.vel.length() + ((speed - d.vel.length()).clamp(-20.0 * DT, 14.0 * DT));
+        d.vel = Quat::from_rotation_y(d.yaw) * Vec3::Z * now;
+        d.pos += d.vel * DT;
+        d.pos.y = hill(d.pos);
+        let ground: Vec<f32> = w.probes(d).into_iter().map(&hill).collect();
+        w.step(DT, d, &ground);
+        see(w, d);
+    }
+}
+
+#[test]
+fn planted_feet_do_not_slide() {
+    for (n, g) in beasts().iter().enumerate() {
+        let mut w = Walker::new(rest(g));
+        let (walk, jog, dash) = w.speeds();
+        let h = w.hip_height();
+        for (speed, turn) in [(walk, 0.0), (walk, 0.8), (jog, 0.0), (jog, 0.9), (dash, 0.0), (0.0, 0.0)] {
+            let mut d = Drive::default();
+            run(&mut w, &mut d, speed, turn, 1.5, |_| 0.0, |_, _| {});
+            let mut last: Vec<Option<Vec3>> = vec![None; w.rest.limbs.len()];
+            let (mut worst, mut deep, mut steps) = (0.0f32, 0.0f32, 0);
+            run(&mut w, &mut d, speed, turn, 3.0, |_| 0.0, |w, d| {
+                for (i, l) in w.rest.limbs.iter().enumerate().filter(|(_, l)| l.end != End::Hand) {
+                    let (p, down) = w.sole(i);
+                    let world = d.pos + Quat::from_rotation_y(d.yaw) * p;
+                    deep = deep.max(l.ball.y - world.y);
+                    if !down {
+                        steps += usize::from(last[i].is_some());
+                    }
+                    if let (true, Some(was)) = (down, last[i]) {
+                        worst = worst.max(world.distance(was));
+                    }
+                    last[i] = down.then_some(world);
+                }
+            });
+            let what = format!("зверь {n}, скорость {speed:.1}, поворот {turn}, бедро {h:.2}");
+            assert!(worst < 0.012 * h.max(1.0), "{what}: опорная стопа едет на {:.1} мм за кадр", worst * 1000.0);
+            assert!(deep < 0.03, "{what}: стопа ушла в землю на {deep}");
+            if speed > 0.0 {
+                assert!(steps >= 2, "{what}: ноги не переступают");
+            }
+        }
+    }
+}
+
+#[test]
+fn bones_move_smoothly_and_keep_their_shape() {
+    for (n, g) in beasts().iter().enumerate() {
+        let mut w = Walker::new(rest(g));
+        let (walk, jog, dash) = w.speeds();
+        let mut d = Drive::default();
+        let hill = |p: Vec3| 0.12 * (p.x * 0.7).sin() + 0.16 * (p.z * 0.5).cos();
+        for (speed, turn) in [(0.0, 0.0), (walk, 0.6), (jog, -1.0), (dash, 0.0), (jog, 1.4), (0.0, 0.0)] {
+            let mut last: Option<Vec<Affine3A>> = None;
+            run(&mut w, &mut d, speed, turn, 2.0, hill, |w, _| {
+                assert_eq!(w.bones.len(), BONES);
+                for (b, m) in w.bones.iter().enumerate() {
+                    assert!(m.is_finite(), "зверь {n}: кость {b} не число");
+                    assert!((m.matrix3.determinant() - 1.0).abs() < 0.02, "зверь {n}: кость {b} растянута");
+                }
+                for (i, l) in w.rest.limbs.iter().enumerate() {
+                    let b = |k: usize| w.bones[LIMB + i * PER_LIMB + k];
+                    for (k, p) in [(0, l.knee), (1, l.ankle)] {
+                        let gap = b(k).transform_point3(p).distance(b(k + 1).transform_point3(p));
+                        assert!(gap < 0.03 * w.hip_height().max(1.0), "зверь {n}: сустав {k} ноги {i} разошёлся на {gap}");
+                    }
+                }
+                if let Some(old) = &last {
+                    for (k, m) in w.bones.iter().enumerate().take(LIMB) {
+                        let p = w.rest.nodes[k.min(w.rest.nodes.len() - 1)];
+                        let jump = m.transform_point3(p).distance(old[k].transform_point3(p));
+                        assert!(jump < 0.16, "зверь {n}: позвонок {k} прыгнул на {jump}, скорость {speed}");
+                    }
+                }
+                last = Some(w.bones.clone());
+            });
+        }
+    }
+}
+
+#[test]
+fn a_standing_beast_calms_down() {
+    for g in beasts() {
+        let mut w = Walker::new(rest(&g));
+        let mut d = Drive::default();
+        let jog = w.speeds().1;
+        run(&mut w, &mut d, jog, 0.5, 2.0, |_| 0.0, |_, _| {});
+        run(&mut w, &mut d, 0.0, 0.0, 2.5, |_| 0.0, |_, _| {});
+        let mut busy = 0;
+        run(&mut w, &mut d, 0.0, 0.0, 1.0, |_| 0.0, |w, _| {
+            busy += (0..w.rest.limbs.len()).filter(|i| w.rest.limbs[*i].end != End::Hand && !w.sole(*i).1).count();
+        });
+        assert_eq!(busy, 0, "стоя переступает без конца");
+    }
+}

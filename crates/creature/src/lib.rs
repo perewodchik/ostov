@@ -12,6 +12,7 @@ pub mod knobs;
 pub mod limbs;
 pub mod mesh;
 pub mod plan;
+pub mod rig;
 pub mod skull;
 pub mod studio;
 pub mod surprise;
