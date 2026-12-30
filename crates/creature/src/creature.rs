@@ -46,6 +46,15 @@ pub struct Creature {
     /// За какую кость держится каждая точка твёрдых деталей и чья она.
     pub hard_bind: Vec<Bind>,
     pub hard_owner: Vec<Owner>,
+    /// Отпечатки формы туловища и каждой части вместе с её основой.
+    trunk_key: u64,
+    keys: Vec<u64>,
+}
+
+fn key(what: impl std::hash::Hash) -> u64 {
+    let mut h = std::hash::DefaultHasher::new();
+    what.hash(&mut h);
+    std::hash::Hasher::finish(&h)
 }
 
 /// Чья точка: 0 туловище, k + 1 часть k. И с какой она стороны.
@@ -116,7 +125,11 @@ pub fn tangents(axis: Vec3) -> (Vec3, Vec3) {
 
 impl Creature {
     pub fn new(g: &Genome, cell: f32) -> Creature {
-        let mut c = Creature { torso: Flesh::new(g, cell), grown: vec![], solids: vec![], hide: g.hide, hard: Hard::default(), hard_bind: vec![], hard_owner: vec![] };
+        let mut c = Creature { torso: Flesh::new(g, cell), grown: vec![], solids: vec![], hide: g.hide, hard: Hard::default(), hard_bind: vec![], hard_owner: vec![], trunk_key: key((format!("{:?} {}", g.nodes, g.tone), g.chest, g.hip, cell.to_bits())), keys: vec![] };
+        for p in &g.pieces {
+            let host = if p.on == 0 { c.trunk_key } else { c.keys[p.on as usize - 1] };
+            c.keys.push(key((format!("{:?}", Piece { on: 0, tint: [0; 3], ..*p }), host)));
+        }
         let mut limbs = 0;
         for (i, p) in g.pieces.iter().enumerate() {
             let one = c.grow(p);
@@ -334,14 +347,27 @@ impl Creature {
         (lo, hi)
     }
 
+    /// Отпечаток всего, от чего зависит поверхность внутри шара: не поменялся, и сетку можно не считать.
+    pub fn print(&self, zone: Option<(Vec3, f32)>, cell: f32, holes: &[(Vec3, f32)]) -> u64 {
+        let bits = |v: Vec3| v.to_array().map(f32::to_bits);
+        let who: Vec<_> = self.solids.iter().filter(|s| zone.is_none_or(|z| s.centre.distance(z.0) < s.reach + z.1 + 4.0 * cell)).map(|s| (self.keys[s.piece], s.flip)).collect();
+        let near = |h: &&(Vec3, f32)| zone.is_none_or(|z| h.0.distance(z.0) < h.1 + z.1);
+        key((self.trunk_key, zone.map(|z| (bits(z.0), z.1.to_bits())), cell.to_bits(), who, holes.iter().filter(near).map(|h| (bits(h.0), h.1.to_bits())).collect::<Vec<_>>()))
+    }
+
     /// Кто может повлиять на поверхность внутри шара.
     pub fn near(&self, c: Vec3, r: f32, cell: f32) -> Near {
         let margin = r + 2.0 * cell;
-        let solids = self
+        let solids: Vec<_> = self
             .solids
             .iter()
             .enumerate()
             .filter(|(_, s)| (s.centre - c).length() < s.reach + margin)
+            .filter(|(_, s)| match &self.grown[s.piece].body {
+                // шар вокруг черепа большой, а сам он узкий: проверяем по-настоящему
+                Body::Jaws(k) => k.dist(flip(c, s.flip)) < 1.3 * margin + 0.17 * k.l,
+                _ => true,
+            })
             .filter_map(|(i, s)| {
                 let Body::Limb(rig) = &self.grown[s.piece].body else { return Some((i as u16, vec![])) };
                 let q = flip(c, s.flip);
@@ -356,7 +382,10 @@ impl Creature {
                 (!ids.is_empty()).then_some((i as u16, ids))
             })
             .collect();
-        Near { rings: self.torso.reach(c, r), solids }
+        // дальше самого мягкого стыка туловище ни на что не влияет
+        let soft = solids.iter().map(|(i, _): &(u16, Vec<u16>)| match self.body(*i).1 { Body::Jaws(k) => 0.17 * k.l, Body::Limb(r) => r.root_k, Body::Lump(l) => l.k }).fold(0.0, f32::max);
+        let rings = self.torso.reach(c, r).filter(|w| solids.is_empty() || self.torso.field_on(c, w.0, w.1).0 < 1.35 * margin + soft * 1.2 + 0.01);
+        Near { rings, solids }
     }
 
     fn torso_at(&self, p: Vec3, near: &Near) -> (f32, f32) {

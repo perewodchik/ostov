@@ -328,13 +328,20 @@ func expect(ok: bool, what: String) -> void:
 
 
 func _hands() -> void:
+	main.shore.visible = false
+	main.shore.simple(true)
+	get_viewport().scaling_3d_scale = 0.25
 	b.start_over()
 	main.camera.snap()
 	await settle(main.mine)
 	await look(1.02, 0.10)
-	await _parts_test()
-	await _body_test()
-	await _paint_test()
+	if args.hands in ["1", "a"]:
+		await _stick_test()
+	if args.hands in ["1", "b"]:
+		await _bend_test()
+	if args.hands in ["1", "c"]:
+		await _body_test()
+		await _paint_test()
 	expect(_same(), "описание переживает пересылку")
 	print("ИТОГ: ", "всё верно" if bad == 0 else "ошибок %d" % bad)
 	get_tree().quit(bad)
@@ -345,7 +352,7 @@ func _same() -> bool:
 	return other.show(b.bytes()) and other.bytes() == b.bytes()
 
 
-func _parts_test() -> void:
+func _stick_test() -> void:
 	var start := b.bytes()
 	var n := b.parts()
 	var eye := await stick(3, on_body(4.5, 0.5, 1))
@@ -388,6 +395,12 @@ func _parts_test() -> void:
 	expect(b.eyes(Vector3.ZERO).size() / 16 == 3, "с Shift: только с одной стороны")
 	main.hud.back()
 	await settle(main.mine)
+
+
+func _bend_test() -> void:
+	var start := b.bytes()
+	var n := b.parts()
+	var h := {}
 	var horn := await stick(21, on_part(0, 0.15, 0.8, -0.3))
 	expect(horn > 0, "рог садится на голову")
 	if horn >= 0:

@@ -312,7 +312,8 @@ impl Flesh {
             return (d, s);
         }
         let angle = (p.x.abs() / size.x).atan2(n / size.y);
-        (d - self.relief(s, angle.clamp(0.0, PI), radius), s)
+        // вдали от кожи рельеф сходит на нет, иначе на бедре остаётся зазубрина
+        (d - self.relief(s, angle.clamp(0.0, PI), radius) * smooth(0.6, 0.35, d.abs() / radius), s)
     }
 
     /// Кольца, которые могут достать до шара; `None`, если поверхности там точно нет.

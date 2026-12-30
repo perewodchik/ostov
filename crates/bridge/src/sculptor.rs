@@ -7,14 +7,14 @@ use creature::glam::{Affine3A, Vec2, Vec3};
 use creature::plan::{Cover, Pattern, Piece};
 use creature::rig::{BONES, Bind, Rest};
 use creature::stick::{Joint, Spot};
-use creature::{Genome, Mesh, Studio, mesh::cell_for, zoo};
+use creature::{Genome, Mesh, Studio, mesh::{Cache, cell_for}, zoo};
 use godot::classes::Skeleton3D;
 use godot::classes::mesh::ArrayType;
 use godot::prelude::*;
 use motion::{Drive, Walker};
 use rayon::prelude::*;
 use std::cell::{Cell, RefCell};
-use std::sync::Once;
+use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
@@ -53,10 +53,10 @@ struct Built {
     genome: Genome,
 }
 
-fn build(g: &Genome, draft: bool, furry: bool) -> Built {
+fn build(g: &Genome, draft: bool, furry: bool, cache: &mut Cache) -> Built {
     let cell = cell_for(g.length(), draft);
     let c = Creature::new(g, cell);
-    let mesh = Mesh::build(&c, cell, draft);
+    let mesh = Mesh::rebuild(&c, cell, draft, cache);
     let fur = if furry && g.hide.cover == Cover::Fur { grow(&mesh, g.hide.grain, if draft { TUFTS / 3 } else { TUFTS }) } else { Fur::default() };
     let rest = Rest { kilos: mesh.volume() * 1000.0, ..Rest::new(g, &c) };
     Built { mesh, eyes: c.eyes(), rest, hard: c.hard, hard_bind: c.hard_bind, hard_owner: c.hard_owner, fur, draft, genome: g.clone() }
@@ -65,12 +65,13 @@ fn build(g: &Genome, draft: bool, furry: bool) -> Built {
 /// Строит тела в своём потоке. Берёт только самое свежее: пока считалось одно,
 /// рука могла уйти на десять шагов вперёд.
 fn worker(jobs: Receiver<Genome>, done: Sender<Built>) {
-    static POOL: Once = Once::new();
-    POOL.call_once(|| {
+    // свои потоки: одно ядро остаётся кадру, и мышь не ждёт, пока достроится шерсть
+    static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
+    let pool = POOL.get_or_init(|| {
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-        // одно ядро остаётся кадру; если пул уже есть, годится и он
-        let _ = rayon::ThreadPoolBuilder::new().num_threads(cores.saturating_sub(1).max(1)).build_global();
+        rayon::ThreadPoolBuilder::new().num_threads(cores.saturating_sub(1).max(1)).build().expect("потоки")
     });
+    let mut cache = [Cache::default(), Cache::default()];
     let mut wait: Option<Genome> = None;
     loop {
         let next = match &wait {
@@ -83,7 +84,7 @@ fn worker(jobs: Receiver<Genome>, done: Sender<Built>) {
             Err(RecvTimeoutError::Timeout) => wait.take().unwrap(),
             Err(RecvTimeoutError::Disconnected) => return,
         };
-        if done.send(build(&genome, draft, true)).is_err() {
+        if done.send(pool.install(|| build(&genome, draft, true, &mut cache[usize::from(draft)]))).is_err() {
             return;
         }
         if draft {
@@ -306,7 +307,7 @@ impl Sculptor {
             let (tx, rx) = channel();
             let g = bare.clone();
             rayon::spawn(move || {
-                let _ = tx.send(build(&g, true, false));
+                let _ = tx.send(build(&g, true, false, &mut Cache::default()));
             });
             Some(rx)
         } else {
