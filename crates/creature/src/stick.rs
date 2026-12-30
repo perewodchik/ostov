@@ -6,7 +6,7 @@ use crate::plan::{Cover, End, Limb, Pattern, Piece};
 use glam::{Vec2, Vec3};
 
 /// Ближе этого к середине часть садится ровно на неё и пары не получает.
-const SNAP: f32 = 0.20;
+const SNAP: f32 = 0.28;
 
 /// Сустав, за который можно взяться.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

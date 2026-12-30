@@ -654,7 +654,7 @@ func _pair() -> void:
 	await stick(43, (func() -> Vector2: return on_body(5.0, 0.2, 1)))
 	await _paint(2 if hosting else 1, 2, 5 if hosting else 4)
 	print(name_, ": частей ", b.parts(), ", пока лепил, пришло изменений соседа: ", came[0] - before)
-	await get_tree().create_timer(float(args.get("wait", "4"))).timeout
+	await get_tree().create_timer(float(args.get("wait", "8"))).timeout
 	await settle(main.mine)
 	if other not in main.views:
 		print(name_, ": сосед ушёл раньше времени")
