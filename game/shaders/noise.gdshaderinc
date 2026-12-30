@@ -58,3 +58,13 @@ vec4 dnoise(vec3 x) {
 	return vec4(du * (vec3(k1, k2, k3) + u.yzx * vec3(k4, k5, k6) + u.zxy * vec3(k6, k4, k5) + k7 * u.yzx * u.zxy),
 		k0 + k1 * u.x + k2 * u.y + k3 * u.z + k4 * u.x * u.y + k5 * u.y * u.z + k6 * u.z * u.x + k7 * u.x * u.y * u.z);
 }
+
+// Глубина с экрана в точку перед камерой. У запасного рисовальщика (OpenGL) глубина лежит в других пределах.
+vec3 seen(vec2 uv, float d, mat4 inv) {
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	vec4 v = inv * vec4(vec3(uv, d) * 2.0 - 1.0, 1.0);
+#else
+	vec4 v = inv * vec4(uv * 2.0 - 1.0, d, 1.0);
+#endif
+	return v.xyz / v.w;
+}

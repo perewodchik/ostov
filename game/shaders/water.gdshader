@@ -20,11 +20,6 @@ vec4 waves(vec2 p, float t) {
 	return w;
 }
 
-vec3 seen(vec2 uv, float d, mat4 inv) {
-	vec4 v = inv * vec4(uv * 2.0 - 1.0, d, 1.0);
-	return v.xyz / v.w;
-}
-
 // Круги от лап: наклон воды и гребешок пены.
 vec3 ripples(vec2 p) {
 	vec3 o = vec3(0.0);
