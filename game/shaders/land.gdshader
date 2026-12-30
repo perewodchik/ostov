@@ -43,17 +43,31 @@ void fragment() {
 	turf = mix(turf, vec3(0.50, 0.45, 0.24), smoothstep(0.55, 0.8, fbm(p * 5.3 + 3.0)) * 0.35) * (0.7 + 0.5 * small.w);
 	c = mix(c, turf, smoothstep(0.08, 0.55, grass + (small.w - 0.5) * 0.25));
 	// дальние склоны: кроны деревьев, осыпи, скальные выходы
-	vec3 q = p + vec3(0.0, p.y * 0.6, 0.0);
-	vec4 h0 = dnoise(q * 0.045), h1 = dnoise(q * 0.16), h2 = dnoise(q * 0.55), h3 = dnoise(q * 1.7);
-	float steep = 1.0 - normalize(up).y;
-	float bare_ = smoothstep(0.20, 0.42, steep + (h0.w - 0.5) * 0.35 + (h1.w - 0.5) * 0.25 + smoothstep(16.0, 44.0, p.y) * 0.30);
-	vec3 crowns = forest * (0.35 + 1.1 * h2.w * h2.w + 0.9 * h3.w * h1.w);
-	crowns = mix(crowns, green * 1.2, smoothstep(0.55, 0.75, h1.w) * 0.6);
-	float beds = vnoise(vec3(p.x * 0.05, p.y * 0.55 + h1.w * 3.0, p.z * 0.05));
-	vec3 cliff = stone * (0.45 + 0.55 * beds + 0.40 * h3.w);
-	cliff = mix(cliff, cliff * vec3(1.15, 1.0, 0.82), h0.w);
+	float bare_ = 0.0;
+	vec3 crowns = green, cliff = stone, wild = vec3(0.0);
+	if (far > 0.0) {
+		vec3 q = p + vec3(0.0, p.y * 0.35, 0.0);
+		vec4 h0 = dnoise(q * 0.045), h1 = dnoise(q * 0.13 + h0.xyz * 0.4), h2 = dnoise(q * 0.41 + h1.xyz * 0.3), h3 = dnoise(q * 1.3);
+		// промоины: острые складки вниз по склону, а не пятна
+		vec3 f1 = h1.xyz * sign(h1.w - 0.5) * 2.0, f2 = h2.xyz * sign(h2.w - 0.5) * 2.0;
+		float g1 = abs(h1.w - 0.5) * 2.0, g2 = abs(h2.w - 0.5) * 2.0;
+		float steep = 1.0 - normalize(up).y;
+		bare_ = smoothstep(0.24, 0.36, steep + (h0.w - 0.5) * 0.30 + (h1.w - 0.5) * 0.30 + (h2.w - 0.5) * 0.12 + smoothstep(16.0, 44.0, p.y) * 0.26);
+		// лес: отдельные кроны, у каждой свет сверху и тень у подножия
+		vec3 out_;
+		vec3 tree = cells(p * vec3(1.05, 0.62, 1.05) + h2.xyz * 0.2, 1.0, out_);
+		float top = 1.0 - smoothstep(0.0, 0.62, tree.z);
+		float wood = smoothstep(0.40, 0.55, h1.w * 0.6 + h0.w * 0.5);
+		vec3 meadow = green * vec3(1.25, 1.05, 0.8) * (0.75 + 0.5 * h3.w);
+		vec3 leaves = forest * (0.42 + 0.85 * top) * (0.70 + 0.7 * tree.y) * (0.65 + 0.7 * h2.w);
+		crowns = mix(meadow, leaves, wood);
+		float beds = smoothstep(0.3, 0.7, vnoise(vec3(p.x * 0.04, p.y * 0.42 + h1.w * 2.2, p.z * 0.04)));
+		cliff = stone * (0.34 + 0.34 * beds + 0.36 * sqrt(g1) + 0.30 * sqrt(g2)) * (0.8 + 0.4 * h3.w);
+		cliff = mix(cliff, cliff * vec3(1.18, 1.0, 0.80), h0.w);
+		wild = mix(h1.xyz * 0.25 - out_ * wood * (1.0 - top) * 0.30, f1 * 0.32 + f2 * 0.42 + h3.xyz * 0.22, bare_);
+	}
 	c = mix(c, mix(crowns, cliff, bare_), far);
-	slope = mix(slope, h0.xyz * 0.25 + h1.xyz * 0.34 + h2.xyz * mix(0.55, 0.28, bare_) + h3.xyz * mix(0.45, 0.22, bare_), far);
+	slope = mix(slope, wild, far);
 	// мокрый песок у кромки
 	float wet = smoothstep(0.10, -0.02, p.y - water + (fbm(p * 1.7) - 0.5) * 0.09);
 	c *= mix(1.0, 0.50, wet);

@@ -12,11 +12,11 @@ uniform float grain = 0.02;
 uniform float gloss = 0.4;
 uniform float body_length = 3.0;
 
-// rest.w: 0 туловище, 1 голова, 2 конечности. skin: открытость, живот, даль, голая кожа.
+// rest.w: 0 туловище, 1 голова, -1 конечности. skin: открытость, живот, даль, голая кожа.
 vec3 coat(vec4 rest, vec4 skin, vec4 more, vec3 n) {
 	vec3 p = rest.xyz;
-	float head = clamp(1.0 - abs(rest.w - 1.0), 0.0, 1.0);
-	float limb = clamp(rest.w - 1.0, 0.0, 1.0);
+	float head = clamp(rest.w, 0.0, 1.0);
+	float limb = clamp(-rest.w, 0.0, 1.0);
 	float along = clamp(more.x / body_length, 0.0, 1.0);
 	float soft = fbm(p * 3.2 + 5.0) - 0.5;
 	float fine = fbm(p * 14.0) - 0.5;
@@ -24,7 +24,7 @@ vec3 coat(vec4 rest, vec4 skin, vec4 more, vec3 n) {
 	float under = smoothstep(0.30, 0.72, skin.g + soft * 0.42);
 	// три тона вместо одного: хребет темнее, бок теплее, живот светлый
 	vec3 c = mix(back * (0.62 + 0.25 * soft), back, smoothstep(0.02, 0.30, skin.g + soft * 0.2));
-	c = mix(c, mix(back, accent, 0.55) * 1.05, smoothstep(0.22, 0.42, skin.g + soft * 0.3) * 0.55 * (1.0 - limb * 0.6));
+	c = mix(c, mix(back, accent, 0.55) * 1.05, smoothstep(0.22, 0.42, skin.g + soft * 0.3) * 0.55 * (1.0 - smoothstep(0.0, 0.25, limb)));
 	c = mix(c, belly, under);
 
 	// рисунок

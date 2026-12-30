@@ -17,7 +17,7 @@ void fragment() {
 	vec3 p = rest.xyz;
 	vec3 n = normalize(obj_n);
 	float bare = COLOR.a, wet = more.y, flesh = more.w, open = COLOR.r;
-	float limb = clamp(rest.w - 1.0, 0.0, 1.0), head = clamp(1.0 - abs(rest.w - 1.0), 0.0, 1.0);
+	float limb = clamp(-rest.w, 0.0, 1.0), head = clamp(rest.w, 0.0, 1.0);
 	vec3 c = coat(rest, COLOR, more, n);
 	vec3 slope = vec3(0.0); // насколько кожа наклонена, в долях
 	float rough = mix(0.72, 0.42, gloss);
@@ -29,10 +29,12 @@ void fragment() {
 
 	if (cover == 1) {
 		// чешуя: на спине крупная, на морде, животе и пальцах мелкая
-		float size = grain * mix(1.0, 0.52, max(head * 0.9, limb * smoothstep(0.3, 0.9, COLOR.b))) * mix(1.0, 0.8, COLOR.g);
-		vec3 away;
-		float lod = fade(p, 0.8 / size);
-		vec3 k = cells(p / size, 0.72, away);
+		// размер ступенчатый: плавно менять его нельзя, узор растягивается в полосы
+		float little = smoothstep(0.35, 0.65, max(max(head * 0.9, limb * smoothstep(0.3, 0.9, COLOR.b)), COLOR.g * 0.62) + (fold.w - 0.5) * 0.25);
+		vec3 away = vec3(0.0), k = vec3(0.0);
+		float lod = fade(p, 0.8 / (grain * mix(1.0, 0.56, little)));
+		if (little < 0.999) { vec3 w; k += cells(p / grain, 0.72, w) * (1.0 - little); away += w * (1.0 - little); }
+		if (little > 0.001) { vec3 w; k += cells(p / (grain * 0.56), 0.72, w) * little; away += w * little; }
 		float dome = smoothstep(0.0, 0.42, k.x);
 		slope += away * (1.0 - dome) * 0.62 * lod * (1.0 - bare);
 		pit = (1.0 - smoothstep(0.0, 0.16, k.x)) * lod * (1.0 - bare);
@@ -46,8 +48,10 @@ void fragment() {
 	} else {
 		// кожа: сеточка морщин и поры
 		vec3 away;
-		float lod = fade(p, 1.1 / grain);
-		vec3 k = cells(p / grain * vec3(1.0, 1.25, 1.0) + fold.xyz * 0.12, 0.95, away);
+		// под шерстью своя мелкая сетка, длина меха тут ни при чём
+		float net = cover == 2 ? 0.007 : grain;
+		float lod = fade(p, 1.1 / net) * (1.0 - more.z);
+		vec3 k = cells(p / net * vec3(1.0, 1.25, 1.0) + fold.xyz * 0.12, 0.95, away);
 		float crack = 1.0 - smoothstep(0.0, 0.20, k.x);
 		slope += away * crack * 0.42 * lod * (1.0 - bare);
 		pit = crack * lod * 0.6 * (1.0 - bare);

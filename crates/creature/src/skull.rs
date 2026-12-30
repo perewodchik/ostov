@@ -76,7 +76,7 @@ impl Skull {
             bone.push(Part::cone(at(0.52, 0.055, 0.045 * x), at(0.86, 0.030 + m * 0.2, m * 0.32 * x), 0.040 * l, 0.022 * l, 0.05 * l));
             jaw.push(Part::cone(turn(at(0.12, -0.075, 0.105 * x)), turn(at(0.34, -0.115 - 0.05 * j, 0.060 * x)), 0.055 * l, 0.050 * l, 0.05 * l));
             // угол рта: щека тянется между челюстями
-            jaw.push(Part::ball(half(at(0.27, -0.055, 0.085 * x)), axes, Vec3::new(0.030, 0.055 + 0.10 * head.gape, 0.070) * l, 0.05 * l));
+            jaw.push(Part::ball(half(at(0.29, -0.055, 0.080 * x)), axes, Vec3::new(0.026, 0.055 + 0.13 * head.gape, 0.10) * l, 0.05 * l));
         }
         let mut s = Skull { o, f, u, l, head, bone, jaw, ears: vec![], eyes: [Eye { c: o, r: 0.0, look: f, along: f, up: u }; 2], hard: Hard::default(), centre: o, reach: 0.0, wrinkle: 0.35 + 0.65 * head.brow.min(1.0) };
         s.place_eyes();
@@ -180,8 +180,8 @@ impl Skull {
                 let fang = (-((t - 0.80) / 0.07).powi(2)).exp();
                 let len = h.teeth * self.l * (0.040 + 0.040 * fang + 0.010 * (i % 2) as f32) * (0.65 + 0.35 * t);
                 let r = len * 0.19 + 0.0010;
-                let x = s * self.half_width(a, -0.002) * 0.88;
-                let top = self.at(a, -0.006 - 0.030 * (1.0 - t), x);
+                let x = s * self.half_width(a, -0.002) * 0.76;
+                let top = self.at(a, -0.018 - 0.030 * (1.0 - t), x);
                 hard.tube(&[top + self.u * r * 1.2, top - self.u * len * 0.45 + self.f * len * 0.05, top - self.u * len - self.f * len * 0.16], &[r, r * 0.74, 0.0005], self.f, 0.72, 1.0);
                 if h.gape > 0.12 {
                     let b = a - 0.022;

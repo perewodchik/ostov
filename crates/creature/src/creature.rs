@@ -40,7 +40,7 @@ pub struct Spotlight {
     pub wet: f32,
     pub thin: f32,
     pub flesh: f32,
-    /// 0 туловище, 1 голова, 2 конечности.
+    /// 0 туловище, 1 голова, -1 конечности: так переход к ноге не проходит через голову.
     pub part: f32,
     pub flow: Vec3,
     pub fur: f32,
@@ -252,7 +252,7 @@ impl Creature {
                 }
                 let (rs, _) = (self.torso.mark(r.limb.at), 0);
                 o.s += (rs - o.s) * w;
-                o.part += (2.0 - o.part) * w;
+                o.part += (-1.0 - o.part) * w;
             }
         }
         o.fur = (o.fur * (1.0 - o.bare)).max(0.0);

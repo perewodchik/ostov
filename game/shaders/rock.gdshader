@@ -20,8 +20,10 @@ void fragment() {
 	vec4 a = dnoise(p * 1.9), b = dnoise(p * 6.3 + a.xyz * 0.25), c1 = dnoise(p * 21.0), d = dnoise(p * 74.0);
 	float beds = vnoise(vec3(p.x * 0.8, p.y * 10.0 + a.w * 3.0, p.z * 0.8));
 	vec3 away;
-	vec3 crack = cells(p * vec3(1.5, 2.6, 1.5) + a.xyz * 0.12, 0.95, away);
-	float split = 1.0 - smoothstep(0.0, 0.045, crack.x);
+	vec3 crack = cells(p * vec3(1.1, 2.3, 1.1) + a.xyz * 0.30 + b.xyz * 0.10 + c1.xyz * 0.022, 0.95, away);
+	// трещина рваная: то расходится, то пропадает совсем, иначе видна решётка
+	float torn = smoothstep(0.42, 0.66, fbm(p * 1.7 + 21.0));
+	float split = (1.0 - smoothstep(0.0, 0.015 + 0.075 * torn * c1.w, crack.x)) * torn;
 	vec3 slope = a.xyz * 0.10 + b.xyz * 0.20 + c1.xyz * 0.20 * fade(p, 21.0) + d.xyz * 0.14 * fade(p, 74.0) + away * split * 0.55;
 	vec3 m = normalize(n - (slope - dot(slope, n) * n));
 	vec3 c = mix(stone, pale, smoothstep(0.30, 0.78, a.w * 0.6 + beds * 0.45)) * (0.62 + 0.42 * b.w + 0.30 * c1.w);
