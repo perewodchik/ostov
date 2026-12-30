@@ -45,6 +45,12 @@ impl Land {
             .collect()
     }
 
+    /// Твёрдые куски стволов: низ, верх, толщина, по 7 чисел.
+    #[func]
+    fn trunks() -> PackedFloat32Array {
+        land::trunks().into_iter().flat_map(|(a, b, r)| [a.x, a.y, a.z, b.x, b.y, b.z, r]).collect()
+    }
+
     #[func]
     fn terrain(n: i64) -> VarArray {
         let t = land::terrain(n.clamp(16, 600) as usize);

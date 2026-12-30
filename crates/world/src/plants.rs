@@ -142,7 +142,7 @@ pub fn fern(rough: bool) -> Leafy {
 }
 
 /// Как растёт ствол: высота, радиусы, изгиб.
-struct Trunk {
+pub(crate) struct Trunk {
     high: f32,
     foot: f32,
     neck: f32,
@@ -150,12 +150,31 @@ struct Trunk {
     rows: usize,
 }
 
+pub(crate) const PALM: Trunk = Trunk { high: 6.2, foot: 0.15, neck: 0.085, lean: 1.5, rows: 44 };
+pub(crate) const FERN: Trunk = Trunk { high: 2.7, foot: 0.15, neck: 0.12, lean: 0.25, rows: 22 };
+
+impl Trunk {
+    /// Середина ствола на доле высоты `k`.
+    pub(crate) fn mid(&self, k: f32) -> Vec3 {
+        Vec3::new(self.lean * k * k * (1.6 - 0.6 * k), self.high * k, 0.10 * self.high * 0.4 * (k * 3.0).sin() * 0.3)
+    }
+
+    /// Толщина там же, вместе с расходящимися корнями.
+    pub(crate) fn thick(&self, k: f32) -> f32 {
+        self.foot + (self.neck - self.foot) * k.powf(0.7) + 0.75 * self.foot * (-(k * self.high * 3.2)).exp()
+    }
+
+    pub(crate) fn high(&self) -> f32 {
+        self.high
+    }
+}
+
 impl Leafy {
     /// Ствол в кольцах от опавших листьев. Отдаёт верхушку.
     fn trunk(&mut self, t: &Trunk, seed: i32) -> Vec3 {
         let sides = if self.rough { 5 } else { 10 };
         let rows = if self.rough { t.rows / 5 } else { t.rows };
-        let mid = |k: f32| Vec3::new(t.lean * k * k * (1.6 - 0.6 * k), t.high * k, 0.10 * t.high * 0.4 * (k * 3.0).sin() * 0.3);
+        let mid = |k: f32| t.mid(k);
         let base = self.pos.len() as u32;
         for j in 0..=rows {
             let k = j as f32 / rows as f32;
@@ -250,7 +269,7 @@ impl Leafy {
 /// Древовидный папоротник: невысокий, с юбкой сухих листьев под кроной.
 pub fn tree_fern(rough: bool) -> Leafy {
     let mut l = Leafy { rough, ..Default::default() };
-    let top = l.trunk(&Trunk { high: 2.7, foot: 0.15, neck: 0.12, lean: 0.25, rows: 22 }, 1);
+    let top = l.trunk(&FERN, 1);
     for i in 0..26 {
         let r = |k: i32| hash(i, k, 6, 67);
         let a = i as f32 * 2.4 + r(1) * 0.7;
@@ -270,7 +289,7 @@ pub fn tree_fern(rough: bool) -> Leafy {
 /// Кокосовая пальма: высокая, гнутая, с редкой растрёпанной кроной.
 pub fn tree(rough: bool) -> Leafy {
     let mut l = Leafy { rough, ..Default::default() };
-    let top = l.trunk(&Trunk { high: 6.2, foot: 0.15, neck: 0.085, lean: 1.5, rows: 44 }, 2);
+    let top = l.trunk(&PALM, 2);
     for i in 0..23 {
         let r = |k: i32| hash(i, k, 7, 83);
         let age = i as f32 / 22.0;

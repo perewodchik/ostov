@@ -256,6 +256,13 @@ func _stones() -> void:
 		else:
 			var far := _mesh(Land.rock(key, size, 22))
 			b = _stone(_mesh(Land.rock(key, size, 60)), far, far.create_trimesh_shape(), m, 5.0 + size.x * 2.5)
+			# лапы стоят на настоящей поверхности, а бок и лоб упираются в выпуклую глыбу: из неё есть только один выход, наружу
+			var lump := StaticBody3D.new()
+			lump.collision_layer = Hull.ROCK
+			var whole := CollisionShape3D.new()
+			whole.shape = far.create_convex_shape(true, true)
+			lump.add_child(whole)
+			b.add_child(lump)
 			b.transform = Transform3D(Basis(Vector3.UP, s[2]), s[0])
 
 
@@ -296,23 +303,22 @@ func _plants() -> void:
 				add_child(node)
 				beds.append(node)
 			_pair(beds[0], beds[1], beds[2] if beds.size() > 2 else null, how[i][1] + how[i][0] * 0.5, how[i][2])
-		if i >= 4:
-			_trunks(buffer, 0.17 if i == 4 else 0.19)
+	_trunks()
 
 
-## Стволы твёрдые, но камера их не боится: они тонкие, и сквозь них не страшно пролететь.
-func _trunks(buffer: PackedFloat32Array, r: float) -> void:
+## Стволы твёрдые и гнутся так же, как нарисованы. Камера их не боится: они тонкие, и сквозь них не страшно пролететь.
+func _trunks() -> void:
 	var body := StaticBody3D.new()
-	body.collision_layer = 8
-	for k in range(0, buffer.size(), 16):
-		var at := Vector3(buffer[k + 3], buffer[k + 7], buffer[k + 11])
-		if at.length() > 62.0:
-			continue
-		var c := CylinderShape3D.new()
-		c.radius = r * buffer[k + 13]
-		c.height = 2.4
+	body.collision_layer = Hull.TREE
+	var t := Land.trunks()
+	for k in range(0, t.size(), 7):
+		var a := Vector3(t[k], t[k + 1], t[k + 2])
+		var b := Vector3(t[k + 3], t[k + 4], t[k + 5])
+		var c := CapsuleShape3D.new()
+		c.radius = t[k + 6]
+		c.height = a.distance_to(b) + c.radius * 2.0
 		var s := CollisionShape3D.new()
 		s.shape = c
-		s.position = at + Vector3(0, 1.0, 0)
+		s.transform = Transform3D(Basis(Quaternion(Vector3.UP, (b - a).normalized())), (a + b) * 0.5)
 		body.add_child(s)
 	add_child(body)
