@@ -6,6 +6,8 @@ uniform vec3 stone : source_color = vec3(0.27, 0.29, 0.32);
 uniform vec3 pale : source_color = vec3(0.60, 0.59, 0.56);
 uniform vec3 moss : source_color = vec3(0.16, 0.27, 0.07);
 uniform vec3 lichen : source_color = vec3(0.72, 0.60, 0.26);
+// во сколько раз мельче рисунок: для камня у самой камеры
+uniform float fine = 1.0;
 varying vec3 world;
 varying vec3 wn;
 
@@ -15,7 +17,7 @@ void vertex() {
 }
 
 void fragment() {
-	vec3 p = world;
+	vec3 p = world * fine;
 	vec3 n = normalize(wn);
 	vec4 a = dnoise(p * 1.9), b = dnoise(p * 6.3 + a.xyz * 0.25), c1 = dnoise(p * 21.0), d = dnoise(p * 74.0);
 	float beds = vnoise(vec3(p.x * 0.8, p.y * 10.0 + a.w * 3.0, p.z * 0.8));
@@ -33,8 +35,9 @@ void fragment() {
 	c = mix(c, mix(lichen, vec3(0.78, 0.80, 0.72), step(0.5, vnoise(p * 1.3))) * (0.7 + 0.5 * d.w), spots * 0.65);
 	float green = smoothstep(0.25, 0.75, m.y + (fbm(p * 3.0) - 0.5) * 1.3) * smoothstep(0.42, 0.60, fbm(p * 1.1 + 4.0));
 	c = mix(c, moss * (0.55 + 1.0 * c1.w), green * 0.88);
-	float wet = smoothstep(0.24, 0.05, p.y - water + (b.w - 0.5) * 0.14);
+	float wet = smoothstep(0.24, 0.05, world.y - water + (b.w - 0.5) * 0.14);
 	c *= mix(1.0, 0.42, wet);
+	c *= COLOR.rgb; // у обычных камней белый
 	ALBEDO = c;
 	NORMAL = normalize((VIEW_MATRIX * vec4(m, 0.0)).xyz);
 	ROUGHNESS = mix(mix(0.74, 0.96, green), 0.22, wet);

@@ -45,8 +45,10 @@ func _ready() -> void:
 		_hands()
 	elif "run" in args:
 		_run()
-	elif "looks" in args:
-		var n: Node = load("res://dev/looks.gd").new()
+	elif "reach" in args:
+		_reach()
+	elif "round" in args or "wall" in args or "looks" in args:
+		var n: Node = load("res://dev/%s.gd" % ("round" if "round" in args else "wall" if "wall" in args else "looks")).new()
 		n.main = main
 		n.args = args
 		add_child(n)
@@ -418,6 +420,40 @@ func _shots() -> void:
 			await frames(int(args.get("frames", "14")))
 			await save("%s/%s_%s.png" % [args.shots, who, view])
 		c.set_process(true)
+	get_tree().quit()
+
+
+## Сколько вести мышь от детали на лотке до её обычного места на звере, в точках экрана 1600 на 900.
+func _reach() -> void:
+	get_tree().root.size = Vector2i(1600, 900)
+	main.shore.visible = false
+	var sum := 0.0
+	var count := 0
+	for who in 3:
+		b.preset(who)
+		await settle(main.mine)
+		ed.look_whole()
+		for d in 9:
+			tray.drawer = -1
+			tray.open(d)
+			main.camera.snap()
+			await frames(3)
+			var last := b.nodes().size() - 1
+			var c: float = {0: 0.3, 1: 0.0, 2: 0.6, 3: 0.6, 4: last * 0.55, 5: last * 0.35, 7: last * 0.45, 8: last - 0.5}.get(d, 0.0)
+			var to := on_body(c, {2: 0.8, 3: 0.9, 4: -0.4, 5: -0.3, 7: 1.0}.get(d, 0.0), 0.8)
+			if d == 6:
+				for i in b.parts():
+					var j: PackedVector3Array = b.handles(i, false).joints
+					if j: to = ed.screen(j[3])
+			var far := 0.0
+			var n := 0
+			for t: Control in tray._row.get_children():
+				far += t.get_global_rect().get_center().distance_to(to)
+				n += 1
+			sum += far
+			count += n
+			print("кадр зверь %d %-18s до места %4.0f точек, место на %s" % [who, Tray.NAMES[d], far / n, Vector2i(to)])
+	print("ИТОГ: в среднем %.0f точек" % (sum / count))
 	get_tree().quit()
 
 

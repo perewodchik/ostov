@@ -589,6 +589,22 @@ impl Sculptor {
         if lo.x > hi.x { Aabb::default() } else { Aabb::from_position_end(out(lo), out(hi)) }
     }
 
+    /// Докуда части тянутся в сторону `way`, в осях зверя: чтобы поставить деталь на полку, а не повесить над ней.
+    #[func]
+    fn reach_to(&self, way: Vector3) -> f32 {
+        let Some(l) = &self.layers[0] else { return 0.0 };
+        let d = inn(way);
+        let eyes = self.now.shape.eyes().iter().map(|e| e.c.dot(d) + e.r).fold(f32::MIN, f32::max);
+        [&l.skin, &l.hard].into_iter().flat_map(|n| n.index.iter().map(|i| *i as usize).filter(|i| n.whose[*i].tag > 0).map(|i| n.pos[i].dot(d))).fold(eyes, f32::max)
+    }
+
+    /// Треугольников в самих деталях: кожа и твёрдое. По ним видно, сколько стоят живые полки.
+    #[func]
+    fn part_weight(&self) -> i64 {
+        let Some(l) = &self.layers[0] else { return 0 };
+        [&l.skin, &l.hard].into_iter().map(|n| n.index.chunks(3).filter(|t| n.whose[t[0] as usize].tag > 0).count() as i64).sum()
+    }
+
     #[func]
     fn parts(&self) -> i64 {
         self.studio.genome().pieces.len() as i64

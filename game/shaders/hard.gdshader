@@ -5,6 +5,8 @@ render_mode cull_disabled, specular_schlick_ggx;
 uniform vec3 accent : source_color = vec3(0.9, 0.4, 0.1);
 uniform vec3 mark : source_color = vec3(0.05, 0.05, 0.1);
 uniform vec3 belly : source_color = vec3(0.9, 0.85, 0.8);
+// 1: деталь на полке, рог светлый, чтобы читался на тёмном
+uniform float light = 0.0;
 varying vec3 at;
 varying flat float owner;
 varying flat float seed;
@@ -23,7 +25,7 @@ void fragment() {
 	if (kind < 0.5) {
 		// рог, коготь, копыто: слоями, к кончику темнее и глаже
 		float rings = sin(t * 95.0 + n1 * 2.5) * 0.5 + 0.5;
-		c = mix(vec3(0.42, 0.36, 0.31), vec3(0.045, 0.040, 0.045), smoothstep(0.05, 0.75, t)) * (0.72 + 0.35 * n1 + 0.16 * rings * (1.0 - t));
+		c = mix(mix(vec3(0.42, 0.36, 0.31), vec3(0.80, 0.70, 0.55), light), mix(vec3(0.045, 0.040, 0.045), vec3(0.42, 0.34, 0.27), light), smoothstep(0.05, 0.75, t)) * (0.72 + 0.35 * n1 + 0.16 * rings * (1.0 - t));
 		rough = mix(0.58, 0.24, t);
 	} else if (kind > 1.4 && kind < 1.6) {
 		c = vec3(0.60, 0.20, 0.22) * (0.8 + 0.3 * n1);
