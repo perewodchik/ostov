@@ -1,5 +1,5 @@
 extends SceneTree
-# Снимает картинки лотка: godot --path game -s res://dev/bake.gd -- [only=1,2] [out=папка]
+# Снимает картинки лотка: godot --path game -s res://dev/bake.gd -- [only=1,2] [out=папка] [colors=0]
 # Каждая часть это та же сетка и те же шейдеры, что в игре, только вырезанная с кусочком кожи.
 
 const SIZE := 288
@@ -55,6 +55,11 @@ func _run(args: Dictionary) -> void:
 		which = Array(args.only.split(",")).map(func(s: String) -> int: return int(s))
 	for look: int in which:
 		view.body.sample(look)
+		if "colors" in args:
+			# в красках готового зверя
+			var like := Sculptor.new()
+			like.preset(int(args.colors))
+			for w: String in ["back", "belly", "accent", "mark"]: view.body.dye(w, 0, like.hide()[w])
 		while not view.body.settled():
 			await process_frame
 		view._blink_in = 100.0
@@ -76,6 +81,8 @@ func _run(args: Dictionary) -> void:
 			var side := way.normalized().cross(Vector3.UP).normalized()
 			var up := side.cross(way.normalized())
 			r = maxf(r, maxf(absf(q.dot(side)), absf(q.dot(up))))
+		if look == 14:
+			r *= 1.3 # у хобота ещё и кусок лба
 		if g == 6:
 			# стопа и кисть крупно, без всей ноги
 			var j: PackedVector3Array = h.joints

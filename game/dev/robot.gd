@@ -45,6 +45,11 @@ func _ready() -> void:
 		_hands()
 	elif "run" in args:
 		_run()
+	elif "looks" in args:
+		var n: Node = load("res://dev/looks.gd").new()
+		n.main = main
+		n.args = args
+		add_child(n)
 
 
 func frames(n: int) -> void:
