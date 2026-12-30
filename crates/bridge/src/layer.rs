@@ -297,7 +297,8 @@ impl Layer {
         let parts = only.is_some();
         // рамки всегда с одной и той же грубой формы: у одинаковых тел они совпадут точно
         let plain = Creature::new(g, SHAPE);
-        let rest = Rest { kilos: if parts { 0.0 } else { m.volume() * 1000.0 }, ..Rest::new(g, &plain) };
+        let (kilos, heart) = if parts { (0.0, Vec3::ZERO) } else { m.weigh(&c) };
+        let rest = Rest { kilos, heart, ..Rest::new(g, &plain) };
         let mut ready = vec![];
         if parts {
             // часть строится отдельно и ни за что вокруг не держится: только за свои кости

@@ -254,8 +254,8 @@ impl Sculptor {
         if self.dirty.is_empty() {
             self.layers[1] = None;
         }
-        let kilos = self.layers[0].as_ref().map_or(0.0, |b| b.rest.kilos);
-        self.walker.adopt(Rest { kilos, ..Rest::new(g, &self.now.shape) });
+        let (kilos, heart) = self.layers[0].as_ref().map_or((0.0, Vec3::ZERO), |b| (b.rest.kilos, b.rest.heart));
+        self.walker.adopt(Rest { kilos, heart, ..Rest::new(g, &self.now.shape) });
         let (now, dirty) = (&self.now, &self.dirty);
         let apart = self.layers[1].as_ref().map_or(&[][..], |l| &l.tags);
         self.holds[0] = self.layers[0].as_ref().map_or(vec![], |l| now.shape.fit(&now.frames, &l.frames, true, &|t| dirty.contains(&t) && apart.contains(&t)));
@@ -1267,6 +1267,20 @@ impl Sculptor {
     fn paces(&self) -> Vector4 {
         let (a, b, c) = self.walker.speeds();
         Vector4::new(a, b, c, self.walker.leap())
+    }
+
+    /// Разгон и поворотливость против обычного зверя.
+    #[func]
+    fn nimble(&self) -> Vector2 {
+        let (a, b) = self.walker.nimble();
+        Vector2::new(a, b)
+    }
+
+    /// Как стоит под своим весом: сдвиг стоп, наклон, крен, насколько лежит.
+    #[func]
+    fn stance(&self) -> Vector4 {
+        let s = self.walker.stance;
+        Vector4::new(s.under, s.tip, s.list, s.fall)
     }
 
     /// Полуширина тела, высота бедра и высота спины.
