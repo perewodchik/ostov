@@ -7,6 +7,8 @@ const PRINTS := 110
 const KEEP := 45.0 # секунд след виден целиком
 
 var water: ShaderMaterial
+## Сколько брызг и пыли бросать: на простой картинке меньше.
+var plenty := 1.0
 var _prints: Array[Decal] = []
 var _born := PackedFloat32Array()
 var _next := 0
@@ -32,6 +34,7 @@ static func _swarm(n: int, life: float, look: String) -> MultiMeshInstance3D:
 	var s := ShaderMaterial.new()
 	s.shader = load("res://shaders/%s.gdshader" % look)
 	s.set_shader_parameter("life", life)
+	s.render_priority = 3 if look == "drop" else 2 # после воды: иначе она закрашивает всё, что над ней летит
 	q.material = s
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -112,7 +115,7 @@ func hit(at: Vector3, way: Vector3, power: float, sort: int) -> void:
 
 func _cloud(at: Vector3, r: float, force: float, way: Vector3, sand: float) -> void:
 	var c := Color(0.60, 0.50, 0.37, 0.55 * sand + 0.05)
-	for i in int((3 + 9 * force) * sand):
+	for i in int((3 + 9 * force) * sand * plenty):
 		var out := Vector3.RIGHT.rotated(Vector3.UP, randf() * TAU)
 		_throw(_dust, at + out * r + Vector3(0, 0.04, 0), out * randf_range(0.6, 1.8) * force + way * 0.15 + Vector3.UP * randf_range(0.1, 0.7) * force, r * randf_range(0.9, 1.7), c)
 
@@ -126,15 +129,15 @@ func _ring_at(at: Vector3, much: float) -> void:
 func _burst(at: Vector3, r: float, force: float, way: Vector3, much: float) -> void:
 	var up := sqrt(force)
 	r = clampf(r, 0.05, 0.22)
-	for i in int((2.0 + 12.0 * force) * much):
+	for i in int((2.0 + 12.0 * force) * much * plenty):
 		var a := randf() * TAU
 		var out := Vector3(cos(a), 0, sin(a)) * randf_range(0.3, 1.5) * force
-		_throw(_sheet, at + out * r * 0.7 + Vector3(0, 0.04, 0), out + way * randf_range(0.5, 1.2) + Vector3.UP * randf_range(1.0, 3.6) * up, (0.05 + r * 0.55) * randf_range(0.6, 1.5) * (0.5 + 0.8 * force), Color(1, 1, 1, randf_range(0.5, 1.0) * smoothstep(0.1, 0.5, force)))
-	for i in int((10 + 85 * force) * much):
+		_throw(_sheet, at + out * r * 0.7 + Vector3(0, 0.04, 0), out + way * randf_range(0.5, 1.2) + Vector3.UP * randf_range(1.0, 3.6) * up, (0.05 + r * 0.55) * randf_range(0.6, 1.5) * (0.5 + 0.8 * force), Color(1, 1, 1, randf_range(0.35, 0.8) * smoothstep(0.1, 0.5, force)))
+	for i in int((10 + 85 * force) * much * plenty):
 		var a := randf() * TAU
 		# капель мелких много, крупных единицы
 		var out := Vector3(cos(a), 0, sin(a)) * randf_range(0.3, 2.1) * force
-		_throw(_spray, at + out * r * 0.6, out + way * randf_range(0.3, 1.4) + Vector3.UP * randf_range(0.8, 4.6) * up, lerpf(0.0045, 0.019, pow(randf(), 3.5)) * (0.8 + 0.5 * force), Color(0.92, 0.97, 1.0, randf_range(0.5, 1.0)))
+		_throw(_spray, at + out * r * 0.6, out + way * randf_range(0.3, 1.4) + Vector3.UP * randf_range(0.8, 4.6) * up, lerpf(0.0055, 0.024, pow(randf(), 3.0)) * (0.8 + 0.5 * force), Color(0.92, 0.97, 1.0, randf_range(0.5, 1.0)))
 
 
 func _print(at: Vector3, yaw: float, r: float, kind: int, sand: float) -> void:

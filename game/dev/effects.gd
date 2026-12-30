@@ -2,6 +2,7 @@ extends Node
 # Эффекты по одному, каждый на своём месте: tools/robot.sh effects=папка [only=splash,prints] [who=p0] [tag=a] [grade=2]
 # Полёт и бег считаются без рисования, рисуются только последние кадры.
 #   off=shafts,motes,grade выключает эффект: так снимаются кадры «без него»
+#   price=1 меряет, сколько времени кадра занимает каждый эффект. Без видеокарты верны только доли
 #   strip=6 every=2 снимает подряд несколько кадров
 
 # имя: [откуда бежит x z, куда, как (вперёд, рывок), сколько секунд, прыжок за сколько до конца, камера: откуда смотрит, наклон, даль]
@@ -40,6 +41,9 @@ func _ready() -> void:
 	for what: String in args.get("off", "").split(",", false): _off(what)
 	main.go(true)
 	main.hud.visible = false
+	if "price" in args:
+		await _price(w, c)
+		return
 	for name_: String in args.get("only", ",".join(SCENES.keys())).split(","):
 		var s: Array = SCENES[name_]
 		RenderingServer.render_loop_enabled = false
@@ -83,3 +87,43 @@ func _off(what: String) -> void:
 		"grade": s._env.adjustment_enabled = false
 		"traces": s.traces.visible = false
 		"fog": s._env.volumetric_fog_enabled = false
+
+
+func _price(w: Walk, c: Orbit) -> void:
+	get_viewport().use_taa = false
+	for name_: String in args.get("only", "sun,splash").split(","):
+		var s: Array = SCENES[name_]
+		var at: Vector2 = s[0]
+		RenderingServer.render_loop_enabled = false
+		w.start(Vector3(at.x, maxf(Land.height(at.x, at.y), Land.water() - 0.4), at.y), s[1])
+		c.start_chase(main.mine.body.frame(), s[1])
+		for i in int(s[3] * 30.0):
+			c._idle = -99.0; c.yaw = s[5]; c.pitch = s[6]; c.dist = s[7]
+			if i == 0: c.snap()
+			w.puppet = Vector4(sin(c.yaw + PI - s[1]), cos(c.yaw + PI - s[1]), s[2], 0)
+			await get_tree().process_frame
+		# дальше всё замирает: меняется только то, что рисуем
+		get_tree().paused = true
+		process_mode = Node.PROCESS_MODE_ALWAYS
+		RenderingServer.render_loop_enabled = true
+		var full := await _time()
+		var line := "кадр %-7s весь %.0f мс" % [name_, full]
+		for what: String in ["shafts", "motes", "traces", "grade", "fog"]:
+			_off(what)
+			line += ", %s %.1f%%" % [what, (1.0 - await _time() / full) * 100.0]
+			main.shore.grade(2)
+			main.shore.traces.visible = true
+			main.shore._env.adjustment_enabled = true
+		print(line)
+		get_tree().paused = false
+	get_tree().quit()
+
+
+func _time() -> float:
+	var all := PackedFloat32Array()
+	for i in 6:
+		await RenderingServer.frame_post_draw
+		var t := Time.get_ticks_usec()
+		await RenderingServer.frame_post_draw
+		if i: all.append((Time.get_ticks_usec() - t) / 1000.0)
+	return Meter.middle(all)

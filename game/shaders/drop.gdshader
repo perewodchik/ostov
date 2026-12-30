@@ -26,6 +26,6 @@ void fragment() {
 	float r = length(q);
 	float shine = smoothstep(0.55, 0.0, length(q - vec2(-0.25, -0.35)));
 	// по краю капля тёмная, в середине прозрачная, и одна яркая точка от солнца
-	ALBEDO = mix(vec3(0.42, 0.56, 0.60), vec3(1.9, 1.8, 1.6), shine);
-	ALPHA = smoothstep(1.0, 0.70, r) * COLOR.a * smoothstep(1.0, 0.75, age) * mix(0.22 + 0.38 * smoothstep(0.3, 0.95, r), 1.0, shine);
+	ALBEDO = mix(vec3(0.62, 0.74, 0.77), vec3(1.9, 1.8, 1.65), shine);
+	ALPHA = smoothstep(1.0, 0.70, r) * COLOR.a * smoothstep(1.0, 0.75, age) * mix(0.40 + 0.30 * smoothstep(0.3, 0.95, r), 1.0, shine);
 }

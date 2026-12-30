@@ -28,12 +28,12 @@ void vertex() {
 
 void fragment() {
 	vec2 q = UV * 2.0 - 1.0;
-	float n = fbm(vec3(q * vec2(5.5, 2.4) + seed * 19.0, seed * 7.0 + age * 1.1));
+	float n = fbm(vec3(q * vec2(7.0, 3.2) + seed * 19.0, seed * 7.0 + age * 1.1));
 	// к концу жизни вода рвётся в клочья: порог растёт
-	float a = smoothstep(1.0, 0.1, length(q)) * smoothstep(0.38 + 0.26 * age, 0.72 + 0.20 * age, n);
+	float a = smoothstep(1.0, 0.35, length(q)) * smoothstep(0.36 + 0.28 * age, 0.70 + 0.22 * age, n);
 	vec4 f = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, texture(depth, SCREEN_UV).r, 1.0);
 	a *= smoothstep(0.0, 0.08, VERTEX.z - f.z / f.w);
-	ALBEDO = vec3(0.58, 0.68, 0.74);
+	ALBEDO = vec3(0.70, 0.78, 0.82);
 	BACKLIGHT = vec3(0.30, 0.36, 0.38);
 	ALPHA = a * COLOR.a * smoothstep(0.0, 0.08, age) * (1.0 - age);
 }
