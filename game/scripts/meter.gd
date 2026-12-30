@@ -142,7 +142,8 @@ func report() -> String:
 	var size := get_viewport().get_visible_rect().size
 	if get_viewport() is Window:
 		size = (get_viewport() as Window).size
-	return "%s, %dx%d\n%s\n%d кадров/с, обычный кадр %.1f мс, самый долгий %.1f мс\nвидеокарта %.1f мс, процессор %.1f мс\nтреугольников %.1f млн и в тенях %.1f млн, вызовов %d и %d" % [
-		RenderingServer.get_video_adapter_name(), size.x, size.y, title(), Engine.get_frames_per_second(), middle(_all), _worst_shown,
+	var plain := "" if RenderingServer.get_current_rendering_method() == "forward_plus" else ", ЗАПАСНОЙ РЕЖИМ БЕЗ VULKAN"
+	return "%s, %dx%d%s\n%s\n%d кадров/с, обычный кадр %.1f мс, самый долгий %.1f мс\nвидеокарта %.1f мс, процессор %.1f мс\nтреугольников %.1f млн и в тенях %.1f млн, вызовов %d и %d" % [
+		RenderingServer.get_video_adapter_name(), size.x, size.y, plain, title(), Engine.get_frames_per_second(), middle(_all), _worst_shown,
 		middle(_gpu), RenderingServer.viewport_get_measured_render_time_cpu(rid) + RenderingServer.get_frame_setup_time_cpu(),
 		tri.call(0), tri.call(1), calls.call(0), calls.call(1)]

@@ -11,10 +11,14 @@ var views := {} # камень -> CreatureView
 var mine: CreatureView
 var walk := Walk.new()
 var meter := Meter.new()
+var strikes := Strikes.new()
 var far := {} # камень -> FarWalk
+var sounds := Sounds.new()
 
 
 func _ready() -> void:
+	sounds.main = self
+	add_child(sounds)
 	add_child(shore)
 	add_child(camera)
 	add_child(net)
@@ -28,7 +32,14 @@ func _ready() -> void:
 	hud.editor.camera = camera
 	walk.view = mine
 	walk.camera = camera
+	walk.others = func() -> Array[Hull]:
+		var all: Array[Hull] = []
+		for f: FarWalk in far.values():
+			all.append(f.hull)
+		return all
 	add_child(walk)
+	strikes.main = self
+	add_child(strikes)
 	hud.walk_wanted.connect(go)
 	meter.still = not OS.get_cmdline_user_args().is_empty()
 	meter.picked.connect(func(level: int) -> void:
@@ -47,13 +58,19 @@ func _ready() -> void:
 			if slot not in far:
 				far[slot] = FarWalk.new()
 				far[slot].view = views[slot]
+				far[slot].due.connect(strikes.far_event)
 				add_child(far[slot])
 			far[slot].take(m))
+	net.strike_came.connect(func(slot: int, m: Dictionary) -> void:
+		if slot in far:
+			m.who = slot
+			far[slot].later(m))
 	net.player_gone.connect(func(slot: int) -> void:
 		if views.get(slot) and views[slot] != mine:
 			_forget(slot))
 	_take_place(0)
 	camera.snap()
+	_kick_up()
 	if "--" in OS.get_cmdline_args() or OS.get_cmdline_user_args():
 		var robot: Node = load("res://dev/robot.gd").new() if ResourceLoader.exists("res://dev/robot.gd") else null
 		if robot:
@@ -61,11 +78,24 @@ func _ready() -> void:
 			add_child(robot)
 
 
+## Пыль и вода от ударов и столкновений. Брызги от удара по воде рисуются здесь, остальное добавляет сам удар.
+func _kick_up() -> void:
+	walk.bumped.connect(func(at: Vector3, speed: float, what: int) -> void:
+		if what == 0:
+			shore.traces.hit(at, Vector3.ZERO, clampf(speed / 9.0, 0.0, 1.0), 2))
+	strikes.landed.connect(func(_who: CreatureView, at: Vector3, way: Vector3, power: float, what: int) -> void:
+		# пыль от камня и песка удар поднимает сам, здесь только вода
+		if what == Strikes.WATER:
+			shore.traces.hit(at, way, power, 1))
+
+
 func _view(slot: int) -> CreatureView:
 	var v := CreatureView.new()
 	v.home = Shore.place(slot)
 	v.at_home()
 	v.stepped.connect(shore.traces.step)
+	v.lifted.connect(shore.traces.lift)
+	v.fell.connect(shore.traces.fall)
 	add_child(v)
 	views[slot] = v
 	return v
@@ -139,6 +169,8 @@ func _input(e: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif walk.on and e is InputEventMouseMotion:
 		camera.turn(e.relative)
+	elif walk.on and e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
+		strikes.press(e.pressed)
 	elif walk.on and e is InputEventMouseButton and e.pressed and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		camera.dist = clampf(camera.dist * (0.9 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 1.11), 1.6, 12.0)
 

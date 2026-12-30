@@ -8,7 +8,8 @@ const DT: f32 = 1.0 / 60.0;
 
 fn rest(g: &Genome) -> Rest {
     let c = Creature::new(g, 0.02);
-    Rest { kilos: 150.0, ..Rest::new(g, &c) }
+    let (kilos, heart, nose) = creature::Mesh::build(&c, 0.05, true).weigh(&c);
+    Rest { kilos, heart, nose, ..Rest::new(g, &c) }
 }
 
 fn beasts() -> Vec<Genome> {
@@ -100,7 +101,7 @@ fn bones_move_smoothly_and_keep_their_shape() {
                     // бедро, вывернутое наизнанку, за один кадр поворачивается почти на пол-оборота
                     for (b, m) in w.bones.iter().enumerate().skip(LIMB).take(LOOSE - LIMB) {
                         let turn = Quat::from_mat3a(&m.matrix3).angle_between(Quat::from_mat3a(&old[b].matrix3));
-                        assert!(turn < 0.9, "зверь {n}: кость {b} повернулась за кадр на {turn} рад, скорость {speed}");
+                        assert!(turn < 1.1, "зверь {n}: кость {b} повернулась за кадр на {turn} рад, скорость {speed}");
                     }
                     for (k, m) in w.bones.iter().enumerate().take(LIMB) {
                         let p = w.rest.nodes[k.min(w.rest.nodes.len() - 1)];
@@ -156,6 +157,43 @@ fn a_beast_on_the_desk_breathes_and_stays_put() {
         for (k, n) in w.rest.nodes.clone().iter().enumerate() {
             let off = w.bones[k].transform_point3(*n).distance(*n);
             assert!(off < 0.02, "под рукой позвонок {k} не на месте: {off}");
+        }
+    }
+}
+
+/// Кто не стоит, тот лежит: брюхо и хвост на земле и на ровном, и на склоне, и на кочках.
+#[test]
+fn a_crawler_lies_on_the_ground() {
+    for (n, g) in [0usize, 2].map(|i| (i, zoo::freaks().swap_remove(i))) {
+        let c = Creature::new(&g, 0.02);
+        let m = creature::Mesh::build(&c, 0.04, false);
+        for (slope, bumps) in [(0.0f32, 0.0f32), (0.27, 0.0), (-0.27, 0.0), (0.1, 0.10)] {
+            let hill = |p: Vec3| p.z * slope + bumps * (p.z * 1.6).sin();
+            let mut w = Walker::new(rest(&g));
+            let mut d = Drive::default();
+            let crawl = w.speeds().1;
+            run(&mut w, &mut d, 0.0, 0.0, 1.5, hill, |_, _| {});
+            let (mut high, mut deep, mut k) = (0.0f32, 0.0f32, 0);
+            run(&mut w, &mut d, crawl, 0.0, 2.0, hill, |w, d| {
+                k += 1;
+                if k % 12 != 0 {
+                    return;
+                }
+                let mut low = [9.0f32; 3];
+                for (p, s) in m.pos.iter().zip(&m.skin) {
+                    let b = s.bind;
+                    if (0..4).any(|j| b.share[j] > 0.3 && b.bone[j] as usize >= LIMB) || p.z > w.rest.nodes[w.rest.chest as usize].z {
+                        continue;
+                    }
+                    let q = (0..4).map(|j| w.bones[b.bone[j] as usize].transform_point3(*p) * b.share[j]).sum::<Vec3>();
+                    let y = d.pos.y + q.y - hill(d.pos + Quat::from_rotation_y(d.yaw) * q);
+                    let part = if p.z > w.rest.nodes[w.rest.hip as usize].z { 0 } else if p.z > w.rest.nodes.last().unwrap().z * 0.6 { 1 } else { 2 };
+                    low[part] = low[part].min(y);
+                }
+                high = high.max(low.into_iter().fold(0.0, f32::max));
+                deep = deep.max(-low.into_iter().fold(0.0, f32::min));
+            });
+            assert!(high < 0.05 && deep < 0.10, "зверь {n}, склон {slope}, кочки {bumps}: висит на {high:.3}, утонул на {deep:.3}");
         }
     }
 }

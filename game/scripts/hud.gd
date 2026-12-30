@@ -19,7 +19,7 @@ var _undo: RoundButton
 var _redo: RoundButton
 var _tip := Look.hand("", 21)
 var _sheet := [] # всё, что нужно только за лепкой
-var _keys := Look.hand("WASD бежать     Shift рывок     Ctrl шагом     Пробел прыжок     Tab обратно к лепке", 24, Look.PAPER)
+var _keys := Look.hand("WASD бежать     Левая кнопка мыши: удар     Shift рывок     Ctrl шагом     Пробел прыжок     Tab обратно к лепке", 24, Look.PAPER)
 var _keys_left := 0.0
 var _message := ""
 var _address := ""
@@ -106,6 +106,7 @@ func _ready() -> void:
 	var more := VBoxContainer.new()
 	_quality = Look.press("", func() -> void: quality_wanted.emit())
 	more.add_child(_quality)
+	more.add_child(SoundPanel.new())
 	_gear_card.add_child(more)
 
 	# карточка выбранной части

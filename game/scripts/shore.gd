@@ -11,6 +11,8 @@ var _shafts := MeshInstance3D.new()
 ## Подробное вблизи и простое вдали: [узел вблизи, узел вдали, узел для тени, граница, докуда тень].
 var _pairs: Array[Array] = []
 var _level := 2
+var _green: Array[ShaderMaterial] = []
+var _knocks: Array[Vector4] = []
 
 
 static func place(slot: int) -> Vector3:
@@ -120,6 +122,7 @@ func _air() -> void:
 	var q := QuadMesh.new()
 	q.material = _material("motes")
 	q.material.set_shader_parameter("sun", to_sun)
+	q.material.render_priority = 4
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.mesh = q
@@ -151,6 +154,7 @@ func grade(level: int) -> void:
 	_env.volumetric_fog_enabled = level >= 1
 	_shafts.visible = level >= 1
 	_motes.visible = level >= 1
+	traces.plenty = [0.35, 0.7, 1.0][level]
 	_sun.light_angular_distance = 0.55 if level == 2 else 0.0
 	_sun.directional_shadow_max_distance = [28.0, 42.0, 60.0][level]
 	RenderingServer.directional_shadow_atlas_set_size([2048, 4096, 4096][level], true)
@@ -196,6 +200,26 @@ func _water() -> void:
 	traces.water = s.material_override
 	s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(s)
+
+
+## Растения рядом с местом удара качнулись.
+func shake(at: Vector3, force: float) -> void:
+	_knocks.push_front(Vector4(at.x, at.z, 0.0, force))
+	if _knocks.size() > 4:
+		_knocks.pop_back()
+
+
+func _process(dt: float) -> void:
+	if _knocks.is_empty():
+		return
+	for i in _knocks.size():
+		_knocks[i].z += dt
+	_knocks = _knocks.filter(func(k: Vector4) -> bool: return k.z < 2.6)
+	var all := PackedVector4Array(_knocks)
+	all.resize(4)
+	for m in _green:
+		m.set_shader_parameter("knocks", _knocks.size())
+		m.set_shader_parameter("knock", all)
 
 
 func _solid(arrays: Array, material: Material) -> Node3D:
@@ -256,6 +280,13 @@ func _stones() -> void:
 		else:
 			var far := _mesh(Land.rock(key, size, 22))
 			b = _stone(_mesh(Land.rock(key, size, 60)), far, far.create_trimesh_shape(), m, 5.0 + size.x * 2.5)
+			# лапы стоят на настоящей поверхности, а бок и лоб упираются в выпуклую глыбу: из неё есть только один выход, наружу
+			var lump := StaticBody3D.new()
+			lump.collision_layer = Hull.ROCK
+			var whole := CollisionShape3D.new()
+			whole.shape = far.create_convex_shape(true, true)
+			lump.add_child(whole)
+			b.add_child(lump)
 			b.transform = Transform3D(Basis(Vector3.UP, s[2]), s[0])
 
 
@@ -267,8 +298,9 @@ func _plants() -> void:
 		var near := _mesh(Land.plant_mesh(i, false))
 		var far := _mesh(Land.plant_mesh(i, true))
 		var m := _material("plant")
+		_green.append(m)
 		if i == 1:
-			m.set_shader_parameter("light", Color(0.50, 0.58, 0.22))
+			m.set_shader_parameter("light", Color(0.41, 0.48, 0.20))
 		elif i >= 3:
 			m.set_shader_parameter("dark", Color(0.022, 0.066, 0.024))
 			m.set_shader_parameter("light", Color(0.25, 0.37, 0.095))
@@ -296,23 +328,22 @@ func _plants() -> void:
 				add_child(node)
 				beds.append(node)
 			_pair(beds[0], beds[1], beds[2] if beds.size() > 2 else null, how[i][1] + how[i][0] * 0.5, how[i][2])
-		if i >= 4:
-			_trunks(buffer, 0.17 if i == 4 else 0.19)
+	_trunks()
 
 
-## Стволы твёрдые, но камера их не боится: они тонкие, и сквозь них не страшно пролететь.
-func _trunks(buffer: PackedFloat32Array, r: float) -> void:
+## Стволы твёрдые и гнутся так же, как нарисованы. Камера их не боится: они тонкие, и сквозь них не страшно пролететь.
+func _trunks() -> void:
 	var body := StaticBody3D.new()
-	body.collision_layer = 8
-	for k in range(0, buffer.size(), 16):
-		var at := Vector3(buffer[k + 3], buffer[k + 7], buffer[k + 11])
-		if at.length() > 62.0:
-			continue
-		var c := CylinderShape3D.new()
-		c.radius = r * buffer[k + 13]
-		c.height = 2.4
+	body.collision_layer = Hull.TREE
+	var t := Land.trunks()
+	for k in range(0, t.size(), 7):
+		var a := Vector3(t[k], t[k + 1], t[k + 2])
+		var b := Vector3(t[k + 3], t[k + 4], t[k + 5])
+		var c := CapsuleShape3D.new()
+		c.radius = t[k + 6]
+		c.height = a.distance_to(b) + c.radius * 2.0
 		var s := CollisionShape3D.new()
 		s.shape = c
-		s.position = at + Vector3(0, 1.0, 0)
+		s.transform = Transform3D(Basis(Quaternion(Vector3.UP, (b - a).normalized())), (a + b) * 0.5)
 		body.add_child(s)
 	add_child(body)

@@ -8,6 +8,9 @@ uniform vec3 bloom : source_color = vec3(0.86, 0.34, 0.52);
 uniform vec3 bark : source_color = vec3(0.20, 0.15, 0.12);
 uniform float sway = 0.06;
 uniform float stiff = 0.0;
+// удары рядом: место xz, сколько прошло и сила; без них считать нечего
+uniform int knocks = 0;
+uniform vec4 knock[4];
 varying vec3 tint;
 varying float leaf;
 varying vec3 at;
@@ -21,17 +24,26 @@ void vertex() {
 	float h = VERTEX.y;
 	at = VERTEX;
 	lean = NORMAL;
-	VERTEX.xz += (inverse(mat3(MODEL_MATRIX)) * vec3(0.8, 0.0, 0.5)).xz * gust * sway * h * mix(1.0, 0.25, stiff);
+	mat3 back = inverse(mat3(MODEL_MATRIX));
+	VERTEX.xz += (back * vec3(0.8, 0.0, 0.5)).xz * gust * sway * h * mix(1.0, 0.25, stiff);
+	for (int i = 0; i < knocks; i++) {
+		// отшатнулось от удара и качается, пока не успокоится: высокое реже и дольше, чем трава
+		vec2 off = root.xz - knock[i].xy;
+		float t0 = knock[i].z, slow = mix(1.0, 0.45, stiff);
+		float much = knock[i].w * exp(-t0 * 4.5 * slow) * sin(t0 * 26.0 * slow + 0.5) * smoothstep(1.5, 0.2, length(off));
+		vec3 go = vec3(off.x, 0.0, off.y) / max(length(off), 0.05);
+		VERTEX += (back * go) * much * mix(0.30 * min(h, 1.0), 0.030 * h * h * 0.5, stiff);
+	}
 	float patch_ = fbm(vec3(root.xz * 0.45, 3.0));
 	vec3 g = mix(dark, light, clamp(t * 0.85 + 0.12 + (patch_ - 0.5) * 0.5, 0.0, 1.0));
-	g = mix(g, dry * (0.6 + 0.5 * t), smoothstep(0.50, 0.75, patch_ * 0.7 + seed * 0.4) * 0.45 * t);
+	g = mix(g, dry * (0.6 + 0.5 * t), smoothstep(0.50, 0.75, patch_ * 0.7 + seed * 0.4) * 0.45 * t * (1.0 - 0.8 * stiff));
 	leaf = 1.0;
 	if (UV.y > 0.75) { g = mix(bloom, bloom * vec3(1.1, 1.5, 1.3), fract(seed * 5.0)) * (0.7 + 0.5 * t); }
 	else if (UV.y > 0.25) { g = bark * mix(1.25, 0.85, t); leaf = 0.0; }
 	else if (UV.y > 0.10) { g = mix(vec3(0.085, 0.055, 0.032), vec3(0.23, 0.165, 0.090), t); }
 	else if (stiff > 0.5) {
 		// у каждого дерева свой тон, у каждого листа тоже
-		g *= mix(vec3(0.80, 0.92, 0.90), vec3(1.25, 1.08, 0.62), fract(seed * 17.0));
+		g *= mix(vec3(0.80, 0.92, 0.90), vec3(1.16, 1.05, 0.74), fract(seed * 17.0));
 		VERTEX += vec3(sin(TIME * 2.3 + w.x * 3.1 + w.z), cos(TIME * 1.9 + w.z * 2.7), sin(TIME * 2.1 + w.y * 3.0)) * 0.012 * smoothstep(0.4, 1.0, t) * (0.5 + gust);
 	}
 	tint = g * (0.82 + 0.36 * fract(seed * 11.0));

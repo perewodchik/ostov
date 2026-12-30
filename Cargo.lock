@@ -19,6 +19,7 @@ dependencies = [
  "godot",
  "motion",
  "rayon",
+ "sound",
  "wire",
  "world",
 ]
@@ -359,6 +360,10 @@ dependencies = [
  "quote",
  "syn",
 ]
+
+[[package]]
+name = "sound"
+version = "0.1.0"
 
 [[package]]
 name = "spin"

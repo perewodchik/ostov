@@ -25,8 +25,8 @@ void fragment() {
 	// рваное облачко, а не ватный шарик: край съеден шумом, середина почти прозрачна
 	float n = fbm(vec3(q * 1.9 + seed * 17.0, seed * 9.0 + age * 1.4));
 	float a = smoothstep(0.95, 0.0, length(q * vec2(0.85, 1.15))) * smoothstep(0.30, 0.68, n + 0.12 * (1.0 - age));
-	vec4 f = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, texture(depth, SCREEN_UV).r, 1.0);
-	a *= smoothstep(0.0, 0.18, VERTEX.z - f.z / f.w);
+	vec3 f = seen(SCREEN_UV, texture(depth, SCREEN_UV).r, INV_PROJECTION_MATRIX);
+	a *= smoothstep(0.0, 0.18, VERTEX.z - f.z);
 	ALBEDO = COLOR.rgb;
 	ALPHA = a * COLOR.a * smoothstep(0.0, 0.12, age) * (1.0 - age) * (1.0 - age) * 0.75;
 }
