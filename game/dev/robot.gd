@@ -20,6 +20,10 @@ func _ready() -> void:
 	ed = main.hud.editor
 	tray = main.hud.tray
 	b = main.mine.body
+	if "count" in args:
+		# подбор качества: дорого, дёшево, не туда-сюда
+		for t: Array in [[2, 20.0, 0, 1], [1, 20.0, 4, 0], [0, 40.0, 6, 0], [1, 3.0, 4, 1], [0, 3.0, 4, 1], [1, 3.0, 0, 2], [2, 9.0, 0, 2]]:
+			print("верно   " if Meter.judge(t[0], t[1], t[2]) == t[3] else "НЕВЕРНО ", "качество ", t)
 	if "shots" in args:
 		_shots()
 	elif "make" in args:
@@ -47,8 +51,8 @@ func _ready() -> void:
 		_run()
 	elif "reach" in args:
 		_reach()
-	elif "round" in args or "wall" in args or "looks" in args:
-		var n: Node = load("res://dev/%s.gd" % ("round" if "round" in args else "wall" if "wall" in args else "looks")).new()
+	elif "cost" in args or "count" in args or "round" in args or "wall" in args or "looks" in args:
+		var n: Node = load("res://dev/%s.gd" % ("cost" if "cost" in args or "count" in args else "round" if "round" in args else "wall" if "wall" in args else "looks")).new()
 		n.main = main
 		n.args = args
 		add_child(n)

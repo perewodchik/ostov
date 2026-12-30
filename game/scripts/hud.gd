@@ -1,7 +1,7 @@
 class_name Hud
 extends CanvasLayer
 
-signal simple_changed(on: bool)
+signal quality_wanted
 signal walk_wanted(on: bool)
 
 var net: Net
@@ -12,7 +12,6 @@ var card := Card.new()
 
 var _fps := Look.hand("", 22)
 var _quality := Button.new()
-var _simple := false
 var _net_card: PanelContainer
 var _gear_card: PanelContainer
 var _net_box := VBoxContainer.new()
@@ -105,11 +104,7 @@ func _ready() -> void:
 	_net_card.add_child(box)
 	_gear_card = _paper(root, 220)
 	var more := VBoxContainer.new()
-	_quality = Look.press("", func() -> void:
-		_simple = not _simple
-		simple_changed.emit(_simple)
-		_name_quality())
-	_name_quality()
+	_quality = Look.press("", func() -> void: quality_wanted.emit())
 	more.add_child(_quality)
 	_gear_card.add_child(more)
 
@@ -249,8 +244,8 @@ func _hint() -> String:
 	return ""
 
 
-func _name_quality() -> void:
-	_quality.text = "Графика: простая" if _simple else "Графика: полная"
+func quality(title: String) -> void:
+	_quality.text = title
 
 
 func _say(why: String) -> void:

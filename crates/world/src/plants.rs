@@ -11,11 +11,14 @@ pub struct Leafy {
     /// x: 0 корень, 1 кончик; y: вид ткани: 0 зелень, 0,5 кора, 1 цветок.
     pub uv: Vec<[f32; 2]>,
     pub index: Vec<u32>,
+    /// Для дали и теней: листьев меньше, но они шире, так что пятно остаётся тем же.
+    pub rough: bool,
 }
 
 impl Leafy {
     /// Лист-лента: выходит под наклоном и клонится под своим весом.
     fn blade(&mut self, root: Vec3, dir: Vec3, side: Vec3, len: f32, wide: f32, droop: f32, steps: usize, kind: f32) {
+        let steps = if self.rough { steps.div_ceil(3) } else { steps };
         let base = self.pos.len() as u32;
         let (mut p, mut d) = (root, dir.normalize());
         for i in 0..=steps {
@@ -50,6 +53,7 @@ impl Leafy {
     /// Вайя: стержень и два ряда листочков.
     fn frond(&mut self, root: Vec3, dir: Vec3, len: f32, droop: f32, seed: i32, pairs: usize) {
         let side = dir.cross(Vec3::Y).normalize_or(Vec3::X);
+        let pairs = if self.rough { pairs.div_ceil(3) } else { pairs };
         let (mut p, mut d) = (root, dir.normalize());
         for i in 0..pairs {
             let t = (i as f32 + 0.5) / pairs as f32;
@@ -63,11 +67,11 @@ impl Leafy {
             for s in [-1.0f32, 1.0] {
                 let j = hash(seed, i as i32, s as i32, 3) - 0.5;
                 let out = (side * s + d * (0.42 + 0.35 * t) + up * (0.22 + 0.3 * j)).normalize();
-                let width = len / pairs as f32 * 1.05;
+                let width = len / pairs as f32 * if self.rough { 1.6 } else { 1.05 };
                 let flat = (d - out * d.dot(out)).normalize();
+                let from = self.uv.len();
                 self.blade(p, out, flat, l * (0.92 + 0.3 * j), width, 0.55, 2, 0.0);
                 // тон темнее к основанию вайи
-                let from = self.uv.len() - 5;
                 for u in &mut self.uv[from..] {
                     u[0] = 0.25 + 0.6 * t * (0.6 + 0.4 * u[0]) + 0.15 * u[0];
                 }
@@ -76,9 +80,9 @@ impl Leafy {
     }
 }
 
-pub fn meadow() -> Leafy {
-    let mut l = Leafy::default();
-    for i in 0..9 {
+pub fn meadow(rough: bool) -> Leafy {
+    let mut l = Leafy { rough, ..Default::default() };
+    for i in 0..if rough { 5 } else { 9 } {
         let r = |k: i32| hash(i, k, 1, 41);
         let a = r(1) * TAU;
         let out = Vec3::new(a.cos(), 0.0, a.sin());
@@ -86,26 +90,26 @@ pub fn meadow() -> Leafy {
         let dir = Vec3::Y + out * (0.15 + 0.55 * r(3));
         let side = Quat::from_rotation_y(r(4) * TAU) * Vec3::X;
         let side = (side - dir * side.dot(dir) / dir.length_squared()).normalize();
-        l.blade(root, dir, side, 0.13 + 0.17 * r(5), 0.0075 + 0.004 * r(6), 0.9 + 0.9 * r(7), 3, 0.0);
+        l.blade(root, dir, side, 0.13 + 0.17 * r(5), (0.0075 + 0.004 * r(6)) * if rough { 1.8 } else { 1.0 }, 0.9 + 0.9 * r(7), 3, 0.0);
     }
     l
 }
 
-pub fn sedge() -> Leafy {
-    let mut l = Leafy::default();
-    for i in 0..15 {
+pub fn sedge(rough: bool) -> Leafy {
+    let mut l = Leafy { rough, ..Default::default() };
+    for i in 0..if rough { 8 } else { 15 } {
         let r = |k: i32| hash(i, k, 2, 43);
         let a = r(1) * TAU;
         let out = Vec3::new(a.cos(), 0.0, a.sin());
         let dir = Vec3::Y + out * (0.08 + 0.35 * r(3));
         let side = out.cross(Vec3::Y).normalize();
-        l.blade(out * 0.07 * r(2) - Vec3::Y * 0.05, dir, side, 0.45 + 0.55 * r(5), 0.012, 0.55 + 0.8 * r(7), 5, 0.0);
+        l.blade(out * 0.07 * r(2) - Vec3::Y * 0.05, dir, side, 0.45 + 0.55 * r(5), if rough { 0.022 } else { 0.012 }, 0.55 + 0.8 * r(7), 5, 0.0);
     }
     l
 }
 
-pub fn flower() -> Leafy {
-    let mut l = Leafy::default();
+pub fn flower(rough: bool) -> Leafy {
+    let mut l = Leafy { rough, ..Default::default() };
     for i in 0..4 {
         let r = |k: i32| hash(i, k, 3, 47);
         let a = r(1) * TAU;
@@ -115,19 +119,19 @@ pub fn flower() -> Leafy {
         let side = out.cross(Vec3::Y).normalize();
         l.blade(out * 0.03, dir, side, len * 1.05, 0.005, 0.1, 3, 0.0);
         let top = out * 0.03 + dir * len;
-        for k in 0..16 {
+        for k in 0..if rough { 6 } else { 16 } {
             let q = |m: i32| hash(i * 31 + k, m, 5, 53);
             let b = k as f32 * 2.4;
             let o = Vec3::new(b.cos(), 0.25 + 0.9 * q(1), b.sin()).normalize();
-            let at = top - dir * 0.07 * (k as f32 / 16.0);
-            l.blade(at, o, o.cross(Vec3::Y).normalize(), 0.020 + 0.012 * q(2), 0.011, 0.4, 2, 1.0);
+            let at = top - dir * 0.07 * (k as f32 / if rough { 6.0 } else { 16.0 });
+            l.blade(at, o, o.cross(Vec3::Y).normalize(), 0.020 + 0.012 * q(2), if rough { 0.024 } else { 0.011 }, 0.4, 2, 1.0);
         }
     }
     l
 }
 
-pub fn fern() -> Leafy {
-    let mut l = Leafy::default();
+pub fn fern(rough: bool) -> Leafy {
+    let mut l = Leafy { rough, ..Default::default() };
     for i in 0..13 {
         let r = |k: i32| hash(i, k, 4, 59);
         let a = (i as f32 + 0.6 * r(1)) / 13.0 * TAU;
@@ -149,11 +153,12 @@ struct Trunk {
 impl Leafy {
     /// Ствол в кольцах от опавших листьев. Отдаёт верхушку.
     fn trunk(&mut self, t: &Trunk, seed: i32) -> Vec3 {
-        let sides = 10;
+        let sides = if self.rough { 5 } else { 10 };
+        let rows = if self.rough { t.rows / 5 } else { t.rows };
         let mid = |k: f32| Vec3::new(t.lean * k * k * (1.6 - 0.6 * k), t.high * k, 0.10 * t.high * 0.4 * (k * 3.0).sin() * 0.3);
         let base = self.pos.len() as u32;
-        for j in 0..=t.rows {
-            let k = j as f32 / t.rows as f32;
+        for j in 0..=rows {
+            let k = j as f32 / rows as f32;
             // низ расходится корнями, под кроной ствол снова толще
             let flare = 0.75 * t.foot * (-(k * t.high * 3.2)).exp();
             let ring = 1.0 + 0.045 * if j % 2 == 0 { 1.0 } else { -1.0 };
@@ -168,7 +173,7 @@ impl Leafy {
             }
         }
         let w = sides as u32 + 1;
-        for j in 0..t.rows as u32 {
+        for j in 0..rows as u32 {
             for i in 0..sides as u32 {
                 let q = base + i + j * w;
                 self.index.extend([q, q + 1, q + w, q + 1, q + w + 1, q + w]);
@@ -185,11 +190,13 @@ impl Leafy {
         // лист чуть скручен, поэтому крона не выглядит зонтиком
         let side = Quat::from_axis_angle(dir.normalize(), (hash(seed, 1, 1, 71) - 0.5) * 0.9) * side;
         let droop = 1.25 + 0.9 * age + 0.5 * hash(seed, 2, 1, 71);
+        let from = self.uv.len();
         self.blade(root, dir, side, len, 0.05, droop, 7, kind);
-        for u in self.uv.iter_mut().rev().take(15) {
+        for u in &mut self.uv[from..] {
             u[0] = 0.55 + 0.35 * u[0];
         }
-        let pairs = 30;
+        let pairs = if self.rough { 13 } else { 30 };
+        let wide = if self.rough { 0.20 } else { 0.052 };
         let (mut p, mut d) = (root, dir.normalize());
         for i in 0..pairs {
             let t = (i as f32 + 0.5) / pairs as f32;
@@ -210,8 +217,8 @@ impl Leafy {
                 let out = (side * s * (1.0 - 0.45 * t) + d * (0.45 + 0.7 * t) + up * (0.42 - 0.55 * age + 0.35 * j)).normalize();
                 let flat = (d - out * d.dot(out)).normalize_or(up);
                 let flat = Quat::from_axis_angle(out, s * (0.55 + 0.5 * j)) * flat;
-                self.blade(p, out, flat, l * (0.88 + 0.35 * j), 0.052, 0.75 + 0.9 * age + 0.6 * j, 3, kind);
-                let from = self.uv.len() - 7;
+                let from = self.uv.len();
+                self.blade(p, out, flat, l * (0.88 + 0.35 * j), wide, 0.75 + 0.9 * age + 0.6 * j, 3, kind);
                 for u in &mut self.uv[from..] {
                     // старые листья темнее, у молодых кончики светлые
                     u[0] = (0.30 + 0.34 * (1.0 - age)) * (0.75 + 0.35 * t) + 0.28 * u[0] + 0.10 * j;
@@ -241,8 +248,8 @@ impl Leafy {
 }
 
 /// Древовидный папоротник: невысокий, с юбкой сухих листьев под кроной.
-pub fn tree_fern() -> Leafy {
-    let mut l = Leafy::default();
+pub fn tree_fern(rough: bool) -> Leafy {
+    let mut l = Leafy { rough, ..Default::default() };
     let top = l.trunk(&Trunk { high: 2.7, foot: 0.15, neck: 0.12, lean: 0.25, rows: 22 }, 1);
     for i in 0..26 {
         let r = |k: i32| hash(i, k, 6, 67);
@@ -261,8 +268,8 @@ pub fn tree_fern() -> Leafy {
 }
 
 /// Кокосовая пальма: высокая, гнутая, с редкой растрёпанной кроной.
-pub fn tree() -> Leafy {
-    let mut l = Leafy::default();
+pub fn tree(rough: bool) -> Leafy {
+    let mut l = Leafy { rough, ..Default::default() };
     let top = l.trunk(&Trunk { high: 6.2, foot: 0.15, neck: 0.085, lean: 1.5, rows: 44 }, 2);
     for i in 0..23 {
         let r = |k: i32| hash(i, k, 7, 83);
@@ -271,7 +278,7 @@ pub fn tree() -> Leafy {
         let dir = Vec3::new(a.cos(), 1.7 - 2.6 * age + 0.5 * (r(2) - 0.5), a.sin()).normalize();
         l.palm_leaf(top + Vec3::Y * 0.10 * (1.0 - age), dir, (2.1 + 0.7 * r(3)) * (1.0 - 0.2 * age), age, i + 300);
     }
-    for i in 0..6 {
+    for i in 0..if rough { 0 } else { 6 } {
         let a = i as f32 * 1.1 + hash(i, 1, 9, 83);
         l.ball(top + Vec3::new(a.cos() * 0.17, -0.16 - 0.10 * hash(i, 2, 9, 83), a.sin() * 0.17), 0.085 + 0.025 * hash(i, 3, 9, 83));
     }

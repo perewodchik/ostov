@@ -10,6 +10,7 @@ var hud: Hud
 var views := {} # камень -> CreatureView
 var mine: CreatureView
 var walk := Walk.new()
+var meter := Meter.new()
 var far := {} # камень -> FarWalk
 
 
@@ -29,7 +30,12 @@ func _ready() -> void:
 	walk.camera = camera
 	add_child(walk)
 	hud.walk_wanted.connect(go)
-	hud.simple_changed.connect(shore.simple)
+	meter.still = not OS.get_cmdline_user_args().is_empty()
+	meter.picked.connect(func(level: int) -> void:
+		shore.grade(level)
+		hud.quality(meter.title()))
+	hud.quality_wanted.connect(meter.next)
+	add_child(meter)
 	net.joined.connect(_take_place)
 	net.left.connect(func(_why: String) -> void: _take_place(0))
 	net.body_came.connect(func(slot: int, bytes: PackedByteArray) -> void:

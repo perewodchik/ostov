@@ -75,14 +75,14 @@ impl Land {
 
     /// Сетка одного растения: 0 трава, 1 осока, 2 цветок, 3 папоротник, 4 пальма, 5 древовидный папоротник.
     #[func]
-    fn plant_mesh(i: i64) -> VarArray {
+    fn plant_mesh(i: i64, rough: bool) -> VarArray {
         let l = match kind(i) {
-            Kind::Meadow => plants::meadow(),
-            Kind::Sedge => plants::sedge(),
-            Kind::Flower => plants::flower(),
-            Kind::Fern => plants::fern(),
-            Kind::Tree => plants::tree(),
-            Kind::TreeFern => plants::tree_fern(),
+            Kind::Meadow => plants::meadow(rough),
+            Kind::Sedge => plants::sedge(rough),
+            Kind::Flower => plants::flower(rough),
+            Kind::Fern => plants::fern(rough),
+            Kind::Tree => plants::tree(rough),
+            Kind::TreeFern => plants::tree_fern(rough),
         };
         arrays(&l.pos, &l.normal, Some(l.uv.iter().map(|u| Vector2::new(u[0], u[1])).collect()), &l.index)
     }

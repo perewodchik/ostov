@@ -8,7 +8,9 @@ var _sun := DirectionalLight3D.new()
 var traces := Traces.new()
 var _motes := MultiMeshInstance3D.new()
 var _shafts := MeshInstance3D.new()
-var _green: Array[MultiMeshInstance3D] = []
+## Подробное вблизи и простое вдали: [узел вблизи, узел вдали, узел для тени, граница, докуда тень].
+var _pairs: Array[Array] = []
+var _level := 2
 
 
 static func place(slot: int) -> Vector3:
@@ -141,21 +143,47 @@ func _air() -> void:
 	add_child(_shafts)
 
 
-## Для слабого второго компьютера: выключаем самое дорогое и рисуем в меньшем размере.
-func simple(on: bool) -> void:
-	_env.ssil_enabled = not on
-	_env.ssao_enabled = not on
-	_env.volumetric_fog_enabled = not on
-	_shafts.visible = not on
-	_motes.visible = not on
-	_sun.light_angular_distance = 0.0 if on else 0.55
-	for g in _green:
-		g.visibility_range_end = (14.0 if on else 0.0) if g.name in ["g0", "g2"] else 0.0
+## Качество картинки: 2 полное, 1 среднее, 0 простое. Подробность вдали, тени, туман и размер, в котором рисуем.
+func grade(level: int) -> void:
+	_level = level
+	_env.ssil_enabled = level == 2
+	_env.ssao_enabled = level >= 1
+	_env.volumetric_fog_enabled = level >= 1
+	_shafts.visible = level >= 1
+	_motes.visible = level >= 1
+	_sun.light_angular_distance = 0.55 if level == 2 else 0.0
+	_sun.directional_shadow_max_distance = [28.0, 42.0, 60.0][level]
+	RenderingServer.directional_shadow_atlas_set_size([2048, 4096, 4096][level], true)
+	var near: float = [0.45, 0.7, 1.0][level]
+	for p: Array in _pairs:
+		p[0].visibility_range_end = p[3] * near
+		p[1].visibility_range_begin = p[3] * near
+		if p[2]:
+			p[2].visibility_range_end = p[4] * [0.4, 0.7, 1.0][level]
 	var v := get_viewport()
-	v.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if on else Viewport.SCALING_3D_MODE_BILINEAR
-	v.scaling_3d_scale = 0.6 if on else 1.0
-	v.use_taa = not on
-	v.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if on else Viewport.SCREEN_SPACE_AA_DISABLED
+	v.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR if level == 2 else Viewport.SCALING_3D_MODE_FSR
+	v.scaling_3d_scale = [0.6, 0.85, 1.0][level]
+	v.use_taa = level >= 1
+	v.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if level == 0 else Viewport.SCREEN_SPACE_AA_DISABLED
+
+
+func simple(on: bool) -> void:
+	grade(0 if on else 2)
+
+
+## Одно и то же место в двух видах. Камера ближе `edge`: подробный, дальше: простой. Тень всегда от простого.
+func _pair(near: GeometryInstance3D, far: GeometryInstance3D, shade: GeometryInstance3D, edge: float, dark := 0.0) -> void:
+	# граница считается от середины коробки, поэтому коробка у обоих одна
+	var box := near.get_aabb().merge(far.get_aabb()).grow(0.15)
+	for n: GeometryInstance3D in [near, far, shade]:
+		if n == null: continue
+		n.custom_aabb = box
+		n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if n == shade else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	near.visibility_range_end = edge
+	far.visibility_range_begin = edge
+	if shade:
+		shade.visibility_range_end = dark
+	_pairs.append([near, far, shade, edge, dark])
 
 
 func _water() -> void:
@@ -189,30 +217,55 @@ func _body(mesh: Mesh, form: Shape3D, material: Material) -> StaticBody3D:
 	return body
 
 
+func _mesh(arrays: Array) -> ArrayMesh:
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
+## Камень: подробный вблизи, простой вдали и в тени, столкновение по простому.
+func _stone(near: Mesh, far: Mesh, form: Shape3D, material: Material, edge: float) -> StaticBody3D:
+	var b := _body(near, form, material)
+	var all: Array[MeshInstance3D] = [b.get_child(0)]
+	for i in 2:
+		var n := MeshInstance3D.new()
+		n.mesh = far
+		n.material_override = material
+		b.add_child(n)
+		all.append(n)
+	_pair(all[0], all[1], all[2], edge, 70.0)
+	return b
+
+
 func _stones() -> void:
 	var m := _material("rock")
 	var made := {}
 	for s: Array in Land.stones():
-		var small: bool = s[1].x < 0.7
+		var size: Vector3 = s[1]
 		var key: Variant = s[3]
-		if small:
+		var b: StaticBody3D
+		if size.x < 0.7:
 			# мелкие камни это двенадцать форм, повёрнутых и растянутых по-разному
 			if key not in made:
-				var mesh := ArrayMesh.new()
-				mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, Land.rock(key, Vector3(1.3, 0.8, 1.0), 12))
-				made[key] = [mesh, mesh.create_convex_shape()]
-			var b := _body(made[key][0], made[key][1], m)
+				var form := Vector3(1.3, 0.8, 1.0)
+				var mesh := _mesh(Land.rock(key, form, 12))
+				made[key] = [mesh, _mesh(Land.rock(key, form, 5)), mesh.create_convex_shape()]
+			b = _stone(made[key][0], made[key][1], made[key][2], m, 9.0)
 			b.collision_layer = 4 # через такой зверь перешагивает: о нём знают только лапы
-			b.transform = Transform3D(Basis(Vector3.UP, s[2]).scaled(Vector3.ONE * (s[1].z as float)), s[0])
+			b.transform = Transform3D(Basis(Vector3.UP, s[2]).scaled(Vector3.ONE * size.z), s[0])
 		else:
-			var b := _solid(Land.rock(key, s[1], 72), m)
+			var far := _mesh(Land.rock(key, size, 22))
+			b = _stone(_mesh(Land.rock(key, size, 60)), far, far.create_trimesh_shape(), m, 5.0 + size.x * 2.5)
 			b.transform = Transform3D(Basis(Vector3.UP, s[2]), s[0])
 
 
+## Растения посажены квадратами: чего не видно, то и не рисуется, а вдали и в тени стоят простые.
 func _plants() -> void:
+	#         квадрат, м; до скольких метров подробные; докуда тень
+	var how := [[6.0, 9.0, 0.0], [12.0, 14.0, 26.0], [12.0, 11.0, 0.0], [12.0, 17.0, 32.0], [14.0, 22.0, 75.0], [14.0, 17.0, 60.0]]
 	for i in 6:
-		var mesh := ArrayMesh.new()
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, Land.plant_mesh(i))
+		var near := _mesh(Land.plant_mesh(i, false))
+		var far := _mesh(Land.plant_mesh(i, true))
 		var m := _material("plant")
 		if i == 1:
 			m.set_shader_parameter("light", Color(0.50, 0.58, 0.22))
@@ -222,20 +275,27 @@ func _plants() -> void:
 			m.set_shader_parameter("stiff", 1.0)
 			m.set_shader_parameter("sway", 0.05 if i == 3 else 0.010)
 		var buffer := Land.plant(i)
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_custom_data = true
-		mm.mesh = mesh
-		mm.instance_count = buffer.size() / 16
-		mm.buffer = buffer
-		var node := MultiMeshInstance3D.new()
-		node.name = "g%d" % i
-		node.multimesh = mm
-		node.material_override = m
-		if i == 0:
-			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(node)
-		_green.append(node)
+		var cells := {}
+		for k in range(0, buffer.size(), 16):
+			var c := Vector2i(floori(buffer[k + 3] / how[i][0]), floori(buffer[k + 11] / how[i][0]))
+			if c not in cells: cells[c] = PackedFloat32Array()
+			cells[c].append_array(buffer.slice(k, k + 16))
+		for c: Vector2i in cells:
+			var beds: Array[MultiMeshInstance3D] = []
+			for mesh: Mesh in [near, far] + ([far] if how[i][2] > 0.0 else []):
+				var mm := MultiMesh.new()
+				mm.transform_format = MultiMesh.TRANSFORM_3D
+				mm.use_custom_data = true
+				mm.mesh = mesh
+				mm.instance_count = cells[c].size() / 16
+				mm.buffer = cells[c]
+				var node := MultiMeshInstance3D.new()
+				node.name = "g%d_%d_%d_%d" % [i, c.x, c.y, beds.size()]
+				node.multimesh = mm
+				node.material_override = m
+				add_child(node)
+				beds.append(node)
+			_pair(beds[0], beds[1], beds[2] if beds.size() > 2 else null, how[i][1] + how[i][0] * 0.5, how[i][2])
 		if i >= 4:
 			_trunks(buffer, 0.17 if i == 4 else 0.19)
 
