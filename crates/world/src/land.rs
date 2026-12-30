@@ -176,6 +176,30 @@ pub fn plant(kind: Kind) -> Vec<Plant> {
     out
 }
 
+/// До какой высоты стволы твёрдые: выше не достаёт ни одна голова.
+const REACH: f32 = 4.4;
+
+/// Твёрдые стволы, кусками вдоль изгиба: низ, верх и толщина. Только там, куда можно дойти.
+pub fn trunks() -> Vec<(Vec3, Vec3, f32)> {
+    let mut out = vec![];
+    for (kind, t) in [(Kind::Tree, crate::plants::PALM), (Kind::TreeFern, crate::plants::FERN)] {
+        for p in plant(kind).iter().filter(|p| p.at.length() < 64.0) {
+            let (s, c) = p.turn.sin_cos();
+            let at = |k: f32| {
+                let m = t.mid(k) * p.size;
+                p.at + Vec3::new(c * m.x + s * m.z, m.y, -s * m.x + c * m.z)
+            };
+            let top = (REACH / (t.high() * p.size)).min(1.0);
+            // внизу ствол гнётся слабее всего, поэтому первый кусок длинный
+            let marks = [0.0, 0.34 * top, 0.68 * top, top];
+            for w in marks.windows(2) {
+                out.push((at(w[0]) - Vec3::Y * if w[0] == 0.0 { 0.3 } else { 0.0 }, at(w[1]), t.thick((w[0] + w[1]) * 0.5) * p.size + 0.01));
+            }
+        }
+    }
+    out
+}
+
 /// Камни: место подошвы, размер, поворот. Подошва опущена до самой низкой земли под камнем.
 pub fn stones() -> Vec<(Vec3, Vec3, f32, u32)> {
     let mut out = vec![];
@@ -231,6 +255,33 @@ mod tests {
         for (at, size, ..) in stones() {
             assert!(at.y <= height(Vec2::new(at.x, at.z)) + 0.001 && at.y + size.y > WATER - 3.0);
         }
+    }
+
+    /// Твёрдый ствол не расходится с нарисованным: проверяем по кольцам сетки.
+    #[test]
+    fn trunks_follow_the_bark() {
+        let bark = crate::plants::tree(false);
+        let palm = plant(Kind::Tree);
+        let hard = trunks();
+        let mut seen = 0;
+        for p in palm.iter().filter(|p| p.at.length() < 40.0).take(30) {
+            let (s, c) = p.turn.sin_cos();
+            for (v, uv) in bark.pos.iter().zip(&bark.uv).filter(|(v, uv)| uv[1] == 0.5 && uv[0] < 0.8 && v.y > 0.35) {
+                let _ = uv;
+                let v = *v * p.size;
+                let v = p.at + Vec3::new(c * v.x + s * v.z, v.y, -s * v.x + c * v.z);
+                if v.y - p.at.y > REACH - 0.1 {
+                    continue;
+                }
+                let off = hard.iter().map(|(a, b, r)| {
+                    let t = ((v - *a).dot(*b - *a) / (*b - *a).length_squared()).clamp(0.0, 1.0);
+                    v.distance(a.lerp(*b, t)) - r
+                }).fold(f32::MAX, f32::min);
+                assert!(off.abs() < 0.10, "кора в {off} от твёрдого");
+                seen += 1;
+            }
+        }
+        assert!(seen > 1000, "{seen}");
     }
 
     #[test]

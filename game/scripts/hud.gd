@@ -106,6 +106,7 @@ func _ready() -> void:
 	var more := VBoxContainer.new()
 	_quality = Look.press("", func() -> void: quality_wanted.emit())
 	more.add_child(_quality)
+	more.add_child(SoundPanel.new())
 	_gear_card.add_child(more)
 
 	# карточка выбранной части

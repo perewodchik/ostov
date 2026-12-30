@@ -2,6 +2,7 @@ extends Node
 # Удар глазами робота.
 #   fists=папка who=p0,b12 [n=0] [side=2.6] [each=3] [from=0] [till=1.2] [go=0..1] [foe=p1] [far=1.6] [turn=0] [plain=1] [every=0.6]
 # plain: без берега, быстро, чтобы смотреть только на позу. foe: рядом стоит чужой зверь.
+#   fists=host, fists=адрес, fists=адрес look=1   драка по сети: двое дерутся по очереди, третий смотрит
 #   fists=check   без картинки: попал ли, отлетел ли, что с камнями, стволами, водой и песком
 var main: Node3D
 var args := {}
@@ -17,6 +18,8 @@ func _ready() -> void:
 		print(">> попал: ", ["зверь", "камень", "ствол", "куст", "песок", "вода"][what], " ", at.snapped(Vector3.ONE * 0.01), " сила ", snappedf(power, 0.01)))
 	if args.fists == "check":
 		_check()
+	elif args.fists == "host" or "127." in args.fists or "192." in args.fists:
+		_duel()
 	else:
 		_film()
 
@@ -62,10 +65,14 @@ func _process(dt: float) -> void:
 	f.set_meta("at", at)
 	f.set_meta("push", push)
 	f.home = false
-	f._col.disabled = false
-	Walk.fit(f._shape, f._col, f.view.body.frame())
 	f.view.stride(dt, at, f.get_meta("yaw"), push, at.y > land + 0.03)
+	f.hull.at = at
+	f.hull.yaw = f.get_meta("yaw")
+	f.hull.vel = push
+	f.hull.shape(f.view.body)
 	f.global_position = at
+	f.rotation.y = f.view.rotation.y
+	f._wear()
 
 
 func watch_pushes() -> void:
@@ -191,15 +198,17 @@ func blow(at: Vector2, yaw: float, n: int, pitch := 0.13) -> Array:
 	main.strikes.press(false)
 	var far := 0.0
 	var low := 9.0
+	var top := 0.0
 	for i in 66:
 		await get_tree().process_frame
 		var c: PackedFloat32Array = main.mine.body.cuts()
 		if c and "loud" in args:
 			var p := Vector3(c[7], c[8], c[9])
-			far = maxf(far, (p - main.walk.position).length())
+			far = maxf(far, p.z)
+			top = maxf(top, p.y - main.walk.position.y)
 			low = minf(low, p.y - main.walk.position.y)
 	if "loud" in args:
-		print(">> удар ", n, " дальше всего ", far, " ниже всего ", low, " рука ", main.mine.body.punch(), " место ", main.walk.position)
+		print(">> удар ", n, " вперёд ", snappedf(far, 0.01), " от ", snappedf(low, 0.01), " до ", snappedf(top, 0.01), " место ", main.walk.position.snapped(Vector3.ONE * 0.01), " цель ", main.far[1].get_meta("at") if 1 in main.far else "")
 	return hits.duplicate()
 
 
@@ -302,4 +311,88 @@ func _check() -> void:
 	await wait(0.3)
 	expect(body.blow() < 0, "на столе редактора не дерётся")
 	print("ИТОГ: ", "всё верно" if bad == 0 else "ошибок %d" % bad)
+	get_tree().quit(bad)
+
+
+## Двое дерутся по сети. Хозяин стоит, гость подходит и бьёт трижды, потом наоборот. Третий только смотрит.
+func _duel() -> void:
+	Engine.max_fps = 60
+	get_tree().root.size = Vector2i(1600, 900)
+	var net: Net = main.net
+	var hosts: bool = args.fists == "host"
+	var looks := "look" in args
+	var me := "хозяин" if hosts else "третий" if looks else "гость"
+	await wear(main.mine, "p1" if hosts else "p0")
+	if hosts:
+		net.host()
+	else:
+		net.join(args.fists)
+	while net.players() < int(args.get("n", "2")) or main.views.size() < int(args.get("n", "2")):
+		await get_tree().process_frame
+	for v: CreatureView in main.views.values():
+		await bot.settle(v)
+	main.go(true)
+	var w: Walk = main.walk
+	w.puppet = Vector4.ZERO
+	var home: Vector3 = Shore.place(0)
+	var spot := home + (Vector3(6, 0, 0) if looks else Vector3(0, 0, 0 if hosts else 3.4))
+	w.start(Vector3(spot.x, Land.height(spot.x, spot.z), spot.z), 0.0 if hosts else PI)
+	var seen := {blows = 0, hits = 0, miss = 0.0, got = 0, pushed = 0.0}
+	net.strike_came.connect(func(_s: int, m: Dictionary) -> void: seen.blows += int(m.kind == "blow"))
+	main.strikes.landed.connect(func(v: CreatureView, at: Vector3, _way: Vector3, _p: float, what: int) -> void:
+		if what != Strikes.BODY:
+			return
+		if v == main.mine:
+			seen.got += 1
+			return
+		seen.hits += 1
+		var near := 99.0
+		var c := v.body.cuts()
+		for k in range(0, c.size(), 12):
+			near = minf(near, Vector3(c[k + 7], c[k + 8], c[k + 9]).distance_to(at))
+		seen.miss = maxf(seen.miss, near))
+	while main.far.size() < int(args.get("n", "2")) - 1 or main.far.values().any(func(f: FarWalk) -> bool: return f.home):
+		await get_tree().process_frame
+	await wait(1.0)
+	for turn in 2:
+		var mine: bool = (turn == 1) == hosts and not looks
+		if mine:
+			var foe_: FarWalk = main.far[1 if hosts else 0]
+			for n in 3:
+				# подходит вплотную, как подошёл бы игрок, и щёлкает
+				var t := 0.0
+				while t < 4.0:
+					var to: Vector3 = foe_.view.position - w.position
+					main.camera.yaw = atan2(to.x, to.z) + PI
+					main.camera._idle = -9.0
+					if Vector2(to.x, to.z).length() < main.mine.body.reach_out(0.8) + 0.45:
+						break
+					w.puppet = Vector4(0, 0.7, 0, 0)
+					await get_tree().process_frame
+					t += get_process_delta_time()
+				w.puppet = Vector4.ZERO
+				await wait(0.25)
+				bot.mouse("down", Vector2(300, 200))
+				await get_tree().process_frame
+				bot.mouse("up", Vector2(300, 200))
+				await wait(1.3)
+		else:
+			var t := 0.0
+			var top := 0.0
+			var was := w.position
+			while t < 9.5 and (seen.hits < 3 or t < 1.0) or top > 0.05 and t < 9.5 and w._push.length() > 0.05:
+				await get_tree().process_frame
+				t += get_process_delta_time()
+				top = maxf(top, w._push.length())
+			seen.pushed = w.position.distance_to(was)
+			await wait(1.5)
+		await wait(1.0)
+	print(me, ": ударов соседа видел ", seen.blows, ", из них попало ", seen.hits, ", сам попал ", seen.got, ", меня сдвинуло на ", snappedf(seen.pushed, 0.01), " м, рука соседа от места удара не дальше ", snappedf(seen.miss, 0.01), " м")
+	expect(seen.blows >= (6 if looks else 3), me + ": видит удары соседа")
+	expect(seen.hits >= (4 if looks else 2) and seen.miss < 0.6, me + ": и видит, как рука дошла")
+	if not looks:
+		expect(seen.got >= 2, me + ": сам попадает")
+		expect(seen.pushed > 0.3, me + ": от удара отлетает")
+	print("ИТОГ: ", "всё верно" if bad == 0 else "ошибок %d" % bad)
+	await get_tree().create_timer(4.0 if hosts else 0.5).timeout
 	get_tree().quit(bad)

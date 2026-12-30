@@ -9,6 +9,7 @@ signal joined(slot: int)
 signal left(reason: String)
 signal body_came(slot: int, bytes: PackedByteArray)
 signal step_came(slot: int, step: Dictionary)
+signal cry_came(slot: int, what: int)
 ## Чужой удар: `kind` это blow или hit.
 signal strike_came(slot: int, m: Dictionary)
 signal player_gone(slot: int)
@@ -80,6 +81,12 @@ func blow(n: int, aim: Vector2) -> void:
 func hit(whom: int, at: Vector3, push: Vector3, power: float) -> void:
 	if _peer and state in [HOST, GUEST]:
 		_send(0 if state == HOST else 1, Wire.hit(slot, Time.get_ticks_msec(), whom, at, push, power))
+
+
+## Зверь подал голос: соседу об этом надо узнать наверняка.
+func cry(what: int) -> void:
+	if _peer and state in [HOST, GUEST]:
+		_send(0 if state == HOST else 1, Wire.cry(slot, what))
 
 
 func host() -> String:
@@ -238,6 +245,15 @@ func _take(from: int, bytes: PackedByteArray) -> void:
 				for other: int in _slots:
 					if other != from:
 						_send(other, on)
+		"cry":
+			var who: int = _slots.get(from, -1) if state == HOST else m.who
+			if who < 0 or who == slot or who not in _bodies:
+				return
+			cry_came.emit(who, m.what)
+			if state == HOST:
+				for other: int in _slots:
+					if other != from:
+						_send(other, Wire.cry(who, m.what))
 		"bye" when state == GUEST:
 			_bodies.erase(m.who)
 			player_gone.emit(m.who)

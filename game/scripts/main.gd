@@ -13,9 +13,12 @@ var walk := Walk.new()
 var meter := Meter.new()
 var strikes := Strikes.new()
 var far := {} # камень -> FarWalk
+var sounds := Sounds.new()
 
 
 func _ready() -> void:
+	sounds.main = self
+	add_child(sounds)
 	add_child(shore)
 	add_child(camera)
 	add_child(net)
@@ -29,6 +32,11 @@ func _ready() -> void:
 	hud.editor.camera = camera
 	walk.view = mine
 	walk.camera = camera
+	walk.others = func() -> Array[Hull]:
+		var all: Array[Hull] = []
+		for f: FarWalk in far.values():
+			all.append(f.hull)
+		return all
 	add_child(walk)
 	strikes.main = self
 	add_child(strikes)

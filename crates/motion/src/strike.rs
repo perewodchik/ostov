@@ -270,21 +270,30 @@ fn y_low(rest: &Rest, y: f32) -> f32 {
     (c.y + v.length() * (v.y.atan2(v.z.max(0.01)) + stoop(rest, y).0).sin() - y).max(0.0)
 }
 
-/// Коротким рукам на высокой шее до низкого не достать: тогда выручает голова.
+/// Коротким рукам на высокой шее до низкого не достать, а рукам под длинной мордой мешает сама морда:
+/// зверь упрётся ею в того, кого бьёт, раньше, чем дотянется рукой. Тогда выручает голова.
 fn short(rest: &Rest, y: f32) -> bool {
+    if y.is_nan() || rest.nodes.is_empty() {
+        return false;
+    }
     let miss = |l: &RestLimb| ((y - l.hip.y).abs() - 0.85 * (long(l) + l.ankle.distance(l.toe))).max(0.0);
     let hands = rest.limbs.iter().filter(|l| !l.stand).map(miss).fold(f32::MAX, f32::min);
-    hands > 0.10 && 0.4 * y_low(rest, y) < hands
+    let far = arms_reach(rest, y);
+    hands > 0.10 && 0.4 * y_low(rest, y) < hands || far + 0.10 < rest.snout.0.z && y_low(rest, y) < 0.15
 }
 
-/// Докуда вперёд от середины тела достаёт удар, если цель на высоте `y` (NAN: всё равно).
-pub fn reach(rest: &Rest, y: f32) -> f32 {
+fn arms_reach(rest: &Rest, y: f32) -> f32 {
     let arms = rest.limbs.iter().filter(|l| !l.stand).map(|l| {
         let all = long(l) + l.ankle.distance(l.toe);
         let off = if y.is_nan() { 0.0 } else { ((y - l.hip.y) / all).clamp(-0.85, 0.85) };
         l.hip.z + all * (1.0 - off * off).sqrt()
     });
-    let far = arms.fold(f32::MIN, f32::max);
+    arms.fold(f32::MIN, f32::max)
+}
+
+/// Докуда вперёд от середины тела достаёт удар, если цель на высоте `y` (NAN: всё равно).
+pub fn reach(rest: &Rest, y: f32) -> f32 {
+    let far = arms_reach(rest, y);
     if far > f32::MIN && !short(rest, y) { far } else if y.is_nan() || rest.nodes.is_empty() { rest.snout.0.z + 0.15 } else { stoop(rest, y).1 + 0.10 }
 }
 

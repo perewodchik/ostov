@@ -141,11 +141,15 @@ pub struct Rest {
     /// Наибольшая полуширина и полувысота туловища: по ним строится столкновение.
     pub half_w: f32,
     pub half_h: f32,
-    /// Полуширина и полувысота у каждого позвонка: чтобы руки не ходили сквозь тело.
-    pub girth: Vec<Vec2>,
     /// Самое переднее место морды и её полутолщина: этим бодают.
     pub snout: (Vec3, f32),
     pub kilos: f32,
+    /// Центр тяжести в покое.
+    pub heart: Vec3,
+    /// Докуда вперёд достаёт морда.
+    pub nose: f32,
+    /// Полуширина и полувысота у каждого позвонка.
+    pub girth: Vec<Vec2>,
 }
 
 impl Rest {
@@ -199,9 +203,11 @@ impl Rest {
             owns: c.solids.iter().filter(|s| s.limb.is_none()).map(|s| s.bind).collect(),
             half_w: core.iter().map(|n| n.half_w).fold(0.0, f32::max),
             half_h: core.iter().map(|n| n.half_h).fold(0.0, f32::max),
-            girth: g.nodes.iter().map(|n| Vec2::new(n.half_w, n.half_h)).collect(),
             snout,
             kilos: 0.0,
+            heart: Vec3::ZERO,
+            nose: g.nodes[0].at.x + 0.6 * g.nodes[0].half_w,
+            girth: g.nodes.iter().map(|n| Vec2::new(n.half_w, n.half_h)).collect(),
         }
     }
 }

@@ -57,6 +57,12 @@ impl Wire {
         pack(Message::Hit { who: who as u8, ms: ms as u32, whom: whom as u8, at: at.to_array(), push: push.to_array(), power: (power * 100.0).clamp(0.0, 100.0) as u8 })
     }
 
+    /// Зверь подал голос.
+    #[func]
+    fn cry(who: i64, what: i64) -> PackedByteArray {
+        pack(Message::Cry { who: who as u8, what: what as u8 })
+    }
+
     /// Проверенное сообщение словарём. Мусор даёт пустой словарь.
     #[func]
     fn open(bytes: PackedByteArray) -> VarDictionary {
@@ -108,6 +114,11 @@ impl Wire {
                     d.set("at", Vector3::from_array(at));
                     d.set("push", Vector3::from_array(push));
                     d.set("power", power as f32 * 0.01);
+                }
+                Message::Cry { who, what } => {
+                    d.set("kind", "cry");
+                    d.set("who", who as i64);
+                    d.set("what", what as i64);
                 }
                 Message::Bye { who } => {
                     d.set("kind", "bye");

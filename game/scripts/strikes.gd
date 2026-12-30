@@ -147,7 +147,7 @@ func _players(v: CreatureView, e: Dictionary, limb: int, from: Vector3, to: Vect
 			var f := (i + 1) / 6.0
 			var p := from.lerp(to, f)
 			var t := o.body.touch(into * p)
-			if t.w > r * 0.75:
+			if t.w > r + 0.03:
 				continue
 			e.touched[limb] = 1
 			var at := p - o.global_basis * Vector3(t.x, t.y, t.z) * t.w

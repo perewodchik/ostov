@@ -1,0 +1,649 @@
+class_name Sounds
+extends Node
+# Уши игры. Сам смотрит, что происходит: кто ступил, что взяли с лотка, далеко ли вода, и подбирает звук.
+# Остальные скрипты о нём не знают. Кому нужен звук нарочно, зовёт Sounds.hit или Sounds.cry.
+
+## Зверь подал голос по клавише: об этом должен узнать сосед.
+signal called(what: int)
+
+enum { MURMUR, GLAD, ROAR, EFFORT, OOF, PAIN }
+
+const PLACE := "res://sounds/"
+const SETTINGS := "user://sound.cfg"
+## Дорожки: общая, звери, берег, мастерская.
+const TRACKS := ["Master", "Звери", "Берег", "Лепка"]
+const HIT := {body = "hit_body", stone = "hit_stone", wood = "hit_wood", ground = "hit_ground", water = "splash"}
+
+static var me: Sounds
+
+var main: Node3D
+## Громкость дорожек от 0 до 1, ровно посередине обычная.
+var wish := [0.5, 0.5, 0.5, 0.5]
+var mute := false
+## В проверках чужие настройки не читаем и не портим.
+var still := false
+## Сколько каких звуков сыграно: для проверок.
+var played := {}
+
+var _bank := {}
+var _last := {}
+var _near: Array[AudioStreamPlayer3D] = []
+var _flat: Array[AudioStreamPlayer] = []
+var _clock := 0.0 # своё время: в записи ролика кадр длиннее секундомера
+var _turn := 0
+var _turn_flat := 0
+var _beasts := {} # CreatureView -> что о нём помним
+var _quiet := {} # вид звука -> миг, раньше которого он молчит
+var _rings := {}
+var _lap := AudioStreamPlayer3D.new()
+var _sea := 12.0 # метров до воды
+var _edge := Vector3.ZERO
+var _look_round := 0
+var _found := INF
+var _found_at := Vector3.ZERO
+var _far_in := 4.0
+var _hand := {mode = 0, look = -1, part = -1, landed = false, at = Vector2.ZERO, went = 0.0, parts = 0, wheel = 0.0}
+
+
+func _init() -> void:
+	process_priority = 10 # после всех: видит уже готовый кадр
+	for i in range(1, TRACKS.size()):
+		if AudioServer.get_bus_index(TRACKS[i]) < 0:
+			AudioServer.add_bus()
+			AudioServer.set_bus_name(AudioServer.bus_count - 1, TRACKS[i])
+			AudioServer.set_bus_send(AudioServer.bus_count - 1, "Master")
+	# сколько бы ни звучало разом, хрипа не будет
+	var stop := AudioEffectHardLimiter.new()
+	stop.ceiling_db = -1.0
+	AudioServer.add_bus_effect(0, stop)
+
+
+func _enter_tree() -> void:
+	me = self
+
+
+func _exit_tree() -> void:
+	if me == self:
+		me = null
+
+
+func _ready() -> void:
+	still = not OS.get_cmdline_user_args().is_empty()
+	var c := ConfigFile.new()
+	if not still and c.load(SETTINGS) == OK:
+		for i in wish.size():
+			wish[i] = clampf(c.get_value("громкость", TRACKS[i], 0.5), 0.0, 1.0)
+		mute = c.get_value("громкость", "тихо", false)
+	_apply()
+	for i in 28:
+		var p := AudioStreamPlayer3D.new()
+		p.bus = TRACKS[1]
+		p.attenuation_filter_cutoff_hz = 9000.0
+		p.max_db = 6.0
+		add_child(p)
+		_near.append(p)
+	for i in 14:
+		var p := AudioStreamPlayer.new()
+		p.bus = TRACKS[3]
+		add_child(p)
+		_flat.append(p)
+	for what: String in ["surf", "wind", "insects"]:
+		var p := AudioStreamPlayer.new()
+		p.bus = TRACKS[2]
+		p.volume_db = -60.0
+		p.stream = _ring(what)
+		add_child(p)
+		_rings[what] = p
+		if p.stream:
+			p.play(randf() * p.stream.get_length()) # каждый раз с другого места
+	_lap.bus = TRACKS[2]
+	_lap.unit_size = 3.0
+	_lap.volume_db = -60.0
+	_lap.stream = _ring("lap")
+	add_child(_lap)
+	if _lap.stream:
+		_lap.play()
+	get_tree().node_added.connect(_meet)
+	_meet_all(get_tree().root)
+	_later.call_deferred()
+
+
+## Удар и физика приходят со своими сигналами. Пока их нет в игре, звук просто ждёт.
+func _later() -> void:
+	if main.get("strikes"):
+		hear_strikes(main.get("strikes"))
+	called.connect(main.net.cry)
+	main.net.cry_came.connect(func(slot: int, what: int) -> void: cry(main.views.get(slot), what))
+	var walk: Walk = main.walk
+	walk.landed.connect(func(speed: float) -> void: _touch_down(main.mine, speed))
+	if walk.has_signal("bumped"):
+		walk.connect("bumped", func(at: Vector3, speed: float, what: int) -> void:
+			hit(at, ["stone", "wood", "body"][clampi(what, 0, 2)], clampf(speed / 14.0, 0.05, 0.6))
+			if speed > 6.5:
+				_cry(main.mine, OOF))
+
+
+## Кто объявляет удары: сигналы `swung` и `landed`, см. docs/07-strike.md.
+func hear_strikes(from: Object) -> void:
+	if from.has_signal("swung"):
+		from.connect("swung", swing)
+	if from.has_signal("landed"):
+		from.connect("landed", func(view: CreatureView, at: Vector3, _way: Vector3, power: float, what: int) -> void:
+			hit(at, ["body", "stone", "wood", "grass", "ground", "water"][clampi(what, 0, 5)], power)
+			if what == 0 and power > 0.12:
+				_hurt(view, at))
+
+
+# --- громкость
+
+func set_wish(track: int, v: float) -> void:
+	wish[track] = clampf(v, 0.0, 1.0)
+	mute = false
+	_apply()
+
+
+func save() -> void:
+	if still:
+		return
+	var c := ConfigFile.new()
+	for i in wish.size():
+		c.set_value("громкость", TRACKS[i], wish[i])
+	c.set_value("громкость", "тихо", mute)
+	c.save(SETTINGS)
+
+
+func _apply() -> void:
+	for i in TRACKS.size():
+		var bus := AudioServer.get_bus_index(TRACKS[i])
+		AudioServer.set_bus_mute(bus, (i == 0 and mute) or wish[i] < 0.01)
+		# ухо слышит доли, а не ватты: середина 0 дБ, край +9, у нуля почти тишина
+		AudioServer.set_bus_volume_db(bus, 9.0 * (wish[i] * 2.0 - 1.0) if wish[i] >= 0.5 else linear_to_db(pow(maxf(wish[i] * 2.0, 0.001), 1.6)))
+
+
+# --- запасы
+
+func _all(what: String) -> Array:
+	if what not in _bank:
+		var list := []
+		for i in 8:
+			var p := "%s%s_%d.wav" % [PLACE, what, i]
+			if not ResourceLoader.exists(p):
+				break
+			list.append(load(p))
+		if list.is_empty() and ResourceLoader.exists(PLACE + what + ".wav"):
+			list.append(load(PLACE + what + ".wav"))
+		_bank[what] = list
+	return _bank[what]
+
+
+func _ring(what: String) -> AudioStream:
+	var p := PLACE + what + ".ogg"
+	if not ResourceLoader.exists(p):
+		return null
+	var s: AudioStreamOggVorbis = load(p)
+	s.loop = true
+	return s
+
+
+## Любой из похожих, только не тот же, что в прошлый раз.
+func _pick(what: String) -> AudioStream:
+	var list := _all(what)
+	if list.is_empty():
+		return null
+	var i := randi() % list.size()
+	if list.size() > 1 and i == _last.get(what, -1):
+		i = (i + 1 + randi() % (list.size() - 1)) % list.size()
+	_last[what] = i
+	played[what] = played.get(what, 0) + 1
+	return list[i]
+
+
+## Не чаще, чем раз в `gap` секунд.
+func _may(what: String, gap: float) -> bool:
+	var now := _clock
+	if now < _quiet.get(what, -1.0):
+		return false
+	_quiet[what] = now + gap
+	return true
+
+
+## Звук в мире. `size`: с какого расстояния он слышен в полную силу.
+func _at(s: AudioStream, at: Vector3, db: float, pitch := 1.0, size := 4.5, track := 1) -> AudioStreamPlayer3D:
+	if s == null or db < -50.0:
+		return null
+	var p: AudioStreamPlayer3D
+	for i in _near.size():
+		_turn = (_turn + 1) % _near.size()
+		p = _near[_turn]
+		if not p.playing:
+			break
+	p.stop()
+	p.stream = s
+	p.bus = TRACKS[track]
+	p.position = at
+	p.volume_db = db
+	p.pitch_scale = clampf(pitch, 0.25, 4.0)
+	p.unit_size = size
+	p.play()
+	return p
+
+
+## Звук мастерской: он на столе, а не в мире.
+func _desk(what: String, db := 0.0, pitch := 1.0) -> void:
+	var s := _pick(what)
+	if s == null:
+		return
+	_turn_flat = (_turn_flat + 1) % _flat.size()
+	var p := _flat[_turn_flat]
+	p.stream = s
+	p.volume_db = db
+	p.pitch_scale = pitch * randf_range(0.985, 1.015)
+	p.play()
+
+
+# --- звери
+
+## Насколько зверь тяжёлый: 0 с кошку, 1 с быка и больше.
+static func _heavy(kilos: float) -> float:
+	return clampf(log(maxf(kilos, 1.0) / 8.0) / log(120.0), 0.0, 1.0)
+
+
+func _beast(view: CreatureView) -> Dictionary:
+	if view not in _beasts:
+		var b := {
+			kilos = 60.0, heavy = 0.4, legs = 4, air = false, high = 0.0, fall = 0.0, step = 0.0, tune = 0.2, bytes = PackedByteArray(), parts = -1,
+			voice = null, cries = [[], [], [], [], [], []], was = -1, murmur = randf_range(9.0, 20.0), mouth = null,
+		}
+		if ClassDB.class_exists("Voice"):
+			b.voice = ClassDB.instantiate("Voice")
+		_beasts[view] = b
+		view.stepped.connect(func(at: Vector3, _yaw: float, _r: float, kind: int, force: float, _way: Vector3) -> void: _step(view, at, kind, force))
+		view.changed.connect(func() -> void: b.tune = 0.35)
+		view.tree_exited.connect(func() -> void: _beasts.erase(view))
+	return _beasts[view]
+
+
+## Что под лапой.
+static func under(at: Vector3) -> String:
+	var land := Land.height(at.x, at.z)
+	if land < Land.water() - 0.02 and at.y < Land.water() + 0.05:
+		return "water"
+	if at.y > land + 0.06:
+		return "stone"
+	if Land.grass(at.x, at.z) > 0.45:
+		return "grass"
+	return "wet" if land < Land.water() + 0.12 else "sand"
+
+
+func _step(view: CreatureView, at: Vector3, kind: int, force: float) -> void:
+	var b := _beast(view)
+	var on := under(at)
+	var now := _clock
+	# шесть лап разом не должны греметь вшестеро
+	var crowd := -2.5 * log(maxf(b.legs / 4.0, 0.5)) / log(2.0) - (5.0 if now - b.step < 0.035 else 0.0)
+	b.step = now
+	var h: float = b.heavy
+	var db := lerpf(-13.0, -1.0, sqrt(force)) + lerpf(-7.0, 2.5, h) + crowd
+	var pitch := lerpf(1.32, 0.76, h) * randf_range(0.94, 1.07)
+	_at(_pick("step_" + on), at, db + (2.0 if on == "water" else 0.0), pitch)
+	if on == "stone" and kind in [1, 2]:
+		_at(_pick("step_hoof" if kind == 1 else "step_claws"), at, db - 2.0, pitch)
+	if on != "water":
+		_at(_pick("weight"), at, lerpf(-34.0, -1.0, h) + lerpf(-10.0, 1.0, force) + crowd, lerpf(1.5, 0.72, h) * randf_range(0.95, 1.05), lerpf(4.0, 8.0, h))
+
+
+func _take_off(view: CreatureView) -> void:
+	var b := _beast(view)
+	var at := view.global_position
+	var h: float = b.heavy
+	var on := under(at)
+	_at(_pick("step_" + on), at, lerpf(-3.0, 5.0, h), lerpf(1.25, 0.72, h))
+	_at(_pick("swing"), at + Vector3.UP * 0.4, -13.0, lerpf(1.2, 0.6, h))
+	if randf() < 0.75:
+		_cry(view, EFFORT, -3.0)
+
+
+func _touch_down(view: CreatureView, speed: float) -> void:
+	if speed < 1.6:
+		return
+	var b := _beast(view)
+	var at := view.global_position
+	var k := clampf((speed - 1.6) / 8.0, 0.0, 1.0)
+	var h: float = b.heavy
+	var on := under(at)
+	if on == "water":
+		_at(_pick("splash"), at, lerpf(-10.0, 1.0, k) + lerpf(-5.0, 3.0, h), lerpf(1.35, 0.78, h), 6.0)
+	else:
+		_at(_pick("step_" + on), at, lerpf(-4.0, 5.0, k) + lerpf(-3.0, 3.0, h), lerpf(1.1, 0.62, h))
+		_at(_pick("weight"), at, lerpf(-12.0, 3.0, k) + lerpf(-12.0, 3.0, h), lerpf(1.3, 0.62, h), 7.0)
+		if on in ["sand", "wet"] and k > 0.45:
+			_at(_pick("hit_ground"), at, lerpf(-22.0, -7.0, k) + lerpf(-4.0, 3.0, h), lerpf(1.2, 0.75, h))
+	if k > 0.55 and randf() < 0.8:
+		_cry(view, OOF, -2.0)
+
+
+## Рука или голова пошла вперёд.
+func swing(view: CreatureView, at: Vector3, power: float, how := 0) -> void:
+	_at(_pick("swing_big" if how > 0 or power > 0.6 else "swing"), at, lerpf(-9.0, 2.0, clampf(power, 0.0, 1.0)), lerpf(1.35, 0.72, clampf(power, 0.0, 1.0)) * randf_range(0.93, 1.07))
+	if power > 0.35 and randf() < 0.6:
+		_cry(view, EFFORT, -5.0)
+
+
+## Кому попало: зверь рядом с местом удара, но не тот, кто бил.
+func _hurt(by: CreatureView, at: Vector3) -> void:
+	var best: CreatureView = null
+	for v: CreatureView in _beasts:
+		if v != by and (best == null or v.global_position.distance_to(at) < best.global_position.distance_to(at)):
+			best = v
+	if best and best.global_position.distance_to(at) < 3.0:
+		_cry(best, PAIN)
+
+
+## Удар обо что угодно: "body", "stone", "wood", "grass", "ground", "water". `power` от 0 до 1.
+static func hit(at: Vector3, what: String, power: float) -> void:
+	if me == null:
+		return
+	power = clampf(power, 0.0, 1.0)
+	var db := lerpf(-15.0, 3.0, sqrt(power))
+	var pitch := lerpf(1.30, 0.78, power) * randf_range(0.94, 1.07)
+	if what == "grass":
+		me._at(me._pick("step_grass"), at, db + 5.0, pitch)
+		me._at(me._pick("step_grass"), at, db + 2.0, pitch * 0.8)
+	else:
+		me._at(me._pick(HIT.get(what, "hit_ground")), at, db, pitch, 6.0)
+
+
+## Голос зверя: 0 бормочет, 1 рад, 2 рык, 3 толкнулся, 4 тяжело сел, 5 больно.
+static func cry(view: CreatureView, what: int) -> void:
+	if me and view:
+		me._cry(view, what)
+
+
+func _cry(view: CreatureView, what: int, db := 0.0) -> void:
+	var b := _beast(view)
+	var list: Array = b.cries[clampi(what, 0, 5)]
+	if list.is_empty():
+		return
+	# рык и боль перебивают, остальное ждёт, пока зверь договорит
+	if b.mouth and b.mouth.playing and b.mouth.get_meta("whose", null) == view:
+		if what in [MURMUR, GLAD, EFFORT, OOF] or b.mouth.get_meta("what", 0) == what:
+			return
+		b.mouth.stop()
+	var i := randi() % list.size()
+	if list.size() > 1 and i == b.was:
+		i = (i + 1) % list.size()
+	b.was = i
+	b.murmur = randf_range(14.0, 34.0)
+	played["cry%d" % what] = played.get("cry%d" % what, 0) + 1
+	var head := view.global_transform * (view.body.nodes()[0] as Vector3)
+	b.mouth = _at(list[i], head, db, randf_range(0.96, 1.04), 14.0 if what == ROAR else 6.0)
+	if b.mouth:
+		b.mouth.set_meta("whose", view)
+		b.mouth.set_meta("what", what)
+
+
+## Тело изменилось: узнать вес и подобрать голос. Пока лепят, ждём.
+func _learn(view: CreatureView, b: Dictionary, dt: float) -> void:
+	if b.voice:
+		var d: Dictionary = b.voice.next()
+		if d:
+			var s := AudioStreamWAV.new()
+			s.format = AudioStreamWAV.FORMAT_16_BITS
+			s.mix_rate = 44100
+			s.data = d.pcm
+			var list: Array = b.cries[d.what]
+			if b.get("fresh", 0) > 0:
+				# первый из новых вытесняет все прежние того же вида
+				if not b.kept[d.what]:
+					b.kept[d.what] = true
+					list.clear()
+			list.append(s)
+	if b.tune <= 0.0:
+		return
+	if view == main.mine and main.hud.editor.busy():
+		return
+	b.tune -= dt
+	if b.tune > 0.0:
+		return
+	if not view.body.settled():
+		b.tune = 0.05 # вес известен только у достроенного тела
+		return
+	b.tune = 0.0
+	var bytes := view.body.bytes()
+	if bytes == b.bytes:
+		return
+	b.bytes = bytes
+	b.kilos = view.body.measures().z
+	b.heavy = _heavy(b.kilos)
+	b.legs = maxi(view.body.soles().size() / 7, 1)
+	var many := view.body.parts()
+	if view != main.mine and b.parts >= 0 and many > b.parts:
+		# сосед что-то прилепил: слышно и у тебя
+		_at(_pick("clay_stick"), view.global_position + Vector3.UP * 0.8, -4.0)
+	b.parts = many
+	if b.voice:
+		b.fresh = 1
+		b.kept = [false, false, false, false, false, false]
+		b.voice.tune(bytes, b.kilos)
+
+
+func _live(view: CreatureView, b: Dictionary, air: bool, moving: bool, dt: float) -> void:
+	var y := view.global_position.y
+	var up: float = (y - b.high) / maxf(dt, 0.001)
+	b.high = y
+	if air and not b.air and up > 0.4:
+		_take_off(view)
+	elif b.air and not air and view != main.mine:
+		_touch_down(view, b.fall)
+	b.fall = maxf(-up, b.fall * 0.92) if air else 0.0
+	b.air = air
+	if not moving and not air:
+		b.murmur -= dt
+		if b.murmur <= 0.0:
+			_cry(view, MURMUR, -4.0)
+			b.murmur = maxf(b.murmur, 6.0)
+
+
+# --- берег
+
+func _shore(dt: float) -> void:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var ear := cam.global_position
+	# ищем ближайшую воду понемногу: по лучу за кадр
+	var a := _look_round * TAU / 24.0
+	var land := Land.water()
+	for r: float in [0.0, 1.5, 3.0, 5.0, 7.5, 11.0, 16.0, 24.0, 36.0]:
+		if r >= _found:
+			break
+		var p := ear + Vector3(cos(a) * r, 0, sin(a) * r)
+		if Land.height(p.x, p.z) < land:
+			_found = r
+			_found_at = Vector3(p.x, land, p.z)
+			break
+	_look_round = (_look_round + 1) % 24
+	if _look_round == 0:
+		_sea = minf(_found, 48.0)
+		if _found < INF:
+			_edge = _found_at
+		_found = INF
+	var high := maxf(ear.y - land - 2.0, 0.0)
+	var soft := 1.0 - exp(-dt * 1.6)
+	var k := smoothstep(0.0, 40.0, _sea + high)
+	var open := clampf(Land.grass(ear.x, ear.z), 0.0, 1.0)
+	var want := {surf = lerpf(-7.0, -21.0, sqrt(k)), wind = lerpf(-15.0, -9.0, k), insects = lerpf(-33.0, -21.0, open * k)}
+	for what: String in _rings:
+		var p: AudioStreamPlayer = _rings[what]
+		p.volume_db = lerpf(p.volume_db, want[what], soft)
+	_lap.position = _lap.position.lerp(_edge, soft)
+	_lap.volume_db = lerpf(_lap.volume_db, -10.0, soft)
+	# кто-то живёт вдали и иногда подаёт голос
+	_far_in -= dt
+	if _far_in <= 0.0:
+		_far_in = randf_range(6.0, 19.0) if randf() < 0.75 else randf_range(0.7, 1.8)
+		var way := Vector3(randf_range(0.2, 1.0), 0, randf_range(-1.0, 1.0)).normalized()
+		var p := Vector3(ear.x, 0, ear.z) + way * randf_range(16.0, 42.0)
+		p.y = Land.height(p.x, p.z) + randf_range(2.0, 7.0)
+		if p.y > land + 2.0:
+			_at(_pick("far"), p, randf_range(-13.0, -6.0), randf_range(0.90, 1.12), 11.0, 2)
+
+
+# --- мастерская
+
+func _meet_all(n: Node) -> void:
+	_meet(n)
+	for c in n.get_children(true):
+		_meet_all(c)
+
+
+## На экране появилось что-то новое: если это можно нажать, оно зазвучит.
+func _meet(n: Node) -> void:
+	if not n is Control or n.has_meta("звук"):
+		return
+	if n is BaseButton:
+		n.set_meta("звук", true)
+		n.pressed.connect(func() -> void: _desk("ui_tap", -3.0))
+		n.mouse_entered.connect(_hover)
+	elif n is Slider:
+		n.set_meta("звук", true)
+		n.value_changed.connect(func(_v: float) -> void: _notch())
+	elif n.has_signal("pressed") or n.has_signal("taken"):
+		n.set_meta("звук", true)
+		if n.has_signal("hovered"):
+			n.connect("hovered", func(on: bool) -> void:
+				if on:
+					_hover())
+		if n.has_signal("pressed"):
+			n.connect("pressed", func() -> void: _pressed(n))
+		if n.has_signal("taken"):
+			# что именно везёт сигнал, звуку всё равно
+			var tail: int = n.get_signal_list().filter(func(s: Dictionary) -> bool: return s.name == "taken")[0].args.size()
+			n.connect("taken", (func() -> void:
+				if _paint(n):
+					_desk("brush")).unbind(tail))
+
+
+static func _paint(n: Node) -> bool:
+	var s := String(n.name)
+	return s.begins_with("cover") or s.begins_with("pattern") or s.begins_with("palette") or s.begins_with("color")
+
+
+func _hover() -> void:
+	if _may("hover", 0.045):
+		_desk("ui_hover", -4.0)
+
+
+func _notch() -> void:
+	if _may("notch", 0.045):
+		_desk("ui_notch", -5.0)
+
+
+func _pressed(n: Control) -> void:
+	var s := String(n.name)
+	if n.get("disabled"):
+		return
+	if s in ["undo", "redo"]:
+		if _may(s, 0.03):
+			_desk(s, -2.0)
+	elif s == "dice":
+		_desk("rattle")
+	elif s.begins_with("beast"):
+		_desk("clay_stick", -3.0, 0.8)
+	elif _paint(n):
+		_desk("brush")
+	elif s != "paw" and s != "trash":
+		_desk("ui_tap", -3.0)
+
+
+## Что сейчас делают руки на столе. Редактор ничего не сообщает, всё видно по нему самому.
+func _hands(dt: float) -> void:
+	var e: Editor = main.hud.editor
+	var was: int = _hand.mode
+	var now: int = e.mode
+	var carry := now == Editor.CARRY or now == Editor.END
+	var held := was == Editor.CARRY or was == Editor.END
+	var parts := e.body().parts()
+	if carry and not held:
+		_desk("clay_take" if e._look >= 0 else "clay_pluck")
+	elif held and not carry:
+		if e.part >= 0:
+			_desk("clay_stick")
+			if _hand.look >= 0 and randf() < 0.55:
+				_cry(main.mine, GLAD, -3.0)
+		else:
+			_desk("clay_toss")
+	elif not held and not carry and parts < _hand.parts and _hand.part >= 0 and e.part < 0:
+		_desk("clay_toss")
+	elif carry and e._landed and not _hand.landed:
+		if _may("notch", 0.09):
+			_desk("ui_notch", -3.0, 0.8)
+	var at := e._mouse
+	if now in [Editor.NODE, Editor.SKIN, Editor.TIP, Editor.JOINT, Editor.RING]:
+		_hand.went += at.distance_to(_hand.at)
+		var ring := now == Editor.RING
+		if _hand.went > (15.0 if ring else 24.0):
+			var fast := clampf(_hand.went / maxf(dt, 0.004) / 2500.0, 0.0, 1.0)
+			_hand.went = 0.0
+			if ring:
+				_notch()
+			elif _may("pull", 0.085):
+				_desk("clay_pull", lerpf(-8.0, 0.0, fast), lerpf(0.88, 1.2, fast))
+	else:
+		_hand.went = 0.0
+	if e._wheel != _hand.wheel and e._wheel_quiet > 0.0:
+		_notch()
+	_hand.wheel = e._wheel
+	_hand.mode = now
+	_hand.look = e._look
+	_hand.part = e.part
+	_hand.landed = e._landed
+	_hand.at = at
+	_hand.parts = parts
+
+
+# --- каждый кадр
+
+var _walking := false
+var _friends := 1
+
+func _process(dt: float) -> void:
+	_clock += dt
+	_shore(dt)
+	var walk: Walk = main.walk
+	for v: CreatureView in main.views.values():
+		var b := _beast(v)
+		_learn(v, b, dt)
+		if v == main.mine:
+			_live(v, b, walk.on and walk.air, walk.on and walk.speed > 0.4, dt)
+		elif main.views.find_key(v) in main.far:
+			var f: FarWalk = main.far[main.views.find_key(v)]
+			_live(v, b, f.air, not f.home and f.pace > 0.4, dt)
+		else:
+			_live(v, b, false, false, dt)
+	if walk.on != _walking:
+		_walking = walk.on
+		_desk("go_out" if _walking else "go_home", -4.0)
+	if not _walking:
+		_hands(dt)
+	var friends: int = main.net.players()
+	if friends != _friends:
+		_desk("friend_in" if friends > _friends else "friend_out")
+		_friends = friends
+
+
+func _unhandled_key_input(e: InputEvent) -> void:
+	if not e is InputEventKey or not e.pressed or e.echo or get_viewport().gui_get_focus_owner() is LineEdit:
+		return
+	if e.physical_keycode == KEY_M and not e.is_command_or_control_pressed():
+		mute = not mute
+		_apply()
+		save()
+	elif e.physical_keycode == KEY_R and main.walk.on:
+		if _may("roar", 1.1):
+			_cry(main.mine, ROAR)
+			called.emit(ROAR)
+	elif e.is_command_or_control_pressed() and not main.walk.on and e.physical_keycode in [KEY_Z, KEY_Y]:
+		var back: bool = e.physical_keycode == KEY_Z and not e.shift_pressed
+		if (main.mine.body.can_undo() if back else main.mine.body.can_redo()) and _may("undo" if back else "redo", 0.03):
+			_desk("undo" if back else "redo", -2.0)

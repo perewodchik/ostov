@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/creature", "crates/motion", "crates/wire", "crates/world", "crates/bridge"]
+members = ["crates/creature", "crates/motion", "crates/sound", "crates/wire", "crates/world", "crates/bridge"]
 exclude = ["spikes"]
 
 [workspace.package]
