@@ -88,6 +88,8 @@ func feed(dt: float) -> void:
 	var d := body.next_piece()
 	if d:
 		var l := _layers[d.layer]
+		if d.first:
+			l.coming.clear()
 		if "surface" in d:
 			var m := ArrayMesh.new()
 			RenderingServer.mesh_add_surface(m.get_rid(), d.surface)

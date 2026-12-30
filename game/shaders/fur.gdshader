@@ -17,6 +17,7 @@ void vertex() {
 	float root = mix(0.30, 1.0, smoothstep(0.0, 0.55, t));
 	tint = c * root * mix(0.6, 1.0, COLOR.r) * (1.0 + 0.22 * t * t);
 	lit = warm(CUSTOM1.x, clamp(dot(NORMAL, normalize((inverse(MODEL_MATRIX) * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz - VERTEX)), 0.0, 1.0), VERTEX) * (0.4 + 0.6 * t);
+	if (only >= 0.0 && CUSTOM1.x < 0.5 && distance(CUSTOM0.xyz, crop.xyz) > crop.w) VERTEX = vec3(0.0); // чужой пучок: стянут в точку и не виден
 	VERTEX = plop(VERTEX, NORMAL);
 	vec3 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	VERTEX += vec3(sin(TIME * 1.7 + w.z * 5.0 + w.y * 3.0), 0.0, cos(TIME * 1.3 + w.x * 6.0)) * 0.0035 * t * t * wind;

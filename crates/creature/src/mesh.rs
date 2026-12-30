@@ -61,6 +61,9 @@ impl Mesh {
                 // то, что займёт более мелкая сетка, незачем и считать
                 let holes: Vec<(Vec3, f32)> = ups[..if j == 0 { ups.len() } else { j - 1 }].iter().map(|u| (u.0, u.1 - 2.0 * k)).collect();
                 let print = c.print(*zone, *k, &holes);
+                if stop() {
+                    return (print, Mesh::default());
+                }
                 (print, old.get(&print).cloned().unwrap_or_else(|| Mesh::surface(c, *k, *zone, &holes, None, stop)))
             })
             .collect();
@@ -115,6 +118,8 @@ impl Mesh {
                 let own = crate::creature::Owner { part: s.piece as u8 + 1, flip: s.flip };
                 let mine: Vec<bool> = m.skin.iter().map(|k| k.owner == own).collect();
                 m.keep(|t| t.iter().any(|i| mine[*i as usize]));
+                // кромка тоже едет с частью, а не держится за соседей
+                m.skin.iter_mut().for_each(|k| k.owner = own);
                 if let Some(o) = c.solids.iter().find(|o| o.piece == s.piece && o.flip != s.flip) {
                     let twin = m.mirrored(s, o);
                     m.join(twin);
@@ -337,6 +342,9 @@ impl Mesh {
             live.extend(next.par_iter().filter_map(|b| Some(around(b)).filter(|n| !idle(b, n)).and_then(|n| sample(b, n))).collect::<Vec<_>>());
         }
 
+        if stop() {
+            return Mesh::default();
+        }
         let mut m = Mesh::default();
         let mut own: HashMap<Block, Vec<u32>> = HashMap::with_capacity(live.len());
         // у каждой точки: её блок и наклон поля в её ячейке

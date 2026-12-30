@@ -39,6 +39,11 @@ struct Foot {
     hip: Vec3,
 }
 
+impl Foot {
+    /// Ещё нигде не стояла.
+    const NEW: Foot = Foot { plant: Vec3::NAN, swing: None, roll: 0.0, lift: 0.0, taut: false, yaw: 0.0, hip: Vec3::ZERO };
+}
+
 /// Груз на пружине: догоняет место, где должен быть, проскакивает и качается.
 /// Живёт в мире, поэтому сам отстаёт на поворотах и подпрыгивает на приземлении.
 #[derive(Clone, Copy, Debug, Default)]
@@ -181,6 +186,13 @@ fn blend(bones: &[Affine3A], b: &Bind) -> Affine3A {
     m
 }
 
+/// Поворот без растяжения.
+fn upright(m: &Affine3A) -> creature::glam::Mat3A {
+    let y = m.matrix3.y_axis.normalize_or(creature::glam::Vec3A::Y);
+    let z = (m.matrix3.z_axis - y * m.matrix3.z_axis.dot(y)).normalize_or(creature::glam::Vec3A::Z);
+    creature::glam::Mat3A::from_cols(y.cross(z), y, z)
+}
+
 fn follow(now: &mut f32, to: f32, rate: f32, dt: f32) {
     *now += (to - *now) * (1.0 - (-rate * dt).exp());
 }
@@ -246,12 +258,21 @@ impl Walker {
 
     /// Новое тело посреди шага: стопы остаются, где стояли, если пар столько же.
     pub fn adopt(&mut self, rest: Rest) {
-        if rest.limbs.len() != self.rest.limbs.len() {
+        // ногу узнаём по бирке: в списке её могли переставить, и чужая стопа увела бы её через всё тело
+        let was = |tag: u16, side: f32, i: usize, all: &[(u16, f32)], same: bool| {
+            if tag == 0 { same.then_some(i) } else { all.iter().position(|o| *o == (tag, side)) }
+        };
+        let limbs: Vec<(u16, f32)> = self.rest.limbs.iter().map(|o| (o.tag, o.side)).collect();
+        let soft: Vec<(u16, f32)> = self.rest.loose.iter().map(|o| (o.tag, o.side)).collect();
+        if !self.fresh && self.feet.len() == self.rest.limbs.len() {
+            let same = rest.limbs.len() == self.rest.limbs.len();
+            let from: Vec<Option<usize>> = rest.limbs.iter().enumerate().map(|(i, l)| was(l.tag, l.side, i, &limbs, same)).collect();
+            self.feet = from.iter().zip(&rest.limbs).map(|(k, l)| k.map_or(Foot { hip: l.hip, ..Foot::NEW }, |k| self.feet[k])).collect();
+        } else {
             self.fresh = true;
         }
-        if rest.loose.len() != self.loose.len() {
-            self.loose = vec![Bob::default(); rest.loose.len()];
-        }
+        let same = rest.loose.len() == self.loose.len();
+        self.loose = rest.loose.iter().enumerate().map(|(i, l)| was(l.tag, l.side, i, &soft, same).and_then(|k| self.loose.get(k).copied()).unwrap_or_default()).collect();
         self.stance = Stance::of(&rest);
         if self.fresh {
             self.now = self.stance;
@@ -376,6 +397,11 @@ impl Walker {
             self.feet = (0..self.rest.limbs.len())
                 .map(|i| Foot { plant: self.neutral(i, d).with_y(ground.get(i).copied().unwrap_or(d.pos.y)), swing: None, roll: 0.0, lift: 0.0, taut: false, yaw: d.yaw, hip: self.rest.limbs[i].hip })
                 .collect();
+        }
+        for i in 0..self.feet.len() {
+            if self.feet[i].plant.is_nan() {
+                self.feet[i] = Foot { plant: self.neutral(i, d).with_y(ground.get(i).copied().unwrap_or(d.pos.y)), yaw: d.yaw, hip: self.rest.limbs[i].hip, ..Foot::NEW };
+            }
         }
         self.time += dt;
         let flat = d.vel.with_y(0.0).length();
@@ -669,9 +695,11 @@ impl Walker {
         self.bones[HEAD] = about(n0, level, back[0].transform_point3(n0));
 
         for (i, l) in r.limbs.iter().enumerate() {
-            let hip = hold(&back, l.at, l.hip);
+            // рука на голове или на другой руке едет вместе с ними, а не с хребтом
+            let host = l.host.map(|b| self.host(&b));
+            let hip = host.map_or_else(|| hold(&back, l.at, l.hip), |m| m.transform_point3(l.hip));
             let k = (l.at.round() as usize).min(back.len() - 1);
-            let trunk = Quat::from_affine3(&back[k]);
+            let trunk = Quat::from_mat3a(&upright(&host.unwrap_or(back[k])));
             let base = LIMB + i * PER_LIMB;
             self.feet[i].hip = hip;
             let (l1, l2) = (l.hip.distance(l.knee), l.knee.distance(l.ankle));
@@ -749,6 +777,21 @@ impl Walker {
         }
     }
 
+    /// Где сейчас то, за что держатся. Кости мелочи считаются после ног, поэтому берём то, на чём сидит она сама.
+    fn host(&self, b: &Bind) -> Affine3A {
+        let mut m = Affine3A { matrix3: creature::glam::Mat3A::ZERO, translation: creature::glam::Vec3A::ZERO };
+        for i in (0..4).filter(|i| b.share[*i] > 0.0) {
+            let mut k = b.bone[i] as usize;
+            if (LOOSE..OWN).contains(&k) {
+                k = self.rest.loose.get(k - LOOSE).map_or(HEAD, |l| l.own);
+            }
+            let o = if k >= OWN { self.rest.owns.get(k - OWN).map_or(self.bones[HEAD], |b| self.host(b)) } else { self.bones[k] };
+            m.matrix3 += o.matrix3 * b.share[i];
+            m.translation += o.translation * b.share[i];
+        }
+        m
+    }
+
     /// Уши, плавники и хоботы: каждый поворачивается у корня вслед за своим грузом.
     fn dangle(&mut self, dt: f32, d: &Drive) {
         let turn = Quat::from_rotation_y(d.yaw);
@@ -763,7 +806,7 @@ impl Walker {
             let (root, tip) = (host.transform_point3(l.root), host.transform_point3(l.tip));
             let long = root.distance(tip).max(0.01);
             // воздух на бегу прижимает назад, но не до конца
-            let off = turn.inverse() * self.loose[k].chase(d.pos + turn * tip, l.rate, 0.26, 1.1 * l.rate, 0.75 * long, dt) * (1.0 - self.calm);
+            let off = turn.inverse() * self.loose[k].chase(d.pos + turn * tip, l.rate, 0.26, 1.1 * l.rate, 0.75 * long * (1.25 * l.slim).min(1.0), dt) * (1.0 - self.calm);
             let q = Quat::from_rotation_arc((tip - root).normalize_or(Vec3::Y), (tip + off - root).normalize_or(Vec3::Y));
             self.bones[LOOSE + k] = Affine3A::from_translation(root) * Affine3A::from_quat(q) * Affine3A::from_translation(-root) * host;
         }

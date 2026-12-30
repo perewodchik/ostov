@@ -21,7 +21,7 @@ fn main() {
         }
         let fine = cell_for(g.length(), false);
         let c = Creature::new(&g, fine);
-        time("рамки", &mut || { let f = c.frames(); std::hint::black_box(c.fit(&f, &f, &|_| false)); });
+        time("рамки", &mut || { let f = c.frames(); std::hint::black_box(c.fit(&f, &f, true, &|_| false)); });
         for i in 0..g.pieces.len() {
             let m = Mesh::parts(&c, fine, &|p| p == i, creature::mesh::NEVER);
             time(&format!("одна часть {i} ({:?}), {} точек", g.pieces[i].design().group as u8, m.pos.len()), &mut || { Mesh::parts(&c, fine, &|p| p == i, creature::mesh::NEVER); });

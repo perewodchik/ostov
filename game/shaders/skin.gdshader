@@ -21,7 +21,7 @@ void vertex() {
 
 void fragment() {
 	vec3 p = rest.xyz;
-	if (only >= 0.0 && owner < 0.5 && distance(p, crop.xyz) > crop.w) discard;
+	if (only >= 0.0 && (owner < 0.5 || whole) && distance(p, crop.xyz) > crop.w) discard;
 	vec3 n = normalize(obj_n);
 	float bare = COLOR.a, wet = more.y, flesh = more.w, open = COLOR.r;
 	float limb = clamp(-rest.w, 0.0, 1.0), head = clamp(rest.w, 0.0, 1.0);

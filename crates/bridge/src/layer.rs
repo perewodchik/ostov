@@ -64,6 +64,8 @@ pub struct Layer {
     pub lo: Vec3,
     pub hi: Vec3,
     pub ready: Mutex<Vec<(Kind, Surface)>>,
+    /// Сколько кусков было вначале.
+    pub lots: usize,
 }
 
 fn whose(c: &Creature, o: Owner) -> Whose {
@@ -260,30 +262,6 @@ fn cut(format: u64, index: &[u32], points: usize, lo: Vec3, hi: Vec3, put: &dyn 
     out
 }
 
-/// Часть строится отдельно и ни за что вокруг не держится: только за свои кости.
-fn alone(c: &Creature, b: &Bind, o: Owner) -> Bind {
-    let Some(s) = (o.part > 0).then(|| c.solids.iter().find(|s| s.piece == o.part as usize - 1 && s.flip == o.flip)).flatten() else { return *b };
-    let first = s.own.bone[0] as usize;
-    let mine = |k: usize| k >= first && k < first + if s.limb.is_some() { 4 } else { 1 } || s.loose.is_some_and(|l| k == LOOSE + l);
-    let mut r = Bind::default();
-    let mut sum = 0.0;
-    for i in (0..4).filter(|i| b.share[*i] > 0.0 && mine(b.bone[*i] as usize)) {
-        (r.bone[i], r.share[i]) = (b.bone[i], b.share[i]);
-        sum += b.share[i];
-    }
-    if sum < 0.02 {
-        return s.own;
-    }
-    r.share.iter_mut().for_each(|v| *v /= sum);
-    // первая доля не должна быть пустой: по ней узнают, что кость одна
-    if r.share[0] == 0.0 {
-        let k = (0..4).max_by(|a, b| r.share[*a].total_cmp(&r.share[*b])).unwrap();
-        r.bone.swap(0, k);
-        r.share.swap(0, k);
-    }
-    r
-}
-
 const _: () = assert!(LIMB < LOOSE && LOOSE < OWN);
 
 impl Layer {
@@ -323,10 +301,14 @@ impl Layer {
         let rest = Rest { kilos, heart, ..Rest::new(g, &plain) };
         let mut ready = vec![];
         if parts {
-            for k in &mut m.skin {
-                k.bind = alone(&c, &k.bind, k.owner);
+            // часть строится отдельно и ни за что вокруг не держится: только за свои кости
+            for (k, p) in m.skin.iter_mut().zip(&m.pos) {
+                k.bind = c.lone(k.owner, *p).unwrap_or(k.bind);
             }
-            c.hard_bind = c.hard_bind.iter().zip(&c.hard_owner).map(|(b, o)| alone(&c, b, *o)).collect();
+        }
+        if parts {
+            // ряд шипов гнётся вместе со спиной, а пока его несут, едет целиком
+            c.hard_bind = c.hard_bind.iter().zip(&c.hard_owner).map(|(b, o)| if (b.bone[0] as usize) < LIMB { c.solids.iter().find(|s| s.piece + 1 == o.part as usize && s.flip == o.flip).map_or(*b, |s| s.own) } else { *b }).collect();
         }
         let mut hard = std::mem::take(&mut c.hard);
         let (mut hard_bind, mut hard_owner) = (std::mem::take(&mut c.hard_bind), std::mem::take(&mut c.hard_owner));
@@ -379,7 +361,7 @@ impl Layer {
             (Kind::Fur, p.done())
         }).collect::<Vec<_>>());
         ready.reverse();
-        Layer { genome: g.clone(), frames: plain.frames(), rest, skin, hard: hard_net, draft, tags, per, lo, hi, ready: Mutex::new(ready) }
+        Layer { genome: g.clone(), frames: plain.frames(), rest, skin, hard: hard_net, draft, tags, per, lo, hi, lots: ready.len(), ready: Mutex::new(ready) }
     }
 }
 
