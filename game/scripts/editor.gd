@@ -135,7 +135,7 @@ func look_for(drawer: int) -> void:
 		8:
 			at = Vector3(0, n[last].y, n[last].z).lerp(Vector3(0, n[last - 3].y, n[last - 3].z), 0.5)
 			r = minf(maxf(long * 0.24, maxf(high * 0.28, 0.30)), r)
-	if r < high * 0.55 and drawer not in [4, 5, 6]: low = r * (0.42 if drawer != 7 else 0.25) # само место ниже середины, ближе к деталям
+	if drawer in [0, 1, 2, 3, 7, 8] and r < high * 0.55: low = r * (0.42 if drawer != 7 else 0.25) # само место ниже середины, ближе к деталям
 	camera.frame(view.home + at + Vector3(0, low, 0), r)
 
 
