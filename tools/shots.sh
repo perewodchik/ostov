@@ -5,4 +5,4 @@
 out=$1; shift; mkdir -p "$out"
 case "$1" in group=*) ;; *) set -- "shots=$out" "$@" ;; esac
 cd "$(dirname "$0")/../game" || exit 1
-xvfb-run -a -s "-screen 0 1920x1080x24" godot --audio-driver Dummy --path . --resolution "${SIZE:-960x540}" -- "$@" 2>&1 | grep -E "кадр|ERROR|SCRIPT|at:" | grep -vE "leaked|cleanup|_free_rids|XDG|godot-rust"
+xvfb-run -a -s "-screen 0 1920x1080x24" godot --audio-driver Dummy --path . --resolution "${SIZE:-960x540}" -- "$@" 2>&1 | grep -E "кадр|верно|НЕВЕРНО|ИТОГ|ERROR|SCRIPT|at:" | grep -vE "leaked|cleanup|_free_rids|XDG|godot-rust"

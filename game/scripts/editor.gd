@@ -493,7 +493,7 @@ func _process(dt: float) -> void:
 	view.hot = part if mode == CARRY else -1 if busy() else _limb if mode == END else _hit.get("part", -1)
 	if mode == END:
 		view.hot = _limb
-	var want := 1.0 if skeleton or busy() or _wheel_quiet > 0.0 or _hit or _grip or part >= 0 else 0.0
+	var want: float = 1.0 if skeleton or busy() or _wheel_quiet > 0.0 or _hit or _grip or part >= 0 else 0.0
 	_seen = move_toward(_seen, want, dt * 6.0)
 	_ghost = move_toward(_ghost, 0.0 if _landed else 1.0, dt * 7.0)
 	_swing = lerpf(_swing, 0.0, 1.0 - exp(-dt * 6.0))
@@ -540,7 +540,7 @@ func _draw() -> void:
 		return
 	var nodes := body().nodes()
 	var sections := body().sections()
-	var trunk := mode in [NODE, SKIN] or _grip.begins_with("node") or skeleton or (mode == IDLE and _hit.get("part", 0) < 0) or (_wheel_quiet > 0.0 and _wheel_on == "body")
+	var trunk: bool = mode in [NODE, SKIN] or _grip.begins_with("node") or skeleton or (mode == IDLE and _hit.get("part", 0) < 0) or (_wheel_quiet > 0.0 and _wheel_on == "body")
 	if trunk:
 		var ink := Color(Look.PAPER, 0.85 * _seen)
 		var line := PackedVector2Array()
