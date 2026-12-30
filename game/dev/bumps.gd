@@ -31,6 +31,7 @@ func _ready() -> void:
 		"odd": await _odd()
 		"pair": await _pair()
 		"one": await _one()
+		"cost": await _cost()
 		"look":
 			for who: String in args.get("who", "p1").split("+"):
 				await _wear(who)
@@ -298,3 +299,27 @@ func _look(who: String) -> void:
 		RenderingServer.render_loop_enabled = false
 		t += get_process_delta_time()
 		n += 1
+
+
+## Сколько стоит твёрдое тело за кадр: в чистом поле, у камня, вплотную к соседу.
+func _cost() -> void:
+	for spot: Array in [["в поле", Vector3(0, 0, 0), 0.0, false], ["у камня", Vector3(3.4, 0, 3.6), 0.0, false], ["у соседа", Vector3(0, 0, 0), 0.0, true]]:
+		var at: Vector3 = spot[1]
+		at.y = Land.height(at.x, at.z)
+		w.start(at, spot[2])
+		w.puppet = Vector4(0, 1, 1, 0)
+		await get_tree().process_frame
+		var o := Hull.new()
+		o.shape(b)
+		o.at = at + Vector3(0.7, 0, 0)
+		var all: Array[Hull] = []
+		if spot[3]: all.append(o)
+		w.hull.at = at
+		w.hull.yaw = spot[2]
+		var space := w.get_world_3d().direct_space_state
+		var t0 := Time.get_ticks_usec()
+		for i in 500:
+			w.hull.shape(b)
+			w.hull.slide(space, Vector3(0, -0.01, 0.15), 1.0 / 60.0, all)
+		var us := (Time.get_ticks_usec() - t0) / 500.0
+		expect(us < 700.0, "%s: %.0f мкс за кадр на рывке" % [spot[0], us])

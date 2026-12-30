@@ -542,7 +542,7 @@ impl Walker {
         // бедро должно доставать до каждой опорной стопы: если нет, тело оседает
         let base = |lift: f32| -> (Vec3, Quat) {
             let m = nodes[mid as usize].lerp(nodes[(mid as usize + 1).min(nodes.len() - 1)], mid.fract());
-            (m + Vec3::new(sway, lift, 0.0), Quat::from_rotation_x(-self.pitch - rock - 0.55 * self.surge + tip) * Quat::from_rotation_z(-lean + self.roll - list + self.tilt))
+            (m + Vec3::new(sway, lift, 0.0), Quat::from_rotation_x(-self.pitch - rock - 0.55 * self.surge + tip) * Quat::from_rotation_z(-lean + self.roll - list - self.tilt))
         };
         let spine = |lift: f32, whip: [Vec2; 2]| -> Vec<Affine3A> {
             let (p0, q0) = base(lift);

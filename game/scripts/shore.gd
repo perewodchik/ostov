@@ -260,7 +260,7 @@ func _stones() -> void:
 			var lump := StaticBody3D.new()
 			lump.collision_layer = Hull.ROCK
 			var whole := CollisionShape3D.new()
-			whole.shape = far.create_convex_shape()
+			whole.shape = far.create_convex_shape(true, true)
 			lump.add_child(whole)
 			b.add_child(lump)
 			b.transform = Transform3D(Basis(Vector3.UP, s[2]), s[0])
