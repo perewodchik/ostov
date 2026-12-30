@@ -12,9 +12,12 @@ var mine: CreatureView
 var walk := Walk.new()
 var meter := Meter.new()
 var far := {} # камень -> FarWalk
+var sounds := Sounds.new()
 
 
 func _ready() -> void:
+	sounds.main = self
+	add_child(sounds)
 	add_child(shore)
 	add_child(camera)
 	add_child(net)

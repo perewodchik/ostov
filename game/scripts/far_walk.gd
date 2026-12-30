@@ -8,6 +8,9 @@ const LATE := 0.11
 var view: CreatureView
 ## Стоит ли он сейчас у себя на столе редактора.
 var home := true
+## В прыжке ли он и как быстро бежит: по ним его слышно.
+var air := false
+var pace := 0.0
 var _path: Array[Dictionary] = []
 var _clock := INF # насколько наши часы впереди его, с учётом дороги
 var _shape := CapsuleShape3D.new()
@@ -65,6 +68,8 @@ func _process(dt: float) -> void:
 		return
 	var s := at(now() - _clock - LATE)
 	home = s.how == 0
+	air = s.how == 2
+	pace = Vector2(s.vel.x, s.vel.z).length()
 	_col.disabled = home
 	if home:
 		view.at_home()
