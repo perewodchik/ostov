@@ -37,7 +37,9 @@ void light() {
 	vec3 sun = LIGHT_COLOR * ATTENUATION / PI;
 	DIFFUSE_LIGHT += sun * max(nl + 0.45, 0.0) / 2.1;
 	float edge = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 2.2);
-	float against = pow(clamp(dot(-VIEW, LIGHT) * 0.5 + 0.5, 0.0, 1.0), 2.0);
+	// белый мех и так светлый: полный свет выбивает его в сплошное белое пятно
+	float calm = mix(1.0, 0.30, smoothstep(0.15, 0.65, dot(ALBEDO, vec3(0.3, 0.6, 0.1))));
+	float against = calm * pow(clamp(dot(-VIEW, LIGHT) * 0.5 + 0.5, 0.0, 1.0), 2.0);
 	DIFFUSE_LIGHT += sun * edge * against * smoothstep(0.15, 1.0, tip) * 3.8;
 	SPECULAR_LIGHT += sun * vec3(1.0, 0.90, 0.74) * edge * against * smoothstep(0.45, 1.0, tip) * 0.42;
 	// шелковистый блик поперёк волоса

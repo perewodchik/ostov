@@ -1,0 +1,82 @@
+extends Node
+# Эффекты по одному, каждый на своём месте: tools/robot.sh effects=папка [only=splash,prints] [who=p0] [tag=a] [grade=2]
+# Полёт и бег считаются без рисования, рисуются только последние кадры.
+#   off=shafts,motes,grade выключает эффект: так снимаются кадры «без него»
+#   strip=6 every=2 снимает подряд несколько кадров
+
+# имя: [откуда бежит x z, куда, как (вперёд, рывок), сколько секунд, прыжок за сколько до конца, камера: откуда смотрит, наклон, даль]
+const SCENES := {
+	splash = [Vector2(-10.6, 13.0), PI, 1.0, 1.3, 0.0, 4.5, 0.05, 3.4],
+	dive = [Vector2(-10.6, 13.0), PI, 1.0, 1.5, 0.62, 4.5, 0.05, 3.8],
+	wade = [Vector2(-10.6, 10.0), PI, 0.0, 1.3, 0.0, 0.6, 0.16, 3.4],
+	prints = [Vector2(-4.4, 9.0), PI, 0.0, 2.0, 0.0, -0.7, 0.35, 3.6],
+	dust = [Vector2(-4.4, 9.0), PI, 1.0, 1.2, 0.0, 1.57, 0.05, 3.4],
+	sun = [Vector2(6.0, -9.0), 5.53, 0.0, 1.0, 0.0, 2.39, -0.04, 4.6],
+	rim = [Vector2(-3.0, 2.0), 0.9, 0.0, 0.7, 0.0, 2.75, 0.04, 2.6],
+	hip = [Vector2(-4.4, 9.0), PI, 1.0, 1.2, 0.0, 1.57, 0.04, 2.8],
+	palms = [Vector2(4.0, 8.0), 1.2, 0.0, 0.8, 0.0, -1.3, 0.0, 4.6],
+	home = [Vector2(0.0, 0.0), 0.3, 0.0, 0.3, 0.0, 0.92, 0.06, 4.6],
+}
+var main: Node3D
+var args := {}
+
+
+func _ready() -> void:
+	RenderingServer.render_loop_enabled = false
+	var c: Orbit = main.camera
+	var w: Walk = main.walk
+	var b: Sculptor = main.mine.body
+	var tag: String = args.get("tag", "a")
+	DirAccess.make_dir_recursive_absolute(args.effects)
+	main.hud.visible = false
+	var who: String = args.get("who", "p0")
+	if who.begins_with("p"): b.preset(int(who.substr(1)))
+	else: b.surprise(int(who))
+	while not b.settled(): await get_tree().process_frame
+	await get_tree().process_frame
+	main.shore.grade(int(args.get("grade", "2")))
+	for what: String in args.get("off", "").split(",", false): _off(what)
+	main.go(true)
+	main.hud.visible = false
+	for name_: String in args.get("only", ",".join(SCENES.keys())).split(","):
+		var s: Array = SCENES[name_]
+		RenderingServer.render_loop_enabled = false
+		var at: Vector2 = s[0]
+		w.start(Vector3(at.x, maxf(Land.height(at.x, at.y), Land.water() - 0.4), at.y), s[1])
+		main.mine.stride(0.03, w.position, w.yaw, Vector3.ZERO, false)
+		c.start_chase(b.frame(), s[1])
+		var strip := int(args.get("strip", "1"))
+		var every := int(args.get("every", "2"))
+		var t := 0.0
+		var shot := 0
+		var warm := int(args.get("warm", "6")) if strip == 1 else 1
+		var last := int(float(args.get("time", str(s[3]))) * 30.0)
+		get_viewport().use_taa = strip == 1
+		for i in last + (strip - 1) * every + 1:
+			c._idle = -99.0
+			c.yaw = s[5]
+			c.pitch = s[6]
+			c.dist = s[7]
+			if i == 0: c.snap()
+			var left := last - i
+			w.puppet = Vector4(sin(c.yaw + PI - s[1]), cos(c.yaw + PI - s[1]), s[2], float(s[4] > 0.0 and absi(left - int(s[4] * 30.0)) < 2))
+			var draw := left < warm and (strip == 1 or (i - last) % every == 0)
+			RenderingServer.render_loop_enabled = draw
+			await get_tree().process_frame
+			if draw:
+				await RenderingServer.frame_post_draw
+				if left <= 0:
+					get_viewport().get_texture().get_image().save_png("%s/%s_%s%s.png" % [args.effects, name_, tag, "" if strip == 1 else "_%02d" % shot])
+					shot += 1
+		print("кадр ", name_, " зверь ", w.position.snapped(Vector3.ONE * 0.01), " скорость ", snappedf(w.speed, 0.1), " камера ", c.global_position.snapped(Vector3.ONE * 0.1), " мс ", Time.get_ticks_msec())
+	get_tree().quit()
+
+
+func _off(what: String) -> void:
+	var s: Shore = main.shore
+	match what:
+		"shafts": s._shafts.visible = false
+		"motes": s._motes.visible = false
+		"grade": s._env.adjustment_enabled = false
+		"traces": s.traces.visible = false
+		"fog": s._env.volumetric_fog_enabled = false

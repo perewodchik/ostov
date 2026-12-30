@@ -102,15 +102,23 @@ void fragment() {
 	// пена у берега: полосы бегут к кромке
 	vec3 bw = (INV_VIEW_MATRIX * vec4(floor0, 1.0)).xyz;
 	float over = max(world.y - bw.y, 0.0);
-	float lace = fbm(vec3(world.xz * 3.2, TIME * 0.25)) * 0.6 + vnoise(vec3(world.xz * 13.0, TIME * 0.6)) * 0.4;
-	float run = sin(over * 34.0 - TIME * 1.6 + lace * 5.0) * 0.5 + 0.5;
-	float foam = smoothstep(0.17, 0.0, over) * smoothstep(0.36, 0.66, lace * 0.75 + run * 0.35) + smoothstep(0.022, 0.0, over) * 0.45 * lace;
+	float churn = clamp(hop.z, 0.0, 1.0);
 	// вдоль взгляда вода над дном тянется далеко, а пена нужна только у самой кромки
-	foam *= smoothstep(0.85, 0.15, length(bw.xz - world.xz)) * smoothstep(60.0, 25.0, dist);
-	float fizz = vnoise(vec3(world.xz * 21.0, now * 1.3)) * 0.55 + vnoise(vec3(world.xz * 47.0, now * 2.0)) * 0.45;
-	float churn = clamp(hop.z, 0.0, 1.0) * smoothstep(0.80 - 0.42 * clamp(hop.z, 0.0, 1.0), 0.92, fizz + 0.16);
-	foam = clamp(foam + churn * 0.8, 0.0, 1.0) * 0.82;
-	vec3 white = vec3(0.86, 0.90, 0.90);
+	float edge = smoothstep(0.13, 0.0, over) * smoothstep(0.85, 0.15, length(bw.xz - world.xz)) * smoothstep(60.0, 25.0, dist);
+	float foam = 0.0;
+	if (edge > 0.0 || churn > 0.01) {
+		// кружево из лопнувших пузырей: сетка с дырами, крупная и мелкая, и набегающая волна сгущает её
+		vec3 a, b;
+		vec2 q = world.xz + w.xy * 0.9;
+		float big = cells(vec3(q * 3.1, TIME * 0.10), 1.0, a).x;
+		float tiny = cells(vec3(q * 9.0 + a.xy * 0.2, TIME * 0.22), 1.0, b).x;
+		float lazy = vnoise(vec3(world.xz * 0.55, TIME * 0.12));
+		float beat = pow(sin(over * 46.0 + TIME * 0.9 + lazy * 9.0) * 0.5 + 0.5, 2.5);
+		float much = clamp(edge * (0.16 + 0.62 * beat) * (0.45 + 0.9 * lazy) + smoothstep(0.018, 0.002, over) * edge * 0.35 + churn * 0.85, 0.0, 1.0);
+		float web = (1.0 - smoothstep(0.0, 0.05 + 0.42 * much, big)) * 0.75 + (1.0 - smoothstep(0.0, 0.10 + 0.55 * much, tiny)) * 0.55;
+		foam = clamp(web, 0.0, 1.0) * smoothstep(0.02, 0.55, much) * 0.80;
+	}
+	vec3 white = vec3(0.62, 0.67, 0.68);
 	ALBEDO = mix(vec3(0.0), white, foam);
 	EMISSION = (below * (1.0 - fres) + hit * fres) * (1.0 - foam);
 	ROUGHNESS = mix(0.045 + 0.10 * (1.0 - calm), 0.8, foam);
