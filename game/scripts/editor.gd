@@ -57,7 +57,7 @@ func _ready() -> void:
 func look_whole() -> void:
 	var box := view.box()
 	var high := box.position.y + box.size.y
-	camera.frame(view.position + Vector3(0, high * 0.5, box.get_center().z), maxf(high * 0.58, box.size.z * 0.40))
+	camera.frame(view.position + Vector3(0, high * 0.5, box.get_center().z), maxf(high * 0.64, box.size.z * 0.40))
 
 
 ## Ящик открыли: глаза и рты лепят на голове, стопы на ногах, туда камера и подходит.
