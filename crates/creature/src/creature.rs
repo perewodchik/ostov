@@ -46,6 +46,9 @@ pub struct Creature {
     /// За какую кость держится каждая точка твёрдых деталей и чья она.
     pub hard_bind: Vec<Bind>,
     pub hard_owner: Vec<Owner>,
+    /// Самые мягкие стыки: у черепов и у всего остального, м.
+    jaw: f32,
+    root: f32,
     /// Отпечатки формы туловища и каждой части вместе с её основой.
     trunk_key: u64,
     keys: Vec<u64>,
@@ -111,6 +114,11 @@ fn vary(t: f32, by: f32) -> f32 {
     by.powf(2.0 * t - 1.0)
 }
 
+/// Докуда достаёт самый мягкий стык среди частей.
+fn soften(parts: &[Part], k: f32) -> f32 {
+    1.5 * parts.iter().map(|p| p.k).fold(k, f32::max) * parts.iter().map(Part::slope).fold(1.0, f32::max)
+}
+
 /// Проекция `v` поперёк `axis`.
 fn across(v: Vec3, axis: Vec3, spare: Vec3) -> Vec3 {
     let q = v - axis * v.dot(axis);
@@ -125,7 +133,7 @@ pub fn tangents(axis: Vec3) -> (Vec3, Vec3) {
 
 impl Creature {
     pub fn new(g: &Genome, cell: f32) -> Creature {
-        let mut c = Creature { torso: Flesh::new(g, cell), grown: vec![], solids: vec![], hide: g.hide, hard: Hard::default(), hard_bind: vec![], hard_owner: vec![], trunk_key: key((format!("{:?} {}", g.nodes, g.tone), g.chest, g.hip, cell.to_bits())), keys: vec![] };
+        let mut c = Creature { torso: Flesh::new(g, cell), grown: vec![], solids: vec![], hide: g.hide, hard: Hard::default(), hard_bind: vec![], hard_owner: vec![], jaw: 0.0, root: 0.0, trunk_key: key((format!("{:?} {}", g.nodes, g.tone), g.chest, g.hip, cell.to_bits())), keys: vec![] };
         for p in &g.pieces {
             let host = if p.on == 0 { c.trunk_key } else { c.keys[p.on as usize - 1] };
             c.keys.push(key((format!("{:?}", Piece { on: 0, tint: [0; 3], ..*p }), host)));
@@ -136,13 +144,20 @@ impl Creature {
             for f in one.flips.clone() {
                 let bind = c.root_bind(p, &one, f);
                 let (centre, reach, limb) = match &one.body {
-                    Body::Jaws(s) => (s.centre, s.reach + 0.10 * s.l, None),
-                    Body::Limb(r) => (r.centre, r.reach + r.root_k, Some(limbs)),
-                    Body::Lump(l) => (l.centre, l.reach + l.k + l.eye.map_or(0.0, |e| 1.3 * e.r), None),
+                    Body::Jaws(s) => (s.centre, s.reach + 0.28 * s.l, None),
+                    // у сплющенных частей мягкий стык достаёт дальше, чем кажется по числу
+                    Body::Limb(r) => (r.centre, r.reach + soften(&r.parts, r.root_k), Some(limbs)),
+                    Body::Lump(l) => (l.centre, l.reach + soften(&l.parts, l.k) + l.eye.map_or(0.0, |e| 1.3 * e.r), None),
                 };
                 limbs += usize::from(limb.is_some());
                 c.solids.push(Solid { piece: i, flip: f, centre: flip(centre, f), reach, bind, limb });
             }
+            match &one.body {
+                Body::Jaws(s) => c.jaw = c.jaw.max(0.16 * s.l),
+                Body::Limb(r) => c.root = c.root.max(r.root_k),
+                Body::Lump(l) => c.root = c.root.max(l.k),
+            }
+            c.torso.soft = c.jaw + c.root;
             c.grown.push(one);
         }
         for s in &c.solids {
@@ -409,33 +424,44 @@ impl Creature {
     /// Кто может повлиять на поверхность внутри шара.
     pub fn near(&self, c: Vec3, r: f32, cell: f32) -> Near {
         let margin = r + 2.0 * cell;
-        let solids: Vec<_> = self
-            .solids
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| (s.centre - c).length() < s.reach + margin)
-            .filter(|(_, s)| match &self.grown[s.piece].body {
-                // шар вокруг черепа большой, а сам он узкий: проверяем по-настоящему
-                Body::Jaws(k) => k.dist(flip(c, s.flip)) < 1.3 * margin + 0.17 * k.l,
-                _ => true,
-            })
-            .filter_map(|(i, s)| {
-                let Body::Limb(rig) = &self.grown[s.piece].body else { return Some((i as u16, vec![])) };
-                let q = flip(c, s.flip);
-                let touch = |p: &Part, k: f32| (p.centre - q).length() < p.reach + margin + k;
-                let ids: Vec<u16> = rig
-                    .parts
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, p)| touch(p, p.k.max(rig.root_k)) && p.dist(q) < margin + p.k.max(rig.root_k) * 1.2)
-                    .map(|(j, _)| j as u16)
-                    .collect();
-                (!ids.is_empty()).then_some((i as u16, ids))
-            })
-            .collect();
+        let mut solids: Vec<(u16, Vec<u16>)> = vec![];
+        // ноги и всё мелкое: им важны только соседи не дальше мягкого стыка
+        for (i, s) in self.solids.iter().enumerate() {
+            if (s.centre - c).length() >= s.reach + margin {
+                continue;
+            }
+            let ids = match &self.grown[s.piece].body {
+                Body::Jaws(_) => continue,
+                Body::Lump(_) => vec![],
+                Body::Limb(rig) => {
+                    let q = flip(c, s.flip);
+                    let far: Vec<f32> = rig.parts.iter().map(|p| p.dist(q)).collect();
+                    let whole = far.iter().zip(&rig.parts).fold(1e9, |d, (v, p)| smin(d, *v, p.k));
+                    if whole > 1.7 * margin + 1.1 * rig.root_k {
+                        continue;
+                    }
+                    let k = rig.parts.iter().map(|p| p.k).fold(rig.root_k, f32::max);
+                    // цепочка мягких стыков заходит глубже, чем каждая часть сама по себе
+                    let sunk = far.iter().copied().fold(f32::MAX, f32::min) - whole;
+                    (0..far.len()).filter(|j| far[*j] < margin * rig.parts[*j].slope() + k * 1.25 + 1.5 * sunk).map(|j| j as u16).collect()
+                }
+            };
+            solids.push((i as u16, ids));
+        }
+        // череп срастается с шеей, а нога с ними обоими: стыки складываются
+        let root = if solids.is_empty() { 0.0 } else { self.root };
+        let mut jaw = 0.0f32;
+        for (i, s) in self.solids.iter().enumerate() {
+            if let Body::Jaws(k) = &self.grown[s.piece].body
+                && (s.centre - c).length() < s.reach + margin + root + self.jaw
+                && k.dist(flip(c, s.flip)) < 1.6 * margin + 1.1 * (0.16 * k.l + root)
+            {
+                solids.push((i as u16, vec![]));
+                jaw = self.jaw;
+            }
+        }
         // дальше самого мягкого стыка туловище ни на что не влияет
-        let soft = solids.iter().map(|(i, _): &(u16, Vec<u16>)| match self.body(*i).1 { Body::Jaws(k) => 0.17 * k.l, Body::Limb(r) => r.root_k, Body::Lump(l) => l.k }).fold(0.0, f32::max);
-        let rings = self.torso.reach(c, r).filter(|w| solids.is_empty() || self.torso.field_on(c, w.0, w.1).0 < 1.35 * margin + soft * 1.2 + 0.01);
+        let rings = self.torso.reach(c, r).filter(|_| solids.is_empty() || self.torso.touches(c, margin, jaw + root));
         Near { rings, solids }
     }
 
@@ -468,6 +494,12 @@ impl Creature {
             }
         }
         d
+    }
+
+    #[doc(hidden)]
+    pub fn why(&self, p: Vec3, near: &Near) -> String {
+        let t = self.torso_at(p, near).0;
+        format!("тело {t:.4} кольца {:?} {:?}", near.rings, near.solids.iter().map(|(i, ids)| { let (s, b) = self.body(*i); let q = flip(p, s.flip); (s.piece, match b { Body::Jaws(k) => k.dist(q), Body::Limb(r) => r.dist(q, ids), Body::Lump(l) => l.over(1.0, q) }, ids.len()) }).collect::<Vec<_>>())
     }
 
     pub fn describe(&self, p: Vec3, n: Vec3, near: &Near) -> Spotlight {

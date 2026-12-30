@@ -51,6 +51,8 @@ pub struct Flesh {
     floor: f32,
     /// Самый большой промежуток между кольцами.
     gap: f32,
+    /// Самый мягкий стык с тем, что на тело налепили, м.
+    pub(crate) soft: f32,
 }
 
 /// Наклоны монотонной кривой: толщина не «выстреливает» между узлами.
@@ -154,6 +156,7 @@ impl Flesh {
         let gap = rings.windows(2).map(|w| w[1].s - w[0].s).fold(0.0, f32::max) * 1.5;
         let mut f = Flesh {
             gap,
+            soft: 0.0,
             rings,
             strokes: vec![],
             marks,
@@ -288,7 +291,7 @@ impl Flesh {
         }
         if sum < 1e-9 {
             // далеко за концом тела: хватит расстояния до ближайшего кольца
-            let far = |r: &Ring| (Vec3::new(0.0, r.at.y, r.at.x) - p).length() - r.size.min_element() * 0.5;
+            let far = |r: &Ring| (Vec3::new(0.0, r.at.y, r.at.x) - p).length() - r.size.min_element();
             let k = self.rings[from..=to].iter().min_by(|a, b| far(a).total_cmp(&far(b))).unwrap();
             return (far(k).max(1e-3), k.s);
         }
@@ -321,6 +324,11 @@ impl Flesh {
         self.pick(c, r, 0, self.rings.len() - 1)
     }
 
+    /// Может ли кожа туловища вместе с мягким стыком зайти в шар.
+    pub(crate) fn touches(&self, c: Vec3, r: f32, soft: f32) -> bool {
+        self.rings.iter().any(|k| Vec3::new(c.x, c.y - k.at.y, c.z - k.at.x).length_squared() < (r + k.size.max_element() * 1.35 + soft + self.gap).powi(2))
+    }
+
     /// То же для одной точки внутри уже найденного участка.
     pub(crate) fn reach_within(&self, p: Vec3, wide: (usize, usize)) -> Option<(usize, usize)> {
         self.pick(p, 0.0, wide.0, wide.1)
@@ -330,7 +338,8 @@ impl Flesh {
         let near = |k: &Ring| {
             let d = Vec3::new(c.x, c.y - k.at.y, c.z - k.at.x).length_squared();
             // дальше 2,6 толщины вклад сечения меньше стотысячной доли
-            d < (r + k.size.max_element() * 2.6 + self.gap).powi(2)
+            // но мягкий стык ноги с тонким хвостом достаёт дальше
+            d < (r + (k.size.max_element() * 2.6).max(k.size.max_element() + self.soft) + self.gap).powi(2)
         };
         let part = &self.rings[from..=to];
         let a = from + part.iter().position(near)?;

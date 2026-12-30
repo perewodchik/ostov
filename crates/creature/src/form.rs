@@ -50,6 +50,11 @@ impl Part {
         self
     }
 
+    /// Насколько быстро может меняться [`Part::dist`]: у сплющенных круче единицы.
+    pub fn slope(&self) -> f32 {
+        self.flat.map_or(1.15, |f| 1.15 / f.1.min(1.0).sqrt())
+    }
+
     pub fn dist(&self, p: Vec3) -> f32 {
         let (p, scale) = match self.flat {
             Some((n, f)) => (p + n * ((p - self.centre).dot(n) * (1.0 / f - 1.0)), f.min(1.0).sqrt()),

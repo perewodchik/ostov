@@ -172,7 +172,7 @@ impl Mesh {
             // восьмушки, где поверхности быть не может, целиком внутри или снаружи
             let calm: [f32; 8] = std::array::from_fn(|q| {
                 let d = f.field(point(*b, H / 2 + H * (q & 1), H / 2 + H * (q >> 1 & 1), H / 2 + H * (q >> 2)), &near);
-                if d.abs() > half * 0.5 * 1.733 * 2.2 + cell { d } else { 0.0 }
+                if d.abs() > half * 0.5 * 1.733 * 2.6 + cell * 2.0 { d } else { 0.0 }
             });
             let mut v = Vec::with_capacity(SIDE * SIDE * SIDE);
             for z in 0..SIDE {
