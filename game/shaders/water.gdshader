@@ -38,7 +38,7 @@ vec3 ripples(vec2 p) {
 		float ring = exp(-pow(abs(r - front) * 7.0 / (1.0 + t), 2.0));
 		float k = rings[i].w * exp(-t * 1.5);
 		o.xy += d / max(r, 0.02) * sin((r - front) * 34.0) * ring * k * 0.55;
-		o.z = max(o.z, k * (ring * 0.50 * smoothstep(0.8, 0.0, t) + smoothstep(0.20, 0.02, r) * smoothstep(0.55, 0.0, t)));
+		o.z = max(o.z, k * (ring * 0.50 * smoothstep(0.8, 0.0, t) + 0.55 * smoothstep(0.20, 0.02, r) * smoothstep(0.55, 0.0, t)));
 	}
 	return o;
 }

@@ -4,7 +4,7 @@ render_mode blend_mix, cull_disabled, shadows_disabled, depth_draw_never, diffus
 // Водяная пыль и рваные языки воды: тело всплеска, вокруг которого летят капли.
 uniform sampler2D depth : hint_depth_texture, filter_nearest, repeat_disable;
 uniform float now = 0.0;
-uniform float life = 0.62;
+uniform float life = 0.75;
 varying float age;
 varying float seed;
 
@@ -14,7 +14,7 @@ void vertex() {
 	seed = fract(INSTANCE_CUSTOM.w * 7.31 + INSTANCE_CUSTOM.x * 3.7);
 	float s = length(MODEL_MATRIX[0].xyz) * (0.45 + 1.5 * sqrt(age)) * step(t, life) * step(0.0, t);
 	vec3 v = INSTANCE_CUSTOM.xyz;
-	vec3 at = MODEL_MATRIX[3].xyz + v * (1.0 - exp(-2.0 * t)) / 2.0 - vec3(0.0, 2.9 * t * t, 0.0);
+	vec3 at = MODEL_MATRIX[3].xyz + v * (1.0 - exp(-1.1 * t)) / 1.1 - vec3(0.0, 2.9 * t * t, 0.0);
 	// язык тянется туда, куда летит
 	vec3 e = (VIEW_MATRIX * vec4(at, 1.0)).xyz;
 	vec2 go = (VIEW_MATRIX * vec4(v - vec3(0.0, 5.8 * t, 0.0), 0.0)).xy;
@@ -28,12 +28,12 @@ void vertex() {
 
 void fragment() {
 	vec2 q = UV * 2.0 - 1.0;
-	float n = fbm(vec3(q * vec2(3.2, 1.7) + seed * 19.0, seed * 7.0 + age * 1.1));
+	float n = fbm(vec3(q * vec2(5.5, 2.4) + seed * 19.0, seed * 7.0 + age * 1.1));
 	// к концу жизни вода рвётся в клочья: порог растёт
-	float a = smoothstep(1.0, 0.1, length(q)) * smoothstep(0.34 + 0.26 * age, 0.62 + 0.20 * age, n);
+	float a = smoothstep(1.0, 0.1, length(q)) * smoothstep(0.38 + 0.26 * age, 0.72 + 0.20 * age, n);
 	vec4 f = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, texture(depth, SCREEN_UV).r, 1.0);
 	a *= smoothstep(0.0, 0.08, VERTEX.z - f.z / f.w);
-	ALBEDO = vec3(0.70, 0.76, 0.78);
-	BACKLIGHT = vec3(0.45, 0.47, 0.45);
+	ALBEDO = vec3(0.58, 0.68, 0.74);
+	BACKLIGHT = vec3(0.30, 0.36, 0.38);
 	ALPHA = a * COLOR.a * smoothstep(0.0, 0.08, age) * (1.0 - age);
 }

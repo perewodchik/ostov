@@ -12,8 +12,8 @@ var _born := PackedFloat32Array()
 var _next := 0
 var _rings := PackedVector4Array()
 var _ring := 0
-var _spray := _swarm(1200, 0.95, "drop")
-var _sheet := _swarm(140, 0.62, "spray")
+var _spray := _swarm(1400, 0.95, "drop")
+var _sheet := _swarm(180, 0.75, "spray")
 var _dust := _swarm(160, 1.6, "puff")
 var _time := 0.0
 
@@ -70,22 +70,41 @@ func step(at: Vector3, yaw: float, r: float, kind: int, force: float, way: Vecto
 		_print(Vector3(at.x, land, at.z), yaw, r, kind, sand)
 	if land > Land.water() + 0.07 and force > 0.35:
 		var c := Color(0.60, 0.50, 0.37, 0.55 * sand + 0.08)
-		for i in int(1 + 7 * force * sand):
+		for i in int(1 + 7 * force * force * sand):
 			_throw(_dust, at + Vector3(randf_range(-r, r), 0.03, randf_range(-r, r)), -way * randf_range(0.05, 0.25) + Vector3(randf_range(-0.5, 0.5), randf_range(0.15, 0.7), randf_range(-0.5, 0.5)) * force, maxf(r, 0.09) * randf_range(1.6, 3.2), c)
 
 
 func splash(at: Vector3, r: float, force: float, way: Vector3) -> void:
-	_rings[_ring] = Vector4(at.x, at.z, _time, clampf(force * (0.6 + r * 4.0), 0.1, 1.4))
+	_ring_at(at, clampf(force * (0.6 + r * 4.0), 0.1, 1.4))
+	_burst(at, r, force, way * randf_range(0.25, 0.45), 1.0)
+
+
+## Лапа вырвалась из воды: за ней тянется шлейф, выше и вперёд.
+func lift(at: Vector3, r: float, force: float, way: Vector3) -> void:
+	var top := Land.water()
+	if force < 0.12 or Land.height(at.x, at.z) > top - 0.05 or at.y > top + 0.25:
+		return
+	_burst(Vector3(at.x, top, at.z), r, 0.25 + 0.6 * force, way * 0.65, 0.7)
+
+
+func _ring_at(at: Vector3, much: float) -> void:
+	_rings[_ring] = Vector4(at.x, at.z, _time, much)
 	_ring = (_ring + 1) % _rings.size()
-	for i in int(1.5 + 7.5 * force):
+
+
+## Всплеск: рваные языки воды в середине и веер капель вокруг, шире туда, куда бежит.
+func _burst(at: Vector3, r: float, force: float, way: Vector3, much: float) -> void:
+	var up := sqrt(force)
+	r = clampf(r, 0.05, 0.22)
+	for i in int((2.0 + 12.0 * force) * much):
 		var a := randf() * TAU
-		var out := Vector3(cos(a), 0, sin(a)) * randf_range(0.2, 1.0) * force
-		_throw(_sheet, at + out * r * 0.7 + Vector3(0, 0.03, 0), out + way * randf_range(0.10, 0.40) + Vector3.UP * randf_range(0.7, 2.4) * sqrt(force), (0.05 + r * 0.55) * randf_range(0.7, 1.4) * (0.55 + 0.75 * force), Color(1, 1, 1, randf_range(0.45, 0.85) * smoothstep(0.1, 0.5, force)))
-	for i in int(10 + 80 * force):
+		var out := Vector3(cos(a), 0, sin(a)) * randf_range(0.3, 1.5) * force
+		_throw(_sheet, at + out * r * 0.7 + Vector3(0, 0.04, 0), out + way * randf_range(0.5, 1.2) + Vector3.UP * randf_range(1.0, 3.6) * up, (0.05 + r * 0.55) * randf_range(0.6, 1.5) * (0.5 + 0.8 * force), Color(1, 1, 1, randf_range(0.5, 1.0) * smoothstep(0.1, 0.5, force)))
+	for i in int((10 + 85 * force) * much):
 		var a := randf() * TAU
-		# капель мелких много, крупных единицы; веер шире туда, куда бежит
-		var out := Vector3(cos(a), 0, sin(a)) * randf_range(0.3, 1.7) * force
-		_throw(_spray, at + out * r * 0.6, out + way * randf_range(0.1, 0.45) + Vector3.UP * randf_range(0.6, 3.6) * sqrt(force), lerpf(0.0028, 0.012, pow(randf(), 4.0)) * (0.8 + 0.5 * force), Color(0.92, 0.97, 1.0, randf_range(0.5, 1.0)))
+		# капель мелких много, крупных единицы
+		var out := Vector3(cos(a), 0, sin(a)) * randf_range(0.3, 2.1) * force
+		_throw(_spray, at + out * r * 0.6, out + way * randf_range(0.3, 1.4) + Vector3.UP * randf_range(0.8, 4.6) * up, lerpf(0.0045, 0.019, pow(randf(), 3.5)) * (0.8 + 0.5 * force), Color(0.92, 0.97, 1.0, randf_range(0.5, 1.0)))
 
 
 func _print(at: Vector3, yaw: float, r: float, kind: int, sand: float) -> void:
@@ -108,7 +127,7 @@ func _print(at: Vector3, yaw: float, r: float, kind: int, sand: float) -> void:
 	var wide := maxf(r * 3.0, 0.30)
 	d.size = Vector3(wide, 0.24, wide)
 	d.position = at
-	d.rotation = Vector3(0, yaw, 0)
+	d.rotation = Vector3(0, yaw + PI, 0) # верх картинки у наклейки смотрит назад, а пальцы нужны вперёд
 	# сырой песок у воды держит след чётче
 	d.set_meta("much", sand * lerpf(1.0, 0.8, smoothstep(0.05, 0.30, at.y - Land.water())))
 	_born[_next] = _time

@@ -9,11 +9,12 @@ const SCENES := {
 	splash = [Vector2(-10.6, 13.0), PI, 1.0, 1.3, 0.0, 4.5, 0.05, 3.4],
 	dive = [Vector2(-10.6, 13.0), PI, 1.0, 1.5, 0.62, 4.5, 0.05, 3.8],
 	wade = [Vector2(-10.6, 10.0), PI, 0.0, 1.3, 0.0, 0.6, 0.16, 3.4],
-	prints = [Vector2(-4.4, 9.0), PI, 0.0, 2.0, 0.0, -0.7, 0.35, 3.6],
+	prints = [Vector2(-4.4, 3.6), PI, 0.0, 1.5, 0.0, -0.25, 0.42, 4.2],
 	dust = [Vector2(-4.4, 9.0), PI, 1.0, 1.2, 0.0, 1.57, 0.05, 3.4],
 	sun = [Vector2(6.0, -9.0), 5.53, 0.0, 1.0, 0.0, 2.39, -0.04, 4.6],
 	rim = [Vector2(-3.0, 2.0), 0.9, 0.0, 0.7, 0.0, 2.75, 0.04, 2.6],
 	hip = [Vector2(-4.4, 9.0), PI, 1.0, 1.2, 0.0, 1.57, 0.04, 2.8],
+	rump = [Vector2(-4.4, 9.0), PI, 1.0, 1.2, 0.0, 0.85, 0.02, 2.4],
 	palms = [Vector2(4.0, 8.0), 1.2, 0.0, 0.8, 0.0, -1.3, 0.0, 4.6],
 	home = [Vector2(0.0, 0.0), 0.3, 0.0, 0.3, 0.0, 0.92, 0.06, 4.6],
 }
@@ -34,6 +35,7 @@ func _ready() -> void:
 	else: b.surprise(int(who))
 	while not b.settled(): await get_tree().process_frame
 	await get_tree().process_frame
+	print("кадр зверь готов, мс ", Time.get_ticks_msec())
 	main.shore.grade(int(args.get("grade", "2")))
 	for what: String in args.get("off", "").split(",", false): _off(what)
 	main.go(true)
@@ -64,6 +66,7 @@ func _ready() -> void:
 			RenderingServer.render_loop_enabled = draw
 			await get_tree().process_frame
 			if draw:
+				if i < last + 1: print("кадр рисую ", i, " мс ", Time.get_ticks_msec())
 				await RenderingServer.frame_post_draw
 				if left <= 0:
 					get_viewport().get_texture().get_image().save_png("%s/%s_%s%s.png" % [args.effects, name_, tag, "" if strip == 1 else "_%02d" % shot])

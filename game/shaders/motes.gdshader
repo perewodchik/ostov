@@ -17,8 +17,8 @@ void vertex() {
 	float d = length(v);
 	float edge = smoothstep(0.5, 0.36, max(abs(v.x) / box.x, abs(v.z) / box.z)) * smoothstep(0.35, 1.1, d);
 	float against = pow(max(dot(v / d, normalize(sun)), 0.0), 3.0);
-	float size = mix(0.0035, 0.010, fract(seed.x * 3.7 + seed.z)) * (1.0 + 0.10 * d);
-	glow = edge * (0.10 + 1.5 * against) * (0.55 + 0.45 * sin(TIME * 2.0 + seed.z * 20.0));
+	float size = mix(0.0040, 0.012, fract(seed.x * 3.7 + seed.z)) * (1.0 + 0.10 * d);
+	glow = edge * (0.16 + 1.7 * against) * (0.55 + 0.45 * sin(TIME * 2.0 + seed.z * 20.0));
 	vec4 at = VIEW_MATRIX * vec4(p, 1.0);
 	at.xy += VERTEX.xy * 2.0 * size;
 	POSITION = PROJECTION_MATRIX * at;
