@@ -15,6 +15,11 @@ void vertex() {
 	up = NORMAL;
 }
 
+// Как fade, но под острым углом не гасит узор раньше времени: берёт середину между «вдоль» и «поперёк».
+float keep(vec3 p, float freq) {
+	return 1.0 - smoothstep(0.25, 0.9, 1.4 * sqrt(length(dFdx(p)) * length(dFdy(p))) * freq);
+}
+
 float caustic(vec2 p) {
 	vec3 a, b;
 	float t = TIME * 0.35;
@@ -29,15 +34,26 @@ void fragment() {
 	float far = smoothstep(30.0, 90.0, length(p.xz));
 	float below = water - p.y;
 	vec4 big = dnoise(p * 0.9), mid = dnoise(p * 4.7), small = dnoise(p * 23.0), grit = dnoise(p * 120.0);
-	float fs = fade(p, 23.0), fg = fade(p, 120.0);
+	float fs = keep(p, 23.0), fg = keep(p, 120.0);
 	// песок: рябь у воды, дальше крупинки и мелкая галька
 	vec3 slope = big.xyz * 0.05 + mid.xyz * 0.10 + small.xyz * 0.10 * fs + grit.xyz * 0.10 * fg;
 	vec3 c = sand * (0.74 + 0.22 * mid.w + 0.14 * small.w * fs + 0.16 * grit.w * fg);
 	vec3 away;
 	vec3 peb = cells(p * vec3(24.0, 24.0, 24.0), 0.95, away);
-	float strew = smoothstep(0.52, 0.72, fbm(p * 1.3 + 8.0)) * smoothstep(0.55, 0.62, peb.y) * smoothstep(0.42, 0.34, peb.z) * fade(p, 24.0);
-	c = mix(c, mix(vec3(0.30, 0.31, 0.33), vec3(0.72, 0.68, 0.62), fract(peb.y * 7.3)), strew * (1.0 - grass) * 0.9);
-	slope += away * strew * 0.5 * (1.0 - grass);
+	// галька разного размера, тёмная и рыжая, белая редко; под каждой своя тень
+	float lies = smoothstep(0.50, 0.74, fbm(p * 1.3 + 8.0)) * smoothstep(0.55, 0.62, peb.y) * keep(p, 24.0) * (1.0 - grass);
+	float wide = mix(0.13, 0.38, pow(fract(peb.y * 31.7), 2.0));
+	float strew = lies * smoothstep(wide + 0.05, wide - 0.03, peb.z);
+	vec3 chip = mix(vec3(0.15, 0.145, 0.15), vec3(0.36, 0.29, 0.22), fract(peb.y * 7.3));
+	chip = mix(chip, vec3(0.50, 0.46, 0.40), step(0.86, fract(peb.y * 53.0)));
+	c *= 1.0 - 0.45 * lies * smoothstep(wide + 0.16, wide, peb.z) * (1.0 - strew);
+	c = mix(c, chip * (0.8 + 0.4 * grit.w), strew);
+	slope += away * strew * 0.55;
+	// ветер укладывает сухой песок мелкой рябью
+	float comb = dot(p.xz, vec2(0.86, 0.51)) * 46.0 + (big.w * 9.0 + mid.w * 5.0);
+	float ribs = smoothstep(0.42, 0.62, vnoise(p * 0.55 + 31.0)) * (1.0 - grass) * (1.0 - strew) * smoothstep(0.06, 0.16, p.y - water) * keep(p, 9.0) * (1.0 - far);
+	slope.xz += vec2(0.86, 0.51) * cos(comb) * 0.13 * ribs;
+	c *= 1.0 + 0.07 * sin(comb) * ribs;
 	// луг: земля, мох и сухие стебли под травой
 	vec3 turf = mix(soil, green, smoothstep(0.30, 0.62, fbm(p * 2.1) + 0.15 * small.w));
 	turf = mix(turf, vec3(0.50, 0.45, 0.24), smoothstep(0.55, 0.8, fbm(p * 5.3 + 3.0)) * 0.35) * (0.7 + 0.5 * small.w);

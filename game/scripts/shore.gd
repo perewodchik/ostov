@@ -120,6 +120,7 @@ func _air() -> void:
 	var q := QuadMesh.new()
 	q.material = _material("motes")
 	q.material.set_shader_parameter("sun", to_sun)
+	q.material.render_priority = 4
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.mesh = q
@@ -151,6 +152,7 @@ func grade(level: int) -> void:
 	_env.volumetric_fog_enabled = level >= 1
 	_shafts.visible = level >= 1
 	_motes.visible = level >= 1
+	traces.plenty = [0.35, 0.7, 1.0][level]
 	_sun.light_angular_distance = 0.55 if level == 2 else 0.0
 	_sun.directional_shadow_max_distance = [28.0, 42.0, 60.0][level]
 	RenderingServer.directional_shadow_atlas_set_size([2048, 4096, 4096][level], true)
@@ -275,7 +277,7 @@ func _plants() -> void:
 		var far := _mesh(Land.plant_mesh(i, true))
 		var m := _material("plant")
 		if i == 1:
-			m.set_shader_parameter("light", Color(0.50, 0.58, 0.22))
+			m.set_shader_parameter("light", Color(0.41, 0.48, 0.20))
 		elif i >= 3:
 			m.set_shader_parameter("dark", Color(0.022, 0.066, 0.024))
 			m.set_shader_parameter("light", Color(0.25, 0.37, 0.095))
