@@ -197,13 +197,30 @@ impl Creature {
         }
     }
 
+    /// Основа вместе с туловищем, в которое она вросла: у корня ноги настоящая кожа выше её самой.
+    fn skin_dist(&self, on: u8, p: Vec3) -> f32 {
+        let own = self.base_dist(on, p);
+        let k = match on.checked_sub(1).map(|h| &self.grown[h as usize].body) {
+            Some(Body::Jaws(s)) => 0.16 * s.l,
+            Some(Body::Limb(r)) => r.root_k,
+            _ => return own,
+        };
+        self.torso.reach(p, 0.0).map_or(own, |w| smin(self.torso.field_on(p, w.0, w.1).0, own, k))
+    }
+
     /// Где поверхность основы пересекает луч от её оси.
     fn surface(&self, on: u8, u: f32, dir: Vec3) -> (Vec3, Vec3) {
         let (c, f) = self.axis_of(on, u);
         let d = (f * dir).normalize_or(Vec3::Y);
+        let far = match on.checked_sub(1).map(|h| &self.grown[h as usize].body) {
+            Some(Body::Limb(r)) => 2.6 * r.limb.thick,
+            Some(Body::Jaws(s)) => 0.6 * s.l,
+            _ => f32::MAX,
+        };
         let mut t = 0.0;
         for _ in 0..70 {
-            let v = self.base_dist(on, c + d * t);
+            // луч ушёл сквозь туловище на другую сторону: хватит поверхности самой основы
+            let v = if t < far { self.skin_dist(on, c + d * t) } else { self.base_dist(on, c + d * t) };
             if v > -0.0008 {
                 break;
             }
@@ -211,7 +228,7 @@ impl Creature {
         }
         let p = c + d * t;
         let e = 0.004;
-        let g = |a: Vec3| self.base_dist(on, p + a * e) - self.base_dist(on, p - a * e);
+        let g = |a: Vec3| self.skin_dist(on, p + a * e) - self.skin_dist(on, p - a * e);
         (p, Vec3::new(g(Vec3::X), g(Vec3::Y), g(Vec3::Z)).normalize_or(d))
     }
 

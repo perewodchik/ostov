@@ -22,6 +22,8 @@ func _ready() -> void:
 	b = main.mine.body
 	if "shots" in args:
 		_shots()
+	elif "stages" in args:
+		_stages()
 	elif "clip" in args:
 		_clip()
 	elif "host" in args or "join" in args or "seek" in args:
@@ -127,7 +129,7 @@ func wheel(at: Vector2, steps: int, mod := "") -> void:
 		mouse("down", at, k, Vector2.ZERO, mod)
 		mouse("up", at, k, Vector2.ZERO, mod)
 		await frames(1)
-	await wait(0.6)
+	await wait(0.5)
 
 
 func wait(sec: float) -> void:
@@ -262,6 +264,33 @@ func _find(which: int) -> int:
 	return -1
 
 
+## Кадры посреди жеста: часть над зверем и часть на звере, ещё в руке.
+func _stages() -> void:
+	main.camera.snap()
+	await settle(main.mine)
+	await look(1.0, 0.08)
+	if args.get("part", "1") == "1":
+		await click_on(tray._tabs[3])
+		await frames(8)
+		await glide(tray._row.get_child(2).get_global_rect().get_center(), 3)
+		mouse("down", _cursor)
+		await glide(on_part(0, 0.15, 0.8, -0.3) + Vector2(-170, -20), 5)
+		await frames(6)
+		await save(args.stages + "/v_ruke.png")
+		await glide(on_part(0, 0.12, 0.85, -0.3), 4)
+		for i in 6:
+			await settle(main.mine)
+			await frames(3)
+		await save(args.stages + "/na_zvere.png")
+		mouse("up", _cursor)
+	else:
+		await _build_silly()
+		await glide(Vector2(420, 330), 3)
+		await frames(12)
+		await save(args.stages + "/nelepyi.png")
+	get_tree().quit()
+
+
 func _clip() -> void:
 	DirAccess.make_dir_recursive_absolute(args.clip)
 	main.camera.snap()
@@ -332,6 +361,8 @@ func _hands() -> void:
 	main.shore.simple(true)
 	get_viewport().scaling_3d_scale = 0.25
 	b.start_over()
+	# без шерсти кадры без видеокарты идут вдвое быстрее
+	b.dye("cover", 0, Color.BLACK)
 	main.camera.snap()
 	await settle(main.mine)
 	await look(1.02, 0.10)
@@ -383,7 +414,7 @@ func _stick_test() -> void:
 	expect(b.parts() == n, "Delete убирает выбранную")
 	main.hud.back()
 	main.hud.back()
-	expect(b.bytes() == start, "отмена до самого начала")
+	expect(b.bytes() == start, "отмена до самого начала частей")
 	await settle(main.mine)
 	await stick(3, Vector2(200, 150))
 	expect(b.parts() == n and b.bytes() == start, "мимо зверя: ничего не прилипло")
@@ -438,8 +469,6 @@ func _bend_test() -> void:
 	for i in 8:
 		await stick(26, on_body(3.0 + 0.4 * i, -0.2, 1))
 	expect(b.parts() <= n + 6, "ног не больше шести пар: частей %d" % b.parts())
-	b.start_over()
-	await settle(main.mine)
 
 
 func _rest_y(bytes: PackedByteArray, i: int) -> float:
