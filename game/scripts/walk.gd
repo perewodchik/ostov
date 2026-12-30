@@ -33,6 +33,7 @@ var _was_space := false
 var _push := Vector3.ZERO # куда несёт помимо своей воли: толчки, отдача, осыпь
 var _grade := 0.0
 var _quiet := 0.0
+var _jam := 0.0 # сколько секунд хочет идти, а не выходит
 
 
 func _init() -> void:
@@ -56,6 +57,7 @@ func start(at: Vector3, turn: float) -> void:
 	velocity = Vector3.ZERO
 	_push = Vector3.ZERO
 	_grade = 0.0
+	_jam = 0.0
 	yaw = turn
 	speed = 0.0
 	_spin = 0.0
@@ -135,8 +137,10 @@ func _process(dt: float) -> void:
 	# с крутого бока камня сползает
 	if is_on_floor() and up.y < 0.79:
 		_push += Vector3(up.x, 0, up.z) * GRAVITY * smoothstep(0.79, 0.62, up.y) * dt
+	# зажатый между стволами длинный зверь не может развернуться: тогда он пятится или шагает боком, куда просят
+	var out := Vector3(sin(toward), 0, cos(toward)) * maxf(pace.x * 0.8, 0.5) * smoothstep(0.3, 0.6, _jam) if way else Vector3.ZERO
 	var fall := velocity.y
-	velocity = fwd * speed + _push + Vector3(0, fall, 0)
+	velocity = fwd * speed + _push + out + Vector3(0, fall, 0)
 	if _want_jump > 0.0 and _ground > 0.0:
 		velocity.y = pace.w * sqrt(GRAVITY / 9.8) * (1.0 - 0.45 * sunk)
 		_want_jump = 0.0
@@ -163,7 +167,9 @@ func _process(dt: float) -> void:
 		position.y = Land.height(position.x, position.z) + 0.3
 	# упёрся в камень: скорость теряется, лапы не перебирают впустую
 	var real := get_real_velocity()
-	speed = minf(speed, maxf((Vector3(real.x, 0, real.z) - _push).dot(fwd), 0.0) + 14.0 * dt)
+	speed = minf(speed, maxf((Vector3(real.x, 0, real.z) - _push - out).dot(fwd), 0.0) + 14.0 * dt)
+	var held := way and not air and Vector2(real.x, real.z).length() < 0.25 * minf(top, pace.x) + 0.05
+	_jam = clampf(_jam + (dt if held else -dt * 0.6), 0.0, 1.0)
 	var was := air
 	air = not is_on_floor() and (_ground < 0.02 or velocity.y > 0.5)
 	if was and not air:
@@ -173,7 +179,7 @@ func _process(dt: float) -> void:
 		speed *= lerpf(1.0, 0.45, smoothstep(6.0, 12.0, -falling))
 	# по кочкам тело идёт мягко, а в прыжке точно
 	_floor_y = position.y if air or was else lerpf(_floor_y, position.y, 1.0 - exp(-dt * 16.0))
-	view.stride(dt, Vector3(position.x, _floor_y, position.z), yaw, Vector3(velocity.x, falling if was != air else velocity.y, velocity.z) if air or was else fwd * speed + _push, air)
+	view.stride(dt, Vector3(position.x, _floor_y, position.z), yaw, Vector3(velocity.x, falling if was != air else velocity.y, velocity.z) if air or was else fwd * speed + _push + out, air)
 	camera.follow(view.position, yaw, speed / pace.z, f, velocity)
 
 
