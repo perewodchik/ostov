@@ -34,8 +34,12 @@ pub fn cell_for(length: f32, draft: bool) -> f32 {
 impl Mesh {
     /// Зверь целиком. Голова, кисти и стопы строятся мельче остального и заходят на
     /// тело внахлёст: обе сетки лежат на одной поверхности, поэтому шва не видно.
-    pub fn build(c: &Creature, cell: f32) -> Mesh {
-        let ups = c.close_ups();
+    pub fn build(c: &Creature, cell: f32, draft: bool) -> Mesh {
+        let mut ups = c.close_ups();
+        if draft {
+            // пока тянут, пальцы и веки могут быть погрубее
+            ups.iter_mut().for_each(|u| u.2 *= 1.45);
+        }
         let mut parts: Vec<Mesh> = std::iter::once((None, cell))
             .chain(ups.iter().map(|u| (Some((u.0, u.1)), cell * u.2)))
             .collect::<Vec<_>>()
@@ -333,6 +337,18 @@ impl Mesh {
     /// Сколько отдельных кусков в сетке. У живого тела ровно один.
     pub fn pieces(&self) -> usize {
         self.islands().iter().enumerate().filter(|(i, r)| *i as u32 == **r).count()
+    }
+
+    /// Коробки кусков, от большого к малому: чтобы понять, что отвалилось.
+    pub fn piece_boxes(&self) -> Vec<(usize, Vec3, Vec3)> {
+        let mut all = std::collections::BTreeMap::new();
+        for (p, r) in self.pos.iter().zip(self.islands()) {
+            let e = all.entry(r).or_insert((0, Vec3::MAX, Vec3::MIN));
+            *e = (e.0 + 1, e.1.min(*p), e.2.max(*p));
+        }
+        let mut v: Vec<_> = all.into_values().collect();
+        v.sort_by_key(|b| std::cmp::Reverse(b.0));
+        v
     }
 
     /// Объём в кубометрах.

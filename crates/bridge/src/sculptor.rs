@@ -56,7 +56,7 @@ fn worker(jobs: Receiver<Job>, done: Sender<Built>) {
     let build = |(g, pose): &Job, draft: bool| {
         let cell = cell_for(g.length(), draft);
         let c = Creature::new(g, *pose, cell);
-        let mesh = Mesh::build(&c, cell);
+        let mesh = Mesh::build(&c, cell, draft);
         let fur = if g.hide.cover == Cover::Fur && !draft { grow(&mesh, g.hide.grain, TUFTS) } else { Fur::default() };
         let eyes = c.eyes();
         Built { kilos: mesh.volume() * 1000.0, mesh, hard: c.hard, fur, eyes, draft, genome: g.clone() }

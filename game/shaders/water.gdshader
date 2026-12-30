@@ -81,8 +81,10 @@ void fragment() {
 	float over = max(world.y - bw.y, 0.0);
 	float lace = fbm(vec3(world.xz * 3.2, TIME * 0.25)) * 0.6 + vnoise(vec3(world.xz * 13.0, TIME * 0.6)) * 0.4;
 	float run = sin(over * 34.0 - TIME * 1.6 + lace * 5.0) * 0.5 + 0.5;
-	float foam = smoothstep(0.17, 0.0, over) * smoothstep(0.36, 0.66, lace * 0.75 + run * 0.35) + smoothstep(0.022, 0.0, over) * 0.7;
-	foam = clamp(foam, 0.0, 1.0);
+	float foam = smoothstep(0.17, 0.0, over) * smoothstep(0.36, 0.66, lace * 0.75 + run * 0.35) + smoothstep(0.022, 0.0, over) * 0.45 * lace;
+	// вдоль взгляда вода над дном тянется далеко, а пена нужна только у самой кромки
+	foam *= smoothstep(0.85, 0.15, length(bw.xz - world.xz)) * smoothstep(60.0, 25.0, dist);
+	foam = clamp(foam, 0.0, 1.0) * 0.82;
 	vec3 white = vec3(0.86, 0.90, 0.90);
 	ALBEDO = mix(vec3(0.0), white, foam);
 	EMISSION = (below * (1.0 - fres) + hit * fres) * (1.0 - foam);

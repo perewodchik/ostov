@@ -33,7 +33,7 @@ fn main() {
         let t = Instant::now();
         let cell = cell_for(g.length(), false);
         let c = Creature::new(&g, pose, cell);
-        let m = Mesh::build(&c, cell);
+        let m = Mesh::build(&c, cell, false);
         println!("{name}: {} точек, {:.0} мс, {} байт", m.pos.len(), t.elapsed().as_secs_f32() * 1e3, g.to_bytes().len());
         let col = |c: [u8; 3]| Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32) / 255.0;
         let mut tris = vec![];

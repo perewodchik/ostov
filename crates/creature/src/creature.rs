@@ -233,9 +233,10 @@ impl Creature {
             let w = smooth(0.55 * r.root_k, -0.35 * r.root_k, d - torso);
             if w > 0.0 {
                 let (t, bone) = r.along(p);
-                let inner = smooth(0.35, 1.0, -n.x * r.side) * (1.0 - smooth(0.35, 0.75, t));
+                let inner = smooth(0.35, 1.0, -n.x * r.side) * (1.0 - smooth(0.12, 0.38, t));
                 // у туловища нога красится как туловище, иначе на бедре видна заплата
-                let own = w * smooth(0.04, 0.34, t);
+                o.belly *= 1.0 - 0.9 * w * smooth(-0.35, 0.35, n.x * r.side);
+                let own = w * smooth(0.02, 0.20, t);
                 o.belly += (inner * 0.70 - o.belly) * own;
                 o.distal += (t - o.distal) * w;
                 o.flow = o.flow.lerp(bone, w * smooth(0.05, 0.35, t));

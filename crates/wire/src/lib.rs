@@ -4,7 +4,7 @@ use creature::Genome;
 use serde::{Deserialize, Serialize};
 
 /// Меняется, когда старая и новая сборки перестают понимать друг друга.
-pub const PROTOCOL: u16 = 1;
+pub const PROTOCOL: u16 = 2;
 pub const PLAYERS: u8 = 4;
 const MAGIC: [u8; 4] = *b"OSTV";
 const MAX: usize = 9000;

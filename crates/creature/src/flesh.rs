@@ -337,10 +337,6 @@ impl Flesh {
         Some((a.saturating_sub(1), (b + 1).min(self.rings.len() - 1)))
     }
 
-    pub(crate) fn field_near(&self, p: Vec3, near: (usize, usize)) -> f32 {
-        self.field_on(p, near.0, near.1).0
-    }
-
     pub fn normal(&self, p: Vec3, e: f32) -> Vec3 {
         let f = |d: Vec3| self.field(p + d * e) - self.field(p - d * e);
         Vec3::new(f(Vec3::X), f(Vec3::Y), f(Vec3::Z)).normalize_or(Vec3::Y)

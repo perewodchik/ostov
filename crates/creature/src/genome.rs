@@ -77,7 +77,7 @@ impl Genome {
         self.fix_shape();
         self.fix_spine(anchor.min(self.nodes.len() - 1));
         self.fix_sizes();
-        let low = self.nodes.iter().map(|n| n.at.y + n.sag - n.half_h).fold(f32::MAX, f32::min);
+        let low = self.nodes.iter().map(|n| n.at.y + n.sag - n.half_h).fold(self.nodes[0].at.y + self.nodes[0].sag - 0.45 * self.head.size + 0.02, f32::min);
         let high = self.nodes.iter().map(|n| n.at.y + n.sag + n.half_h).fold(f32::MIN, f32::max);
         let lift = (CLEARANCE - low).max(0.0) - (high - CEILING).max(0.0);
         for n in &mut self.nodes {

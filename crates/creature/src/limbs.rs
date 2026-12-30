@@ -32,11 +32,13 @@ impl Rig {
         let h = hip.y;
         let hand = limb.end == End::Hand;
         let r = limb.foot;
-        let (ankle, ball, bend);
+        let (mut ankle, ball, bend);
         if hand {
             // рука согнута и чуть вынесена вперёд, левая и правая по-разному
             let to = Vec3::new(side * 0.10, -0.62 + 0.10 * step.signum(), 0.62 + step * 1.2) * len;
             ankle = hip + to * (0.80 + 0.12 * limb.straight);
+            // низкому зверю руки не должны уходить в землю
+            ankle.y = ankle.y.max(r * 1.3);
             ball = ankle + (Vec3::new(-side * 0.18, -0.30 + step * 0.5, 0.75)).normalize() * r;
             bend = -fwd * 0.9 + x * 0.45 - Vec3::Y * 0.3;
         } else {
