@@ -70,7 +70,19 @@ impl Walker {
     pub fn speeds(&self) -> (f32, f32, f32) {
         let s = &self.stance;
         let u = (GRAVITY * self.hip_height()).sqrt() * s.power.powf(0.22).min(1.12) * (1.0 - 0.72 * s.fall);
-        ((0.45 * u).max(0.40), (1.45 * u).max(1.0), (2.3 * u).max(1.7))
+        let k = self.lithe();
+        ((0.45 * u).max(0.40 + 0.35 * k), (1.45 * u).max(1.0 + 1.1 * k), (2.3 * u).max(1.7 + 1.4 * k))
+    }
+
+    /// 1 у безногого и длинного, как змея: он не волочит брюхо, а скользит волной. У комка без ног 0.
+    fn lithe(&self) -> f32 {
+        let r = &self.rest;
+        if r.girth.is_empty() || r.limbs.iter().any(|l| l.stand) {
+            return 0.0;
+        }
+        let long: f32 = r.nodes.windows(2).map(|w| w[0].distance(w[1])).sum();
+        let wide = 2.0 * r.girth.iter().map(|g| g.x).sum::<f32>() / r.girth.len() as f32;
+        smooth(4.0, 12.0, long / wide.max(0.01))
     }
 
     /// Скорость прыжка вверх.
@@ -84,7 +96,7 @@ impl Walker {
     pub fn nimble(&self, sunk: f32) -> (f32, f32) {
         let wet = 1.0 - 0.45 * sunk.clamp(0.0, 1.0);
         let light = (150.0 / self.rest.kilos.clamp(15.0, 3000.0)).powf(0.2);
-        let hold = 1.0 - 0.6 * self.stance.fall;
+        let hold = 1.0 - 0.6 * self.stance.fall * (1.0 - 0.75 * self.lithe());
         ((light * self.stance.power.powf(0.3) * hold * wet).clamp(0.30, 1.4), (light * hold * wet).clamp(0.45, 1.3))
     }
 
