@@ -6,6 +6,9 @@ use creature::form::{knee, smooth};
 use creature::glam::{Affine3A, Mat3, Quat, Vec2, Vec3};
 use creature::rig::{BONES, Bind, HEAD, LIMB, LOOSE, OWN, OWNS, PER_LIMB, Rest, RestLimb, SPINE};
 
+pub mod strike;
+use strike::{Arm, Blow, Help, Pose};
+
 pub const GRAVITY: f32 = 9.8;
 
 /// Куда и как движется тело. Это решает игрок или сеть, походка только слушается.
@@ -80,8 +83,32 @@ impl Bob {
     }
 }
 
+/// Путь кулака или лба за этот кадр, в мире: по нему ищут, во что попали.
+#[derive(Clone, Copy, Debug)]
+pub struct Cut {
+    /// Номер конечности, `None` у головы.
+    pub limb: Option<usize>,
+    pub root: Vec3,
+    pub from: Vec3,
+    pub to: Vec3,
+    pub r: f32,
+    /// Рука дошла до земли.
+    pub low: bool,
+}
+
 pub struct Walker {
     pub rest: Rest,
+    arms: Vec<Arm>,
+    pub blow: Blow,
+    help: Help,
+    pub cuts: Vec<Cut>,
+    /// Где кулаки и лоб были кадром раньше, в мире.
+    fists: Vec<Vec3>,
+    /// Высота земли под руками, в мире.
+    floor: Vec<f32>,
+    /// Чужой удар качнул тело: вбок и вперёд.
+    jolt: Vec2,
+    jolt_v: Vec2,
     feet: Vec<Foot>,
     phase: f32,
     time: f32,
@@ -162,6 +189,14 @@ impl Walker {
     pub fn new(rest: Rest) -> Walker {
         let mut w = Walker {
             rest: Rest::default(),
+            arms: vec![],
+            blow: Blow::default(),
+            help: Help::default(),
+            cuts: vec![],
+            fists: vec![],
+            floor: vec![],
+            jolt: Vec2::ZERO,
+            jolt_v: Vec2::ZERO,
             feet: vec![],
             phase: 0.0,
             time: 0.0,
@@ -204,6 +239,12 @@ impl Walker {
             self.feet = from.iter().zip(&rest.limbs).map(|(k, l)| k.map_or(Foot { hip: l.hip, ..Foot::NEW }, |k| self.feet[k])).collect();
         } else {
             self.fresh = true;
+        }
+        if self.arms.len() != rest.limbs.len() {
+            // рук стало больше или меньше: начатый удар к новым не подходит
+            self.arms = vec![Arm::default(); rest.limbs.len()];
+            self.fists = vec![Vec3::NAN; rest.limbs.len() + 1];
+            self.blow.on = false;
         }
         let same = rest.loose.len() == self.loose.len();
         self.loose = rest.loose.iter().enumerate().map(|(i, l)| was(l.tag, l.side, i, &soft, same).and_then(|k| self.loose.get(k).copied()).unwrap_or_default()).collect();
@@ -249,7 +290,9 @@ impl Walker {
 
     /// Точки, под которыми походке нужна высота земли. Порядок тот же, что у ног.
     pub fn probes(&self, d: &Drive) -> Vec<Vec3> {
-        (0..self.rest.limbs.len()).map(|i| self.goal(i, d)).collect()
+        // под рукой, которая бьёт, земля нужна там, куда она дотянулась
+        let hand = |i: usize| self.arms.get(i).filter(|a| a.busy()).and(self.fists.get(i)).copied().filter(|p| p.is_finite());
+        (0..self.rest.limbs.len()).map(|i| hand(i).unwrap_or_else(|| self.goal(i, d))).collect()
     }
 
     /// Доля цикла, когда стопа на земле, и длительность цикла.
@@ -351,8 +394,19 @@ impl Walker {
         self.surge_v += (push * 0.9 - self.surge * 110.0 - self.surge_v * 11.0) * dt;
         self.surge = (self.surge + self.surge_v * dt).clamp(-0.30, 0.30);
 
+        self.floor.clear();
+        self.floor.extend((0..self.rest.limbs.len()).map(|i| ground.get(i).copied().unwrap_or(d.pos.y)));
+        if d.desk {
+            self.calm_down();
+        }
+        // пружина в подшагах: от медленных кадров её не разносит
+        for _ in 0..4 {
+            self.jolt_v += (-self.jolt * 150.0 - self.jolt_v * 13.0) * dt * 0.25;
+            self.jolt += self.jolt_v * dt * 0.25;
+        }
+        let own = self.blow.tick(dt);
         self.feet_step(dt, d, ground, landed);
-        self.body(dt, d);
+        self.body(dt, own, d);
         self.dangle(dt, d);
     }
 
@@ -434,7 +488,8 @@ impl Walker {
         }
     }
 
-    fn body(&mut self, dt: f32, d: &Drive) {
+    /// `own`: сколько времени прошло для удара, он умеет застывать.
+    fn body(&mut self, dt: f32, own: f32, d: &Drive) {
         use std::f32::consts::TAU;
         let (h, fr) = (self.hip_height(), self.froude());
         let home = Quat::from_rotation_y(-d.yaw);
@@ -481,6 +536,15 @@ impl Walker {
         let sway = 0.012 * h * walk * beat.sin();
         let mut lift = self.rise + self.dip + bob + crouch + 0.004 * breath * (1.0 - go);
 
+        // удару помогает всё тело; пружинка между позами не даёт спине дёргаться, когда удары идут подряд
+        let want = self.blow.help();
+        for (now, to) in [(&mut self.help.twist, want.twist), (&mut self.help.bow, want.bow), (&mut self.help.push, want.push), (&mut self.help.neck, want.neck), (&mut self.help.nod, want.nod)] {
+            follow(now, to, 42.0, dt);
+        }
+        let help = self.help;
+        let jolt = self.jolt;
+        let shove = (Quat::from_rotation_y(self.blow.aim.x) * Vec3::Z * help.push * (1.0 - 0.6 * go) + Vec3::new(jolt.x, 0.0, jolt.y) * 0.30) * h;
+
         let nodes = &r.nodes;
         let last = nodes.len() as f32 - 1.0;
         let mid = (r.chest + r.hip) * 0.5;
@@ -495,7 +559,7 @@ impl Walker {
                 let t = ((mid - u) / mid).clamp(0.0, 1.0);
                 let neck = smooth(r.chest, r.chest * 0.12, u);
                 let core = smooth(mid, r.chest, u);
-                (bend * t + wag * core + self.look.x * neck, flex * core + self.look.y * 0.6 * neck - 0.05 * gallop * neck + 0.028 * walk * neck * (2.0 * beat + 0.8).sin())
+                (bend * t + wag * core + self.look.x * neck + help.twist * core * (1.0 - neck), flex * core + help.bow * core * (1.0 - neck) + (help.neck - 0.5 * jolt.y) * neck + self.look.y * 0.6 * neck - 0.05 * gallop * neck + 0.028 * walk * neck * (2.0 * beat + 0.8).sin())
             } else {
                 let core = smooth(mid, r.hip, u);
                 let t = ((u - r.hip) / (last - r.hip)).clamp(0.0, 1.0);
@@ -513,7 +577,7 @@ impl Walker {
         // бедро должно доставать до каждой опорной стопы: если нет, тело оседает
         let base = |lift: f32| -> (Vec3, Quat) {
             let m = nodes[mid as usize].lerp(nodes[(mid as usize + 1).min(nodes.len() - 1)], mid.fract());
-            (m + Vec3::new(sway, lift, 0.0), Quat::from_rotation_x(-self.pitch - rock - 0.55 * self.surge) * Quat::from_rotation_z(-lean + self.roll))
+            (m + Vec3::new(sway, lift, 0.0) + shove, Quat::from_rotation_x(-self.pitch - rock - 0.55 * self.surge + 0.7 * jolt.y) * Quat::from_rotation_z(-lean + self.roll - 0.9 * jolt.x))
         };
         let spine = |lift: f32, whip: [Vec2; 2]| -> Vec<Affine3A> {
             let (p0, q0) = base(lift);
@@ -602,8 +666,17 @@ impl Walker {
         }
         // череп держится за первый позвонок, но сам остаётся ровнее шеи
         let n0 = nodes[0];
-        let level = Quat::from_rotation_z(-lean * 0.4) * Quat::from_rotation_y(angles(0.0, still).0) * Quat::from_rotation_x(-self.look.y - 0.45 * self.pitch + 0.02 * breath * (1.0 - go));
+        let level = Quat::from_rotation_z(-lean * 0.4) * Quat::from_rotation_y(angles(0.0, still).0) * Quat::from_rotation_x(-self.look.y - help.nod - 1.1 * jolt.y - 0.45 * self.pitch + 0.02 * breath * (1.0 - go));
         self.bones[HEAD] = about(n0, level, back[0].transform_point3(n0));
+
+        // лоб летит вперёд
+        let brow = d.pos + world * self.bones[HEAD].transform_point3(r.snout.0);
+        let was = std::mem::replace(self.fists.last_mut().unwrap_or(&mut Vec3::NAN.clone()), brow);
+        self.cuts.clear();
+        if self.blow.head_cuts() && was.is_finite() {
+            let root = d.pos + world * self.bones[HEAD].transform_point3(n0);
+            self.cuts.push(Cut { limb: None, root, from: was, to: brow, r: 1.1 * r.snout.1, low: false });
+        }
 
         for (i, l) in r.limbs.iter().enumerate() {
             // рука на голове или на другой руке едет вместе с ними, а не с хребтом
@@ -625,15 +698,10 @@ impl Walker {
                 let arm = l1 + l2;
                 let still = l.side * 0.05 * (1.0 - go);
                 let to = Vec3::new(0.0, 0.06 * run + 0.05 * s.abs() * run + still + calm, (0.16 * walk + 0.24 * run) * s - 0.10 * run) * arm;
-                let wrist = hip + trunk * (l.ankle - l.hip + to);
-                let wrist = hip + (wrist - hip).clamp_length_max(arm * 0.99);
-                let bent = trunk * crook;
-                let elbow = knee(hip, wrist, l1, l2, bent);
-                self.bones[base] = carry(l.hip, l.knee, hinge, hip, elbow, trunk * hinge);
-                self.bones[base + 1] = carry(l.knee, l.ankle, hinge, elbow, wrist, trunk * hinge);
+                let wrist = trunk * (l.ankle - l.hip + to);
                 let palm = trunk * Quat::from_rotation_x(0.10 * s * go + calm * 2.0);
-                self.bones[base + 2] = about(l.ankle, palm, wrist);
-                self.bones[base + 3] = self.bones[base + 2];
+                let gait = Pose::new(wrist, trunk * crook, (wrist.length() / arm).min(0.99));
+                self.hand((dt, own), i, l, d, hip, hinge, gait, palm);
                 continue;
             }
             let f = self.feet[i];
@@ -686,6 +754,181 @@ impl Walker {
             let at = ankle + (ball - ankle).normalize_or(Vec3::NEG_Y) * m;
             self.bones[base + 3] = about(l.ball, facing * Quat::from_rotation_x(droop), at);
         }
+    }
+
+    /// Рука: там, где её держит походка, или на пути удара.
+    #[allow(clippy::too_many_arguments)]
+    fn hand(&mut self, (dt, own): (f32, f32), i: usize, l: &RestLimb, d: &Drive, hip: Vec3, hinge: Vec3, gait: Pose, palm: Quat) {
+        let base = LIMB + i * PER_LIMB;
+        let (l1, l2) = (l.hip.distance(l.knee), l.knee.distance(l.ankle));
+        let arm = l1 + l2;
+        // плечо и предплечье под такую позу
+        let lay = |p: &Pose, bent: Vec3| -> (Affine3A, Affine3A, Vec3) {
+            let wrist = hip + p.q * Vec3::Y * (p.r * arm).clamp((l1 - l2).abs() + 0.02 * arm, 0.99 * arm);
+            let elbow = knee(hip, wrist, l1, l2, bent);
+            let pin = (wrist - hip).cross(bent).normalize_or(p.q * Vec3::X);
+            (carry(l.hip, l.knee, hinge, hip, elbow, pin), carry(l.knee, l.ankle, hinge, elbow, wrist, pin), wrist)
+        };
+        let mut pose = self.arms[i].step(own, gait);
+        let (much, flick, cuts) = (self.arms[i].much, self.arms[i].flick, self.arms[i].cuts);
+        let mut bent = pose.q * Vec3::Z;
+        let (mut upper, mut fore, mut wrist) = lay(&pose, bent);
+        let mut grip = palm;
+        let mut low = false;
+        if much > 0.0 {
+            // кисть держится за предплечье так же, как в покое, и сгибается вслед за махом
+            let (_, still, _) = lay(&gait, gait.q * Vec3::Z);
+            let own = Quat::from_mat3a(&still.matrix3).inverse() * palm;
+            let own = own.slerp(Quat::IDENTITY, 0.7 * much);
+            let home = Quat::from_rotation_y(d.yaw);
+            let floor = self.floor[i];
+            // кто и в покое прижимает руку к телу, того дальше не отталкиваем
+            let ease = self.skin(hip + gait.q * Vec3::Y * gait.r * arm + palm * (l.ball - l.ankle)).0.max(-0.3 * arm);
+            for _ in 0..3 {
+                let whip = Quat::from_axis_angle(pose.q * Vec3::X, -flick);
+                grip = whip * Quat::from_mat3a(&fore.matrix3) * own;
+                // земля: ни костяшки, ни когти в неё не входят
+                let foot = l.ball.distance(l.toe);
+                let under = [(l.ball, 0.30 * foot), (l.toe, 0.10 * foot), (l.ankle, 0.30 * l.thick)].iter().map(|(p, r)| (wrist + grip * (*p - l.ankle)).y - r).fold(f32::MAX, f32::min);
+                let deep = (floor - d.pos.y - under) * much;
+                low |= deep > -0.01;
+                let mut to = wrist + Vec3::Y * deep.max(0.0);
+                // своё тело: кисть и локоть обходят его снаружи
+                for (at, room, elbow) in [(to + grip * (l.ball - l.ankle), (0.45 * foot).min(ease), false), (upper.transform_point3(l.knee), 0.42 * l.thick, true), ((upper.transform_point3(l.knee) + to) * 0.5, 0.36 * l.thick, true)] {
+                    let (off, n) = self.skin(at);
+                    let push = (room - off).clamp(0.0, 0.25 * arm) * much;
+                    if push > 0.0 {
+                        if elbow { bent = (bent + n * push / l1 * 1.6).normalize_or(bent) } else { to += n * push }
+                    }
+                }
+                let v = to - hip;
+                pose = Pose { q: Pose::new(v, bent, 1.0).q, r: v.length() / arm };
+                bent = pose.q * Vec3::Z;
+                (upper, fore, wrist) = lay(&pose, bent);
+            }
+            // быстрее руки не бывают: если телу пришлось резко отвести руку, она доедет за пару кадров
+            let (was, fast) = (self.arms[i].shown, dt.max(1.0 / 120.0));
+            let jump = was.q.angle_between(pose.q);
+            if jump > 36.0 * fast || (was.r - pose.r).abs() > 9.0 * fast {
+                pose.q = was.q.slerp(pose.q, (36.0 * fast / jump.max(1e-4)).min(1.0));
+                pose.r = was.r + (pose.r - was.r).clamp(-9.0 * fast, 9.0 * fast);
+                (upper, fore, wrist) = lay(&pose, pose.q * Vec3::Z);
+                grip = Quat::from_axis_angle(pose.q * Vec3::X, -flick) * Quat::from_mat3a(&fore.matrix3) * own;
+            }
+            let fist = d.pos + home * (wrist + grip * (l.ball - l.ankle));
+            let was = self.fists[i];
+            if cuts && was.is_finite() {
+                self.cuts.push(Cut { limb: Some(i), root: d.pos + home * hip, from: was, to: fist, r: 0.8 * l.ball.distance(l.toe), low });
+            }
+            self.fists[i] = fist;
+        } else {
+            self.fists[i] = d.pos + Quat::from_rotation_y(d.yaw) * (wrist + grip * (l.ball - l.ankle));
+        }
+        self.arms[i].shown = pose;
+        self.bones[base] = upper;
+        self.bones[base + 1] = fore;
+        self.bones[base + 2] = about(l.ankle, grip, wrist);
+        self.bones[base + 3] = self.bones[base + 2];
+    }
+
+    /// Далеко ли точка от кожи туловища, шеи и хвоста, как они стоят сейчас, и куда из него ближе всего выйти.
+    /// Внутри расстояние отрицательное. Всё в осях зверя.
+    pub fn skin(&self, p: Vec3) -> (f32, Vec3) {
+        let (nodes, girth) = (&self.rest.nodes, &self.rest.girth);
+        let mut best = (f32::MAX, Vec3::Y);
+        for i in 0..nodes.len().saturating_sub(1).min(SPINE - 1) {
+            let (a, b) = (self.bones[i].transform_point3(nodes[i]), self.bones[i + 1].transform_point3(nodes[i + 1]));
+            let v = b - a;
+            let t = ((p - a).dot(v) / v.length_squared().max(1e-8)).clamp(0.0, 1.0);
+            let off = p - a - v * t;
+            let g = girth[i].lerp(girth[i + 1], t).max(Vec2::splat(0.005));
+            let m = &self.bones[i].matrix3;
+            let n = off.normalize_or(Vec3::Y);
+            let (x, y) = (n.dot(m.x_axis.into()), n.dot(m.y_axis.into()));
+            let r = 1.0 / ((x / g.x).powi(2) + (y / g.y).powi(2) + (1.0 - x * x - y * y).max(0.0) / (g.x * g.y)).sqrt();
+            let far = off.length() - r;
+            if far < best.0 {
+                best = (far, n);
+            }
+        }
+        best
+    }
+
+    /// То же для всего зверя: туловище, морда, руки и ноги. По нему считается чужой удар.
+    pub fn touch(&self, p: Vec3) -> (f32, Vec3) {
+        if self.rest.nodes.is_empty() {
+            return (f32::MAX, Vec3::Y);
+        }
+        let mut best = self.skin(p);
+        let mut stick = |a: Vec3, b: Vec3, r: f32| {
+            let v = b - a;
+            let off = p - a - v * ((p - a).dot(v) / v.length_squared().max(1e-8)).clamp(0.0, 1.0);
+            let far = off.length() - r;
+            if far < best.0 {
+                best = (far, off.normalize_or(Vec3::Y));
+            }
+        };
+        let (tip, r) = self.rest.snout;
+        stick(self.bones[HEAD].transform_point3(self.rest.nodes[0]), self.bones[HEAD].transform_point3(tip), 1.15 * r);
+        for (i, l) in self.rest.limbs.iter().enumerate() {
+            let b = |k: usize, p: Vec3| self.bones[LIMB + i * PER_LIMB + k].transform_point3(p);
+            stick(b(0, l.hip), b(0, l.knee), 0.70 * l.thick);
+            stick(b(1, l.knee), b(1, l.ankle), 0.40 * l.thick);
+            stick(b(2, l.ankle), b(2, l.ball), 0.35 * l.thick);
+        }
+        best
+    }
+
+    /// Бьёт. `n`: который по счёту удар, от него зависит, чем. `aim`: куда, вбок от своего носа и вверх, рад.
+    /// Отдаёт, через сколько секунд можно бить снова.
+    pub fn strike(&mut self, n: u8, aim: Vec2) -> f32 {
+        if self.rest.nodes.is_empty() || self.arms.len() != self.rest.limbs.len() {
+            return 0.3;
+        }
+        let mut arms = std::mem::take(&mut self.arms);
+        let hips: Vec<Vec3> = self.feet.iter().map(|f| f.hip).chain(self.rest.limbs.iter().skip(self.feet.len()).map(|l| l.hip)).collect();
+        self.blow = Blow::start(&self.rest, &mut arms, n, aim.clamp(Vec2::new(-1.3, -0.9), Vec2::new(1.3, 0.9)), self.rise, &hips, &|p| self.skin(p).0);
+        self.arms = arms;
+        self.blow.next()
+    }
+
+    /// Как далеко от середины тела достаёт удар и насколько он тяжёлый, от 0 до 1.
+    pub fn punch(&self) -> (f32, f32) {
+        let arms = self.rest.limbs.iter().filter(|l| !l.stand);
+        let far = arms.clone().map(|l| l.hip.z + strike::long(l) + l.ankle.distance(l.toe)).fold(self.rest.snout.0.z * f32::from(arms.clone().count() == 0) + 0.15, f32::max);
+        // мышцы сужаются к запястью, поэтому рука легче бревна той же толщины
+        let mass = arms.map(|l| 1100.0 * l.thick * l.thick * strike::long(l)).fold(0.0, f32::max);
+        let mass = if mass > 0.0 { mass } else { 0.05 * self.rest.kilos };
+        let slam = if self.blow.way == strike::Way::Slam { 1.35 } else { 1.0 };
+        (far, (0.42 * (mass / 2.0).max(0.01).powf(0.33) * slam).clamp(0.12, 1.0))
+    }
+
+    /// Рука (или голова) упёрлась, `early` секунд назад. `hold`: на сколько всё застывает.
+    pub fn bounce(&mut self, limb: Option<usize>, early: f32, hold: f32) {
+        match limb {
+            Some(i) => {
+                if let Some(a) = self.arms.get_mut(i) {
+                    a.bounce(early);
+                }
+            }
+            None => self.blow.stop_head(),
+        }
+        self.blow.hold = self.blow.hold.max(hold);
+    }
+
+    /// Получил удар. `way`: куда толкнуло, в осях зверя; `power` от 0 до 1.
+    pub fn jolt(&mut self, way: Vec3, power: f32) {
+        let w = Vec2::new(way.x, way.z).normalize_or_zero() * power.clamp(0.0, 1.0) * 5.5;
+        self.jolt_v = (self.jolt_v + w).clamp_length_max(7.0);
+        self.dip_v -= 0.6 * power * self.hip_height().min(1.2);
+    }
+
+    fn calm_down(&mut self) {
+        if self.blow.on {
+            self.blow = Blow::default();
+            self.arms.iter_mut().for_each(|a| *a = Arm::default());
+        }
+        (self.jolt, self.jolt_v) = (Vec2::ZERO, Vec2::ZERO);
     }
 
     /// Где сейчас то, за что держатся. Кости мелочи считаются после ног, поэтому берём то, на чём сидит она сама.

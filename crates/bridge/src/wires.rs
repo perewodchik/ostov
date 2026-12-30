@@ -45,6 +45,19 @@ impl Wire {
         pack(Message::Move { who: who as u8, ms: ms as u32, at: at.to_array(), yaw, vel: vel.to_array(), how })
     }
 
+    /// `aim`: куда, вбок от носа и вверх, рад.
+    #[func]
+    fn blow(who: i64, ms: i64, n: i64, aim: Vector2) -> PackedByteArray {
+        let small = |v: f32| (v * 100.0).clamp(-127.0, 127.0) as i8;
+        pack(Message::Blow { who: who as u8, ms: ms as u32, n: n as u8, aim: [small(aim.x), small(aim.y)] })
+    }
+
+    #[func]
+    fn hit(who: i64, ms: i64, whom: i64, at: Vector3, push: Vector3, power: f32) -> PackedByteArray {
+        let push = push.limit_length(Some(wire::SHOVE));
+        pack(Message::Hit { who: who as u8, ms: ms as u32, whom: whom as u8, at: at.to_array(), push: push.to_array(), power: (power * 100.0).clamp(0.0, 100.0) as u8 })
+    }
+
     /// Проверенное сообщение словарём. Мусор даёт пустой словарь.
     #[func]
     fn open(bytes: PackedByteArray) -> VarDictionary {
@@ -80,6 +93,22 @@ impl Wire {
                     d.set("yaw", yaw);
                     d.set("vel", Vector3::from_array(vel));
                     d.set("how", how as i64);
+                }
+                Message::Blow { who, ms, n, aim } => {
+                    d.set("kind", "blow");
+                    d.set("who", who as i64);
+                    d.set("ms", ms as i64);
+                    d.set("n", n as i64);
+                    d.set("aim", Vector2::new(aim[0] as f32 * 0.01, aim[1] as f32 * 0.01));
+                }
+                Message::Hit { who, ms, whom, at, push, power } => {
+                    d.set("kind", "hit");
+                    d.set("who", who as i64);
+                    d.set("ms", ms as i64);
+                    d.set("whom", whom as i64);
+                    d.set("at", Vector3::from_array(at));
+                    d.set("push", Vector3::from_array(push));
+                    d.set("power", power as f32 * 0.01);
                 }
                 Message::Bye { who } => {
                     d.set("kind", "bye");

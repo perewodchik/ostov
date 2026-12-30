@@ -1298,6 +1298,65 @@ impl Sculptor {
         self.walker.probes(&Drive { pos: inn(pos), yaw, vel: inn(vel), ..Default::default() }).into_iter().map(out).collect()
     }
 
+    /// Бьёт: `n` который по счёту удар, `aim` куда, вбок от своего носа и вверх. Отдаёт, через сколько секунд можно снова.
+    #[func]
+    fn hit_out(&mut self, n: i64, aim: Vector2) -> f32 {
+        self.walker.strike(n as u8, Vec2::new(aim.x, aim.y))
+    }
+
+    /// Чем бьёт сейчас: 0 рука, 1 обе руки сверху, 2 голова. Минус один: ничем.
+    #[func]
+    fn blow(&self) -> i64 {
+        use motion::strike::Way;
+        if !self.walker.blow.on { return -1 }
+        match self.walker.blow.way {
+            Way::Swipe | Way::Back => 0,
+            Way::Slam => 1,
+            Way::Butt | Way::Toss => 2,
+        }
+    }
+
+    /// Через сколько секунд от начала удара рука летит быстрее всего.
+    #[func]
+    fn blow_peak(&self) -> f32 {
+        self.walker.blow.peak()
+    }
+
+    /// Докуда достаёт от середины тела, м, и сила от 0 до 1.
+    #[func]
+    fn punch(&self) -> Vector2 {
+        let (far, power) = self.walker.punch();
+        Vector2::new(far, power)
+    }
+
+    /// Путь кулаков за кадр, по 12 чисел: конечность (минус один у головы), плечо, откуда, куда, радиус, дошёл ли до земли.
+    #[func]
+    fn cuts(&self) -> PackedFloat32Array {
+        self.walker.cuts.iter().flat_map(|c| {
+            let (a, b, t) = (c.root, c.from, c.to);
+            [c.limb.map_or(-1.0, |i| i as f32), a.x, a.y, a.z, b.x, b.y, b.z, t.x, t.y, t.z, c.r, f32::from(c.low)]
+        }).collect()
+    }
+
+    /// Рука упёрлась `early` секунд назад, на `hold` секунд всё застывает.
+    #[func]
+    fn bounce(&mut self, limb: i64, early: f32, hold: f32) {
+        self.walker.bounce(usize::try_from(limb).ok(), early.max(0.0), hold.clamp(0.0, 0.2));
+    }
+
+    /// Получил удар: куда толкнуло, в осях зверя, и сила.
+    #[func]
+    fn jolt(&mut self, way: Vector3, power: f32) {
+        self.walker.jolt(inn(way), power);
+    }
+
+    /// Расстояние от точки до зверя, как он сейчас стоит, и направление от него наружу. Всё в осях зверя.
+    #[func]
+    fn touch(&self, p: Vector3) -> Vector4 {
+        let (far, n) = self.walker.touch(inn(p));
+        Vector4::new(n.x, n.y, n.z, far)
+    }
+
     /// Куда смотреть: точка в осях зверя. Голова поворачивается, глаза доводят.
     #[func]
     fn look_at(&mut self, to: Vector3) {
