@@ -1,49 +1,41 @@
 shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx;
 #include "noise.gdshaderinc"
-
-uniform vec3 stone : source_color = vec3(0.235, 0.225, 0.21);
-uniform vec3 pale : source_color = vec3(0.43, 0.40, 0.355);
-uniform vec3 lichen : source_color = vec3(0.45, 0.47, 0.32);
-uniform vec3 sand : source_color = vec3(0.56, 0.46, 0.34);
-uniform float grain = 1.0;
-uniform float sand_line = 0.12;
-varying vec3 rest;
-varying vec3 rest_n;
+uniform float water = -0.32;
+uniform vec3 stone : source_color = vec3(0.27, 0.29, 0.32);
+uniform vec3 pale : source_color = vec3(0.60, 0.59, 0.56);
+uniform vec3 moss : source_color = vec3(0.16, 0.27, 0.07);
+uniform vec3 lichen : source_color = vec3(0.72, 0.60, 0.26);
 varying vec3 world;
-
-float relief(vec3 p, float fine) {
-	float beds = vnoise(vec3(p.x * 0.6, p.y * 9.0 + vnoise(p * 1.7) * 2.4, p.z * 0.6));
-	float crack = 1.0 - smoothstep(0.0, 0.07, abs(vnoise(p * 2.3 + 9.0) - 0.5));
-	return fbm(p * 5.0) * 0.030 + beds * 0.012 - crack * 0.012 + fbm(p * 31.0) * 0.0045 * fine;
-}
+varying vec3 wn;
 
 void vertex() {
-	rest = VERTEX * grain;
-	rest_n = NORMAL;
 	world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wn = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
 }
 
 void fragment() {
-	float fine = fade(rest, 45.0);
-	vec3 n = normalize(rest_n);
-	const float e = 0.012;
-	float h = relief(rest, fine);
-	vec3 g = vec3(relief(rest + vec3(e, 0, 0), fine), relief(rest + vec3(0, e, 0), fine), relief(rest + vec3(0, 0, e), fine)) - h;
-	g /= e;
-	vec3 bent = normalize(n - (g - dot(g, n) * n) * 0.9);
-	NORMAL = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(bent, 0.0)).xyz);
-	vec3 up = normalize((MODEL_MATRIX * vec4(bent, 0.0)).xyz);
-
-	float broad = fbm(rest * 1.3);
-	vec3 c = mix(stone, pale, smoothstep(0.35, 0.75, broad) * 0.7 + 0.25 * smoothstep(0.2, 0.9, up.y));
-	c *= 0.72 + 0.62 * fbm(rest * 17.0);
-	float moss = smoothstep(0.56, 0.68, fbm(rest * 3.1 + 20.0)) * smoothstep(0.1, 0.7, up.y);
-	c = mix(c, lichen * (0.7 + 0.6 * vnoise(rest * 60.0)), moss * 0.45);
-	float dust = smoothstep(sand_line, -0.02, world.y + (fbm(world * 4.0) - 0.5) * 0.18);
-	dust *= smoothstep(-30.0, -20.0, world.x);
-	c = mix(c, sand, dust * 0.85);
+	vec3 p = world;
+	vec3 n = normalize(wn);
+	vec4 a = dnoise(p * 1.9), b = dnoise(p * 6.3 + a.xyz * 0.25), c1 = dnoise(p * 21.0), d = dnoise(p * 74.0);
+	float beds = vnoise(vec3(p.x * 0.8, p.y * 10.0 + a.w * 3.0, p.z * 0.8));
+	vec3 away;
+	vec3 crack = cells(p * vec3(1.5, 2.6, 1.5) + a.xyz * 0.12, 0.95, away);
+	float split = 1.0 - smoothstep(0.0, 0.045, crack.x);
+	vec3 slope = a.xyz * 0.10 + b.xyz * 0.20 + c1.xyz * 0.20 * fade(p, 21.0) + d.xyz * 0.14 * fade(p, 74.0) + away * split * 0.55;
+	vec3 m = normalize(n - (slope - dot(slope, n) * n));
+	vec3 c = mix(stone, pale, smoothstep(0.30, 0.78, a.w * 0.6 + beds * 0.45)) * (0.62 + 0.42 * b.w + 0.30 * c1.w);
+	c *= 1.0 - 0.6 * split;
+	c = mix(c, c * vec3(1.18, 0.98, 0.80), smoothstep(0.55, 0.8, vnoise(p * 2.7 + 9.0)) * 0.6);
+	float spots = smoothstep(0.60, 0.70, fbm(p * 5.2 + 13.0)) * smoothstep(-0.2, 0.4, m.y);
+	c = mix(c, mix(lichen, vec3(0.78, 0.80, 0.72), step(0.5, vnoise(p * 1.3))) * (0.7 + 0.5 * d.w), spots * 0.65);
+	float green = smoothstep(0.25, 0.75, m.y + (fbm(p * 3.0) - 0.5) * 1.3) * smoothstep(0.42, 0.60, fbm(p * 1.1 + 4.0));
+	c = mix(c, moss * (0.55 + 1.0 * c1.w), green * 0.88);
+	float wet = smoothstep(0.24, 0.05, p.y - water + (b.w - 0.5) * 0.14);
+	c *= mix(1.0, 0.42, wet);
 	ALBEDO = c;
-	ROUGHNESS = mix(mix(0.72, 0.93, broad), 0.95, dust);
-	SPECULAR = 0.38;
+	NORMAL = normalize((VIEW_MATRIX * vec4(m, 0.0)).xyz);
+	ROUGHNESS = mix(mix(0.74, 0.96, green), 0.22, wet);
+	SPECULAR = 0.42;
+	AO = 1.0 - 0.55 * split;
 }

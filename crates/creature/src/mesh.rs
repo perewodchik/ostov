@@ -1,5 +1,5 @@
 //! Сетка кожи из поля расстояний (surface nets).
-use crate::Flesh;
+use crate::creature::{Creature, Near, Spotlight};
 use glam::Vec3;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -13,6 +13,9 @@ pub struct Mesh {
     pub normal: Vec<Vec3>,
     /// Затенение складок: 1 = открытое место, 0 = глубокая щель.
     pub open: Vec<f32>,
+    /// Место в покое: от него считается рисунок, чтобы он не плыл в позе.
+    pub rest: Vec<Vec3>,
+    pub skin: Vec<Spotlight>,
     pub index: Vec<u32>,
 }
 
@@ -29,10 +32,98 @@ pub fn cell_for(length: f32, draft: bool) -> f32 {
 }
 
 impl Mesh {
-    pub fn build(f: &Flesh, cell: f32) -> Mesh {
-        let (lo, hi) = f.bounds();
-        // Сетка симметрична относительно X = 0, поэтому левый и правый бок одинаковы.
-        let origin = Vec3::new(-(-lo.x / (cell * B as f32)).ceil() * cell * B as f32, lo.y - cell, lo.z - cell);
+    /// Зверь целиком. Голова, кисти и стопы строятся мельче остального и заходят на
+    /// тело внахлёст: обе сетки лежат на одной поверхности, поэтому шва не видно.
+    pub fn build(c: &Creature, cell: f32) -> Mesh {
+        let ups = c.close_ups();
+        let mut parts: Vec<Mesh> = std::iter::once((None, cell))
+            .chain(ups.iter().map(|u| (Some((u.0, u.1)), cell * u.2)))
+            .collect::<Vec<_>>()
+            .par_iter()
+            .map(|(zone, cell)| Mesh::surface(c, *cell, *zone))
+            .collect();
+        let mut all = parts.remove(0);
+        let gone: Vec<bool> = all.pos.iter().map(|p| ups.iter().any(|u| p.distance(u.0) < u.1 - 2.0 * cell)).collect();
+        all.keep(|t| !t.iter().all(|i| gone[*i as usize]));
+        for (m, u) in parts.iter_mut().zip(&ups) {
+            let far: Vec<bool> = m.pos.iter().map(|p| p.distance(u.0) > u.1).collect();
+            m.keep(|t| !t.iter().any(|i| far[*i as usize]));
+        }
+        for m in parts {
+            all.join(m);
+        }
+        all.finish(c, cell);
+        all
+    }
+
+    fn keep(&mut self, ok: impl Fn(&[u32]) -> bool) {
+        self.index = self.index.chunks(3).filter(|t| ok(t)).flatten().copied().collect();
+        let mut used = vec![false; self.pos.len()];
+        for i in &self.index {
+            used[*i as usize] = true;
+        }
+        self.retain(&used);
+    }
+
+    fn retain(&mut self, keep: &[bool]) {
+        let mut to = vec![0; keep.len()];
+        let mut n = 0;
+        for (i, k) in keep.iter().enumerate() {
+            to[i] = n;
+            n += u32::from(*k);
+        }
+        let mut k = keep.iter();
+        self.pos.retain(|_| *k.next().unwrap());
+        if !self.normal.is_empty() {
+            let mut k = keep.iter();
+            self.normal.retain(|_| *k.next().unwrap());
+        }
+        self.index.retain(|i| keep[*i as usize]);
+        for i in &mut self.index {
+            *i = to[*i as usize];
+        }
+    }
+
+    fn join(&mut self, o: Mesh) {
+        let base = self.pos.len() as u32;
+        self.pos.extend(o.pos);
+        self.normal.extend(o.normal);
+        self.index.extend(o.index.iter().map(|i| i + base));
+    }
+
+    /// Затенение, приметы кожи и поза.
+    fn finish(&mut self, c: &Creature, cell: f32) {
+        let done: Vec<(f32, Spotlight, Vec3, Vec3)> = self
+            .pos
+            .par_iter()
+            .zip(&self.normal)
+            .map(|(p, n)| {
+                let near = c.near(*p, 0.17, cell);
+                let open = [0.012f32, 0.035, 0.08, 0.16].iter().map(|h| (c.field(*p + *n * *h, &near) / h).clamp(0.0, 1.0)).sum::<f32>() / 4.0;
+                let mut k = c.describe(*p, *n, &near);
+                let (q, m) = c.posed(*p, *n, k.s);
+                k.flow = c.posed(*p, k.flow, k.s).1;
+                (open, k, q, m)
+            })
+            .collect();
+        self.rest = std::mem::take(&mut self.pos);
+        self.normal.clear();
+        for (o, k, p, n) in done {
+            self.open.push(o);
+            self.skin.push(k);
+            self.pos.push(p);
+            self.normal.push(n);
+        }
+    }
+
+    /// Замкнутая поверхность всего тела или той его части, что внутри шара `zone`.
+    pub fn surface(f: &Creature, cell: f32, zone: Option<(Vec3, f32)>) -> Mesh {
+        let (mut lo, mut hi) = f.bounds();
+        if let Some((c, r)) = zone {
+            lo = lo.max(c - r - cell * 2.0);
+            hi = hi.min(c + r + cell * 2.0);
+        }
+        let origin = lo - cell * 1.37;
         let n = ((hi - origin) / (cell * B as f32)).ceil().as_ivec3() + 1;
         let point = |b: Block, x: usize, y: usize, z: usize| {
             origin
@@ -41,31 +132,28 @@ impl Mesh {
         };
         let half = cell * B as f32 * 0.5;
         let centre = |b: &Block| point(*b, 0, 0, 0) + Vec3::splat(half);
-        let sample = |b: &Block| -> Option<(Block, Vec<f32>)> {
-            let wide = f.reach(centre(b), half * 1.733)?;
+        let sample = |b: &Block, near: &Near| -> Option<(Block, Vec<f32>)> {
             let mut v = Vec::with_capacity(SIDE * SIDE * SIDE);
             for z in 0..SIDE {
                 for y in 0..SIDE {
                     for x in 0..SIDE {
-                        // Кольца выбираются по самой точке, а не по блоку: на общей грани
-                        // соседние блоки обязаны получить одно и то же число.
-                        let p = point(*b, x, y, z);
-                        v.push(f.reach_within(p, wide).map_or(1.0, |near| f.field_near(p, near)));
+                        v.push(f.field(point(*b, x, y, z), near));
                     }
                 }
             }
             let inside = v.iter().filter(|d| **d < 0.0).count();
             (inside > 0 && inside < v.len()).then_some((*b, v))
         };
+        let around = |b: &Block| f.near(centre(b), half * 1.733, cell);
         let all: Vec<Block> =
             (0..n.z).flat_map(|z| (0..n.y).flat_map(move |y| (0..n.x).map(move |x| [x, y, z]))).collect();
         // Дешёвый отсев: блок, чей центр далеко внутри или снаружи, поверхности почти наверняка не содержит.
         let mut live: Vec<(Block, Vec<f32>)> = all
             .par_iter()
-            .filter(|b| {
-                f.reach(centre(b), half * 1.733).is_some_and(|near| f.field_near(centre(b), near).abs() < half * 1.733 * 2.2 + 0.08)
+            .filter_map(|b| {
+                let near = around(b);
+                (f.field(centre(b), &near).abs() < half * 1.733 * 2.2 + cell * 4.0).then(|| sample(b, &near)).flatten()
             })
-            .filter_map(sample)
             .collect();
         // «Почти» проверяем: если поверхность уходит через грань в пропущенный блок, берём и его.
         let mut seen: HashSet<Block> = live.iter().map(|(b, _)| *b).collect();
@@ -77,7 +165,7 @@ impl Mesh {
                     for (side, step) in [(0, -1), (B, 1)] {
                         let mut k = *b;
                         k[ax] += step;
-                        if seen.contains(&k) {
+                        if seen.contains(&k) || zone.is_some() && (k[ax] < 0 || k[ax] >= n[ax]) {
                             continue;
                         }
                         let face = |i: usize, j: usize| {
@@ -96,7 +184,7 @@ impl Mesh {
                 }
             }
             fresh = live.len();
-            live.extend(next.par_iter().filter_map(sample).collect::<Vec<_>>());
+            live.extend(next.par_iter().filter_map(|b| sample(b, &around(b))).collect::<Vec<_>>());
         }
 
         let mut m = Mesh::default();
@@ -173,26 +261,25 @@ impl Mesh {
         m.drop_crumbs();
         // Подтягиваем точки к настоящей поверхности и берём нормаль оттуда же.
         let e = cell * 0.6;
-        let done: Vec<(Vec3, Vec3, f32)> = m
+        let done: Vec<(Vec3, Vec3)> = m
             .pos
             .par_iter()
             .map(|&p| {
-                let near = f.reach(p, cell * 2.0).unwrap_or((0, 0));
-                let d = |v: Vec3| f.field_near(p + v * e, near) - f.field_near(p - v * e, near);
-                let g = Vec3::new(d(Vec3::X), d(Vec3::Y), d(Vec3::Z)) / (2.0 * e);
-                let step = f.field_near(p, near) / g.length_squared().max(0.25);
-                let nrm = g.normalize_or(Vec3::Y);
+                let near = f.near(p, cell * 2.0, cell);
+                let grad = |p: Vec3| {
+                    let d = |v: Vec3| f.field(p + v * e, &near) - f.field(p - v * e, &near);
+                    Vec3::new(d(Vec3::X), d(Vec3::Y), d(Vec3::Z)) / (2.0 * e)
+                };
+                let g = grad(p);
+                let step = f.field(p, &near) / g.length_squared().max(0.25);
                 let p = p - (g * step).clamp_length_max(cell * 0.45);
-                let wide = f.reach(p, 0.17).unwrap_or(near);
-                let open = [0.03f32, 0.08, 0.16].iter().map(|h| (f.field_near(p + nrm * *h, wide) / h).clamp(0.0, 1.0)).sum::<f32>() / 3.0;
-                (p, nrm, open)
+                (p, grad(p).normalize_or(Vec3::Y))
             })
             .collect();
         m.pos.clear();
-        for (p, n, o) in done {
+        for (p, n) in done {
             m.pos.push(p);
             m.normal.push(n);
-            m.open.push(o);
         }
         m
     }
@@ -240,18 +327,7 @@ impl Mesh {
         if keep.iter().all(|k| *k) {
             return;
         }
-        let mut to = vec![0; keep.len()];
-        let mut n = 0;
-        for (i, k) in keep.iter().enumerate() {
-            to[i] = n;
-            n += u32::from(*k);
-        }
-        let mut k = keep.iter();
-        self.pos.retain(|_| *k.next().unwrap());
-        self.index.retain(|i| keep[*i as usize]);
-        for i in &mut self.index {
-            *i = to[*i as usize];
-        }
+        self.retain(&keep);
     }
 
     /// Сколько отдельных кусков в сетке. У живого тела ровно один.

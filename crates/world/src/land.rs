@@ -1,0 +1,225 @@
+//! Земля у лагуны: высота, где растёт трава и где что стоит.
+use crate::{fbm, hash, noise};
+use glam::{Vec2, Vec3};
+
+pub const WATER: f32 = -0.32;
+/// Где стоят звери игроков. Вокруг этих мест земля ровная.
+pub const PLACES: [Vec2; 4] = [Vec2::new(0.0, 0.0), Vec2::new(-3.6, -4.6), Vec2::new(4.2, -6.0), Vec2::new(-0.6, -10.4)];
+const SIZE: f32 = 520.0;
+
+fn flat(p: Vec2, f: f32, seed: u32) -> f32 {
+    noise(Vec3::new(p.x * f, 0.37, p.y * f), seed) - 0.5
+}
+
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Сколько метров до кромки воды: плюс на суше.
+pub fn inland(p: Vec2) -> f32 {
+    p.x + 8.2 + 3.4 * flat(p, 0.085, 3) + 1.3 * flat(p, 0.33, 4) + 0.35 * flat(p, 1.1, 5)
+        // берег заворачивает: вода видна и за дальними местами
+        - smooth(-14.0, -34.0, p.y) * 13.0
+        - smooth(16.0, 40.0, p.y) * 6.0
+}
+
+pub fn height(p: Vec2) -> f32 {
+    let d = inland(p);
+    let beach = WATER + if d > 0.0 { 0.32 * smooth(0.0, 6.5, d) + 0.02 * d.min(3.0) } else { -(d.abs() * 0.075).min(2.6) - 0.10 * smooth(0.0, 2.0, -d) };
+    let near = PLACES.iter().map(|c| c.distance(p)).fold(f32::MAX, f32::min);
+    let calm = smooth(1.6, 5.0, near);
+    let bumps = flat(p, 0.22, 7) * 0.42 + flat(p, 0.75, 8) * 0.13 + flat(p, 2.3, 9) * 0.045;
+    let mut h = beach + bumps * calm * smooth(-1.0, 4.0, d) + flat(p, 1.7, 10) * 0.02;
+    // холмы за спиной и горы за водой
+    h += smooth(12.0, 60.0, d) * (3.0 + 7.0 * noise(Vec3::new(p.x * 0.028, 0.0, p.y * 0.028), 11));
+    let r = p.length();
+    let far = smooth(78.0, 190.0, r);
+    if far > 0.0 {
+        let q = Vec3::new(p.x * 0.0085, 0.0, p.y * 0.0085);
+        let ridge = 1.0 - (2.0 * noise(q, 12) - 1.0).abs();
+        let ridge = ridge * 0.55 + 0.3 * (1.0 - (2.0 * noise(q * 2.3, 13) - 1.0).abs()) + 0.15 * (1.0 - (2.0 * noise(q * 5.1, 14) - 1.0).abs());
+        h += far * (ridge.powf(1.8) * 88.0 - 6.0);
+    }
+    h
+}
+
+/// Густота травы: 0 голый песок, 1 луг.
+pub fn grass(p: Vec2) -> f32 {
+    let d = inland(p);
+    let near = PLACES.iter().map(|c| c.distance(p)).fold(f32::MAX, f32::min);
+    let patch = 0.5 + fbm(Vec3::new(p.x * 0.30, 0.0, p.y * 0.30), 21) * 1.5;
+    let edge = smooth(2.2, 7.0, d + (patch - 0.5) * 5.5) * smooth(0.4, 1.4, d);
+    // под ногами трава вытоптана
+    (edge * smooth(0.0, 0.45, patch + 0.25) * (0.22 + 0.78 * smooth(0.9, 2.4, near + (patch - 0.5) * 1.2))).clamp(0.0, 1.0)
+}
+
+pub struct Terrain {
+    pub pos: Vec<Vec3>,
+    pub normal: Vec<Vec3>,
+    /// x: трава, y: метры от воды.
+    pub kind: Vec<Vec2>,
+    pub index: Vec<u32>,
+}
+
+fn normal(p: Vec2, e: f32) -> Vec3 {
+    let f = |x: f32, y: f32| height(p + Vec2::new(x, y));
+    Vec3::new(f(-e, 0.0) - f(e, 0.0), 2.0 * e, f(0.0, -e) - f(0.0, e)).normalize()
+}
+
+/// Сетка земли: у зверей частая, к горам редкая.
+pub fn terrain(n: usize) -> Terrain {
+    let at = |i: usize| {
+        let u = i as f32 * 2.0 / n as f32 - 1.0;
+        (u * 0.075 + u * u * u * 0.925) * SIZE * 0.5
+    };
+    let mut t = Terrain { pos: vec![], normal: vec![], kind: vec![], index: vec![] };
+    let mid = Vec2::new(-1.0, -4.0);
+    for j in 0..=n {
+        for i in 0..=n {
+            let p = mid + Vec2::new(at(i), at(j));
+            let step = (at((i + 1).min(n)) - at(i.max(1) - 1)).abs().max(0.1);
+            t.pos.push(Vec3::new(p.x, height(p), p.y));
+            t.normal.push(normal(p, step * 0.35));
+            t.kind.push(Vec2::new(grass(p), inland(p)));
+        }
+    }
+    let w = n as u32 + 1;
+    for j in 0..n as u32 {
+        for i in 0..n as u32 {
+            let q = i + j * w;
+            t.index.extend([q, q + 1, q + w, q + 1, q + w + 1, q + w]);
+        }
+    }
+    t
+}
+
+/// Посадка: место, поворот вокруг вертикали, размер и случайное число.
+#[derive(Clone, Copy, Debug)]
+pub struct Plant {
+    pub at: Vec3,
+    pub turn: f32,
+    pub size: f32,
+    pub seed: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind {
+    /// Луговая трава.
+    Meadow,
+    /// Осока у воды.
+    Sedge,
+    Flower,
+    Fern,
+    Tree,
+}
+
+pub fn plant(kind: Kind) -> Vec<Plant> {
+    let salt = kind as u32 * 101 + 31;
+    let (step, reach): (f32, f32) = match kind {
+        Kind::Meadow => (0.135, 21.0),
+        Kind::Sedge => (0.26, 24.0),
+        Kind::Flower => (0.55, 20.0),
+        Kind::Fern => (1.9, 34.0),
+        Kind::Tree => (7.5, 95.0),
+    };
+    let n = (reach / step) as i32;
+    let mid = Vec2::new(-1.0, -4.0);
+    let mut out = vec![];
+    for j in -n..=n {
+        for i in -n..=n {
+            let r = |k: i32| hash(i, j, k, salt);
+            let p = mid + Vec2::new(i as f32 + r(1) - 0.5, j as f32 + r(2) - 0.5) * step;
+            let away = p.distance(mid);
+            if away > reach {
+                continue;
+            }
+            let (g, d) = (grass(p), inland(p));
+            let near = PLACES.iter().map(|c| c.distance(p)).fold(f32::MAX, f32::min);
+            let clump = 0.5 + fbm(Vec3::new(p.x * 0.5, 0.0, p.y * 0.5), salt) * 1.6;
+            let (chance, size) = match kind {
+                // вдали травинок меньше, но они крупнее
+                Kind::Meadow => (g * (1.0 - 0.72 * smooth(7.0, 20.0, away)), (0.55 + 0.75 * g * clump.clamp(0.2, 1.2)) * (1.0 + 0.9 * smooth(7.0, 20.0, away))),
+                Kind::Sedge => (smooth(-1.4, -0.3, d) * smooth(2.6, 1.0, d) * smooth(0.45, 0.70, clump) * smooth(2.0, 3.0, near), 0.7 + 0.6 * r(5)),
+                Kind::Flower => (g * smooth(0.50, 0.75, clump) * 0.55 * smooth(1.5, 2.5, near), 0.7 + 0.6 * r(5)),
+                Kind::Fern => (g * smooth(0.35, 0.6, clump) * 0.65 * smooth(3.2, 4.6, near), 0.65 + 0.7 * r(5)),
+                Kind::Tree => (smooth(5.0, 12.0, d) * smooth(0.40, 0.55, clump) * smooth(10.0, 15.0, near) * 0.85, 0.75 + 0.6 * r(5)),
+            };
+            if r(3) < chance {
+                out.push(Plant { at: Vec3::new(p.x, height(p), p.y), turn: r(4) * std::f32::consts::TAU, size: size * (0.85 + 0.3 * r(6)), seed: r(7) });
+            }
+        }
+    }
+    out
+}
+
+/// Камни: место подошвы, размер, поворот. Подошва опущена до самой низкой земли под камнем.
+pub fn stones() -> Vec<(Vec3, Vec3, f32, u32)> {
+    let mut out = vec![];
+    let mut put = |x: f32, z: f32, size: Vec3, sink: f32, seed: u32| {
+        let r = size.x.max(size.z) * 0.45;
+        let low = (0..10).map(|k| height(Vec2::new(x, z) + Vec2::from_angle(k as f32 * 0.628) * r)).fold(height(Vec2::new(x, z)), f32::min);
+        out.push((Vec3::new(x, low - size.y * sink, z), size, hash(seed as i32, 1, 1, 5) * std::f32::consts::TAU, seed));
+    };
+    // большие, расставлены рукой: у воды, в воде и по краям кадра
+    for (i, (x, z, a, b)) in [
+        (-8.6, -1.6, 1.9, 1.3), (-9.9, -3.0, 1.1, 0.7), (-11.6, -8.4, 3.0, 2.2), (-13.8, -6.4, 1.6, 1.0), (-7.6, -12.6, 2.2, 1.5), (4.6, -11.8, 2.6, 1.7),
+        (7.4, -2.4, 1.7, 1.0), (-7.2, 4.8, 1.5, 0.9), (-18.5, -17.0, 5.4, 4.4), (-23.5, -9.5, 4.2, 3.0), (-15.0, 9.5, 3.4, 2.4), (9.8, -14.5, 3.6, 2.6), (3.4, 5.2, 1.3, 0.7),
+    ].into_iter().enumerate() {
+        put(x, z, Vec3::new(a, b, a * 0.8), 0.20, 40 + i as u32);
+    }
+    // мелочь собирается у кромки воды и возле больших
+    for i in 0..230 {
+        let r = |k: i32| hash(i, k, 77, 9);
+        let p = if i % 3 == 0 {
+            let z = -22.0 + 34.0 * r(1);
+            let mut x = -8.0;
+            for _ in 0..6 { x -= inland(Vec2::new(x, z)) - (r(2) * 3.0 - 1.2) }
+            Vec2::new(x, z)
+        } else {
+            Vec2::new(-1.0, -4.0) + Vec2::from_angle(r(1) * 6.283) * (1.5 + 15.0 * r(2).sqrt())
+        };
+        if PLACES.iter().any(|c| c.distance(p) < 1.7) || !(-3.0..30.0).contains(&inland(p)) {
+            continue;
+        }
+        let s = 0.05 + 0.30 * r(3).powi(3) + 0.05 * r(4);
+        put(p.x, p.y, Vec3::new(s * 1.3, s * 0.8, s), 0.28, 100 + i as u32 % 12);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn players_stand_on_flat_dry_ground() {
+        for c in PLACES {
+            for k in 0..40 {
+                let p = c + Vec2::from_angle(k as f32) * (k as f32 / 40.0 * 1.5);
+                let h = height(p);
+                assert!(h > WATER + 0.15 && h.abs() < 0.13, "{c}: {h}");
+            }
+        }
+    }
+
+    #[test]
+    fn stones_touch_the_ground() {
+        for (at, size, ..) in stones() {
+            assert!(at.y <= height(Vec2::new(at.x, at.z)) + 0.001 && at.y + size.y > WATER - 3.0);
+        }
+    }
+
+    #[test]
+    fn plants_grow_where_they_should() {
+        for k in [Kind::Meadow, Kind::Sedge, Kind::Flower, Kind::Fern, Kind::Tree] {
+            let v = plant(k);
+            assert!(v.len() > 20, "{k:?}: {}", v.len());
+            assert!(v.iter().all(|p| (p.at.y - height(Vec2::new(p.at.x, p.at.z))).abs() < 1e-3));
+            if k != Kind::Sedge {
+                assert!(v.iter().all(|p| p.at.y > WATER), "{k:?} растёт в воде");
+            }
+        }
+        assert!(plant(Kind::Meadow).len() < 60_000);
+    }
+}

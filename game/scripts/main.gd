@@ -51,7 +51,7 @@ func _ready() -> void:
 
 func _view(slot: int) -> CreatureView:
 	var v := CreatureView.new()
-	v.position = Shore.PLACES[slot] + Vector3(0, Shore.STAND_TOP, 0)
+	v.position = Shore.place(slot)
 	add_child(v)
 	views[slot] = v
 	return v
@@ -65,10 +65,9 @@ func _take_place(slot: int) -> void:
 	if slot in views:
 		views[slot].queue_free()
 	views[slot] = mine
-	mine.position = Shore.PLACES[slot] + Vector3(0, Shore.STAND_TOP, 0)
-	mine.place_rods()
+	mine.position = Shore.place(slot)
 	camera.target = mine.position + Vector3(0, 0.95, -0.1)
-	camera.yaw = 1.02 if slot in [0, 2] else -1.02
+	camera.yaw = 1.02
 	net.offer(mine.body.bytes())
 
 

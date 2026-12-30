@@ -40,6 +40,9 @@ impl Genome {
             g.nodes.reverse();
             let last = g.nodes.len() as u8 - 1;
             (g.chest, g.hip) = (last - g.hip, last - g.chest);
+            for l in &mut g.limbs {
+                l.at = last as f32 - l.at;
+            }
         };
         if front {
             flip(self);

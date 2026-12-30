@@ -1,7 +1,10 @@
-//! Мир. Пока в нём только камни: глыбы, сколотые по случайным плоскостям.
+//! Мир: земля, вода, трава и камни. Глыбы сколоты по случайным плоскостям.
+pub mod land;
+pub mod plants;
+
 use glam::Vec3;
 
-fn hash(x: i32, y: i32, z: i32, seed: u32) -> f32 {
+pub(crate) fn hash(x: i32, y: i32, z: i32, seed: u32) -> f32 {
     let mut h = seed ^ 0x9E37_79B9;
     for v in [x, y, z] {
         h = (h ^ v as u32).wrapping_mul(0x85EB_CA6B);
@@ -12,7 +15,7 @@ fn hash(x: i32, y: i32, z: i32, seed: u32) -> f32 {
     h as f32 / u32::MAX as f32
 }
 
-fn noise(p: Vec3, seed: u32) -> f32 {
+pub(crate) fn noise(p: Vec3, seed: u32) -> f32 {
     let i = p.floor();
     let f = p - i;
     let f = f * f * (Vec3::splat(3.0) - 2.0 * f);
@@ -23,7 +26,7 @@ fn noise(p: Vec3, seed: u32) -> f32 {
     mix(face(0), face(1), f.z)
 }
 
-fn fbm(p: Vec3, seed: u32) -> f32 {
+pub(crate) fn fbm(p: Vec3, seed: u32) -> f32 {
     (0..4).map(|o| (noise(p * 2f32.powi(o) * 1.01, seed + o as u32) - 0.5) * 0.5f32.powi(o)).sum()
 }
 

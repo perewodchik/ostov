@@ -9,3 +9,6 @@ glam.workspace = true
 serde.workspace = true
 postcard.workspace = true
 rayon = "1"
+
+[dev-dependencies]
+rayon = "1"

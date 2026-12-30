@@ -1,68 +1,64 @@
 class_name CreatureView
 extends Node3D
-# Одно тело на подставке: сетка из рабочего потока и железные стержни, на которых оно держится.
+# Один зверь: кожа, шерсть, рога с когтями и глаза из рабочего потока.
 
 signal changed
 
+const CUSTOM := Mesh.ARRAY_CUSTOM_RGBA_FLOAT
+const FORMAT := (CUSTOM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) | (CUSTOM << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT) | (CUSTOM << Mesh.ARRAY_FORMAT_CUSTOM2_SHIFT)
+
 var body := Sculptor.new()
 var _skin := MeshInstance3D.new()
-var _rods: Array[MeshInstance3D] = []
+var _hard := MeshInstance3D.new()
+var _fur := MeshInstance3D.new()
+var _eyes: Array[MeshInstance3D] = []
+var _mats := {}
 
 
 func _init() -> void:
-	var clay := ShaderMaterial.new()
-	clay.shader = preload("res://shaders/clay.gdshader")
-	_skin.material_override = clay
-	_skin.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
-	add_child(_skin)
-	var iron := StandardMaterial3D.new()
-	iron.albedo_color = Color(0.12, 0.105, 0.095)
-	iron.metallic = 0.75
-	iron.roughness = 0.52
+	for part: String in ["skin", "hard", "fur", "eye"]:
+		var m := ShaderMaterial.new()
+		m.shader = load("res://shaders/%s.gdshader" % part)
+		_mats[part] = m
+	_skin.material_override = _mats.skin
+	_hard.material_override = _mats.hard
+	_fur.material_override = _mats.fur
+	for n: Node3D in [_skin, _hard, _fur]:
+		n.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
+		add_child(n)
+	var ball := SphereMesh.new()
+	ball.radius = 1.0
+	ball.height = 2.0
+	ball.radial_segments = 48
+	ball.rings = 24
 	for i in 2:
-		var rod := MeshInstance3D.new()
-		var c := CylinderMesh.new()
-		c.top_radius = 0.012
-		c.bottom_radius = 0.012
-		c.height = 1.0
-		c.radial_segments = 14
-		rod.mesh = c
-		rod.material_override = iron
-		add_child(rod)
-		var foot := MeshInstance3D.new()
-		var f := CylinderMesh.new()
-		f.top_radius = 0.042
-		f.bottom_radius = 0.052
-		f.height = 0.022
-		foot.mesh = f
-		foot.material_override = iron
-		foot.name = "Foot"
-		rod.add_child(foot)
-		foot.top_level = true
-		_rods.append(rod)
+		var e := MeshInstance3D.new()
+		e.mesh = ball
+		e.material_override = _mats.eye
+		add_child(e)
+		_eyes.append(e)
+
+
+func _mesh(d: Dictionary, part: String, flags := 0) -> ArrayMesh:
+	if part not in d:
+		return null
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, d[part], [], {}, flags)
+	return m
 
 
 func _process(_dt: float) -> void:
-	var a := body.take_mesh()
-	if a.is_empty():
+	var d := body.take_mesh()
+	if d.is_empty():
 		return
-	var m := ArrayMesh.new()
-	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
-	_skin.mesh = m
-	place_rods()
-	changed.emit()
-
-
-## Стержни идут от живота вниз до первого твёрдого: до камня или до песка.
-func place_rods() -> void:
-	var tops := body.supports()
-	var space := get_world_3d().direct_space_state
+	_skin.mesh = _mesh(d, "skin", FORMAT)
+	_hard.mesh = _mesh(d, "hard")
+	# пока тянут, шерсть не пересаживается: прежняя прячется до точной сетки
+	_fur.mesh = _mesh(d, "fur", FORMAT & ~(7 << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT))
 	for i in 2:
-		var top := to_global(tops[i])
-		var q := PhysicsRayQueryParameters3D.create(Vector3(top.x, global_position.y + 0.6, top.z), top + Vector3.DOWN * 12.0)
-		var hit := space.intersect_ray(q) if space else {}
-		var floor_y: float = hit.position.y if hit else global_position.y
-		_rods[i].global_position = Vector3(top.x, (top.y + floor_y) * 0.5 - 0.02, top.z)
-		_rods[i].scale = Vector3(1, maxf(top.y - floor_y + 0.04, 0.01), 1)
-		var foot: Node3D = _rods[i].get_node("Foot")
-		foot.global_transform = Transform3D(Basis.IDENTITY, Vector3(top.x, floor_y + 0.006, top.z))
+		_eyes[i].transform = d.eyes[i]
+	var h := body.hide()
+	for part: String in _mats:
+		for key: String in h:
+			_mats[part].set_shader_parameter(key, h[key])
+	changed.emit()

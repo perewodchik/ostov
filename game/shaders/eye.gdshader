@@ -1,0 +1,40 @@
+shader_type spatial;
+render_mode specular_schlick_ggx;
+#include "noise.gdshaderinc"
+uniform vec3 iris : source_color = vec3(0.9, 0.6, 0.1);
+uniform int pupil = 0; // 0 круг, 1 щель, 2 полоса
+varying vec3 dir;
+varying vec3 eye;
+
+void vertex() {
+	dir = normalize(VERTEX);
+	eye = (inverse(MODEL_MATRIX) * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz - VERTEX;
+}
+
+void fragment() {
+	vec3 d = normalize(dir);
+	// радужка лежит глубже роговицы: взгляд преломляется и доходит до неё со сдвигом
+	vec3 v = -normalize(eye);
+	vec3 r = refract(v, d, 1.0 / 1.34);
+	float deep = 0.20 * smoothstep(0.55, 1.0, d.z);
+	vec2 q = d.xy + r.xy / max(-r.z, 0.35) * deep;
+	float rad = length(q);
+	float a = atan(q.y, q.x);
+	const float R = 0.74;
+	float fib = vnoise(vec3(cos(a) * 9.0, sin(a) * 9.0, rad * 3.0)) * 0.6 + vnoise(vec3(cos(a) * 26.0, sin(a) * 26.0, rad * 6.0)) * 0.4;
+	vec3 col = iris * (0.45 + 0.95 * fib);
+	col = mix(col, iris * vec3(1.35, 1.15, 0.7) + 0.05, smoothstep(0.48, 0.24, rad) * 0.7);
+	col *= 1.0 - 0.80 * smoothstep(R * 0.72, R, rad);
+	float hole = pupil == 0 ? length(q) / 0.33 : pupil == 1 ? length(q / vec2(0.105, 0.56)) : length(q / vec2(0.50, 0.17));
+	col = mix(vec3(0.004), col, smoothstep(0.92, 1.06, hole));
+	vec3 white = mix(vec3(0.16, 0.10, 0.08), iris * 0.10, 0.4);
+	col = mix(col, white, smoothstep(R, R + 0.05, rad));
+	// веко бросает тень на верх глаза
+	col *= mix(1.0, 0.35, smoothstep(0.10, 0.62, d.y));
+	ALBEDO = col;
+	ROUGHNESS = 0.04;
+	SPECULAR = 0.75;
+	CLEARCOAT = 1.0;
+	CLEARCOAT_ROUGHNESS = 0.02;
+	EMISSION = col * 0.10;
+}

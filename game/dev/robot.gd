@@ -40,11 +40,14 @@ func _shots() -> void:
 	c.set_process(false)
 	main.hud.visible = "ui" in args
 	var angles := {
+		head = [1.15, 0.05, 1.7], face = [0.62, 0.02, 1.7], hero = [0.86, 0.03, 5.3],
 		side = [PI * 0.5, 0.05, 6.0], front = [0.18, 0.08, 6.0], threeq = [0.95, 0.10, 6.0], back = [2.5, 0.22, 6.0],
 		top = [1.2, 1.1, 6.0], close = [0.75, 0.12, 2.7], wide = [0.9, 0.09, 10.5], low = [1.25, -0.04, 5.0], belly = [1.9, 0.02, 3.2],
 	}
 	for seed_text: String in args.get("seeds", "0").split(","):
-		if int(seed_text) > 0:
+		if seed_text.begins_with("p"):
+			main.mine.body.preset(int(seed_text.substr(1)))
+		elif int(seed_text) > 0:
 			main.mine.body.surprise(int(seed_text))
 		else:
 			main.mine.body.start_over()
@@ -52,14 +55,15 @@ func _shots() -> void:
 			if tone != "-":
 				main.mine.body.set_tone(float(tone))
 			await settle(main.mine)
-			var nodes: PackedVector3Array = main.mine.body.nodes()
-			var mid := (nodes[0] + nodes[-1]) * 0.5
-			c.target = main.mine.position + Vector3(0, clampf(mid.y, 0.6, 1.5), mid.z)
+			var box: AABB = main.mine._skin.get_aabb()
+			var eye: Vector3 = main.mine._eyes[0].position
 			for view: String in args.get("views", "threeq").split(","):
 				var a: Array = angles[view]
 				c.yaw = a[0]
 				c.pitch = a[1]
-				c.dist = a[2] * maxf(1.0, main.mine.body.measures().x / 3.2)
+				var near := view in ["head", "face", "hand"]
+				c.target = main.mine.position + (eye if near else box.get_center())
+				c.dist = a[2] * (1.0 if near else maxf(box.size.y * 1.5, box.size.length()) / 3.2)
 				c.snap()
 				await frames(int(args.get("frames", "14")))
 				await save("%s/b%s_t%s_%s.png" % [args.shots, seed_text, tone, view])

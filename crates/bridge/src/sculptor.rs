@@ -1,5 +1,8 @@
 use creature::glam::{Vec2, Vec3};
-use creature::{Flesh, Genome, Mesh, Studio, mesh::cell_for};
+use creature::fur::{Fur, grow};
+use creature::plan::{Cover, Pattern, Pose, Pupil};
+use creature::{Creature, Genome, Mesh, Studio, mesh::cell_for, zoo};
+use creature::form::Hard;
 use godot::classes::mesh::ArrayType;
 use godot::prelude::*;
 use std::sync::Once;
@@ -8,6 +11,8 @@ use std::time::Duration;
 
 /// Сколько ждать тишины, прежде чем строить точную сетку.
 const PAUSE: Duration = Duration::from_millis(90);
+/// Пучков шерсти на зверя.
+const TUFTS: usize = 150_000;
 
 fn out(p: Vec3) -> Vector3 {
     Vector3::new(p.x, p.y, p.z)
@@ -17,26 +22,46 @@ fn inn(p: Vector3) -> Vec3 {
     Vec3::new(p.x, p.y, p.z)
 }
 
+fn blank() -> VarArray {
+    let mut a = VarArray::new();
+    a.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
+    a
+}
+
+fn put(a: &mut VarArray, slot: ArrayType, v: Variant) {
+    a.set(slot.ord() as usize, &v);
+}
+
 struct Built {
     mesh: Mesh,
+    hard: Hard,
+    fur: Fur,
+    eyes: [(Vec3, f32, Vec3, Vec3); 2],
+    kilos: f32,
     draft: bool,
     genome: Genome,
 }
 
 /// Строит тела в своём потоке. Берёт только самое свежее: пока считалось одно,
 /// рука могла уйти на десять шагов вперёд.
-fn worker(jobs: Receiver<Genome>, done: Sender<Built>) {
+type Job = (Genome, Pose);
+
+fn worker(jobs: Receiver<Job>, done: Sender<Built>) {
     static POOL: Once = Once::new();
     POOL.call_once(|| {
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
         // одно ядро остаётся кадру; если пул уже есть, годится и он
         let _ = rayon::ThreadPoolBuilder::new().num_threads(cores.saturating_sub(1).max(1)).build_global();
     });
-    let build = |g: &Genome, draft: bool| {
+    let build = |(g, pose): &Job, draft: bool| {
         let cell = cell_for(g.length(), draft);
-        Built { mesh: Mesh::build(&Flesh::new(g, cell), cell), draft, genome: g.clone() }
+        let c = Creature::new(g, *pose, cell);
+        let mesh = Mesh::build(&c, cell);
+        let fur = if g.hide.cover == Cover::Fur && !draft { grow(&mesh, g.hide.grain, TUFTS) } else { Fur::default() };
+        let eyes = c.eyes();
+        Built { kilos: mesh.volume() * 1000.0, mesh, hard: c.hard, fur, eyes, draft, genome: g.clone() }
     };
-    let mut wait: Option<Genome> = None;
+    let mut wait: Option<Job> = None;
     loop {
         let next = match &wait {
             None => jobs.recv().map_err(|_| RecvTimeoutError::Disconnected),
@@ -62,7 +87,8 @@ fn worker(jobs: Receiver<Genome>, done: Sender<Built>) {
 #[class(base = RefCounted)]
 struct Sculptor {
     studio: Studio,
-    jobs: Sender<Genome>,
+    jobs: Sender<Job>,
+    pose: Pose,
     done: Receiver<Built>,
     shown: Option<Built>,
     kilos: f32,
@@ -75,7 +101,7 @@ impl IRefCounted for Sculptor {
         let (outbox, done) = channel();
         std::thread::Builder::new().name("тело".into()).spawn(move || worker(inbox, outbox)).expect("поток");
         let studio = Studio::default();
-        let s = Sculptor { studio, jobs, done, shown: None, kilos: 0.0 };
+        let s = Sculptor { studio, jobs, pose: Pose { head_turn: 0.30, tail_sway: 0.45, step: 0.09 }, done, shown: None, kilos: 0.0 };
         s.rebuild();
         s
     }
@@ -83,7 +109,7 @@ impl IRefCounted for Sculptor {
 
 impl Sculptor {
     fn rebuild(&self) {
-        let _ = self.jobs.send(self.studio.genome().clone());
+        let _ = self.jobs.send((self.studio.genome().clone(), self.pose));
     }
 
     fn after(&self, changed: bool) -> bool {
@@ -206,14 +232,6 @@ impl Sculptor {
         self.studio.genome().nodes.iter().map(|n| Vector3::new(n.half_w, n.half_h, n.sag)).collect()
     }
 
-    /// Плечи и таз: сюда входят опорные стержни.
-    #[func]
-    fn supports(&self) -> PackedVector3Array {
-        let g = self.studio.genome();
-        let f = Flesh::new(g, 0.01);
-        [g.chest, g.hip].iter().map(|i| out(f.belly(*i as usize))).collect()
-    }
-
     /// Куда на теле попал луч. Пусто, если мимо.
     #[func]
     fn hit(&self, from: Vector3, dir: Vector3) -> VarDictionary {
@@ -227,23 +245,104 @@ impl Sculptor {
         d
     }
 
-    /// Готовая сетка, если рабочий поток закончил новую. Иначе пустой массив.
+    /// Готовый зверь, если рабочий поток закончил нового: кожа, твёрдое, шерсть и глаза.
     #[func]
-    fn take_mesh(&mut self) -> VarArray {
-        let mut a = VarArray::new();
-        let Some(b) = self.done.try_iter().last() else { return a };
-        a.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
-        let pos: PackedVector3Array = b.mesh.pos.iter().map(|p| out(*p)).collect();
-        let normal: PackedVector3Array = b.mesh.normal.iter().map(|p| out(*p)).collect();
-        let color: PackedColorArray = b.mesh.open.iter().map(|o| Color::from_rgb(*o, *o, *o)).collect();
-        let index: PackedInt32Array = b.mesh.index.iter().map(|i| *i as i32).collect();
-        a.set(ArrayType::VERTEX.ord() as usize, &pos.to_variant());
-        a.set(ArrayType::NORMAL.ord() as usize, &normal.to_variant());
-        a.set(ArrayType::COLOR.ord() as usize, &color.to_variant());
-        a.set(ArrayType::INDEX.ord() as usize, &index.to_variant());
-        self.kilos = b.mesh.volume() * 1000.0;
+    fn take_mesh(&mut self) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        let Some(b) = self.done.try_iter().last() else { return d };
+        let (m, h, f) = (&b.mesh, &b.hard, &b.fur);
+        let four = |v: &mut dyn Iterator<Item = [f32; 4]>| -> PackedFloat32Array { v.flatten().collect() };
+        let paint = |i: usize| {
+            let k = &m.skin[i];
+            Color::from_rgba(m.open[i], k.belly.clamp(0.0, 1.0), k.distal.clamp(0.0, 1.0), k.bare.clamp(0.0, 1.0))
+        };
+        let more = |i: usize| {
+            let k = &m.skin[i];
+            [k.s, k.wet, k.thin, k.flesh]
+        };
+
+        let mut a = blank();
+        put(&mut a, ArrayType::VERTEX, m.pos.iter().map(|p| out(*p)).collect::<PackedVector3Array>().to_variant());
+        put(&mut a, ArrayType::NORMAL, m.normal.iter().map(|p| out(*p)).collect::<PackedVector3Array>().to_variant());
+        put(&mut a, ArrayType::COLOR, (0..m.pos.len()).map(paint).collect::<PackedColorArray>().to_variant());
+        put(&mut a, ArrayType::CUSTOM0, four(&mut (0..m.pos.len()).map(|i| [m.rest[i].x, m.rest[i].y, m.rest[i].z, m.skin[i].part])).to_variant());
+        put(&mut a, ArrayType::CUSTOM1, four(&mut (0..m.pos.len()).map(|i| { let v = m.skin[i].flow; [v.x, v.y, v.z, m.skin[i].fur] })).to_variant());
+        put(&mut a, ArrayType::CUSTOM2, four(&mut (0..m.pos.len()).map(more)).to_variant());
+        put(&mut a, ArrayType::INDEX, m.index.iter().map(|i| *i as i32).collect::<PackedInt32Array>().to_variant());
+        d.set("skin", &a);
+
+        if !h.pos.is_empty() {
+            let mut a = blank();
+            put(&mut a, ArrayType::VERTEX, h.pos.iter().map(|p| out(*p)).collect::<PackedVector3Array>().to_variant());
+            put(&mut a, ArrayType::NORMAL, h.normal.iter().map(|p| out(*p)).collect::<PackedVector3Array>().to_variant());
+            put(&mut a, ArrayType::TEX_UV, h.uv.iter().map(|u| Vector2::new(u[0], u[1])).collect::<PackedVector2Array>().to_variant());
+            put(&mut a, ArrayType::COLOR, h.kind.iter().map(|k| Color::from_rgb(k * 0.5, 0.0, 0.0)).collect::<PackedColorArray>().to_variant());
+            put(&mut a, ArrayType::INDEX, h.index.iter().map(|i| *i as i32).collect::<PackedInt32Array>().to_variant());
+            d.set("hard", &a);
+        }
+        if !f.pos.is_empty() {
+            let mut a = blank();
+            put(&mut a, ArrayType::VERTEX, f.pos.iter().map(|p| out(*p)).collect::<PackedVector3Array>().to_variant());
+            put(&mut a, ArrayType::NORMAL, f.normal.iter().map(|p| out(*p)).collect::<PackedVector3Array>().to_variant());
+            put(&mut a, ArrayType::TEX_UV, f.uv.iter().map(|u| Vector2::new(u[0], u[1])).collect::<PackedVector2Array>().to_variant());
+            put(&mut a, ArrayType::COLOR, f.at.iter().map(|i| paint(*i as usize)).collect::<PackedColorArray>().to_variant());
+            put(&mut a, ArrayType::CUSTOM0, four(&mut f.root.iter().zip(&f.at).map(|(r, i)| [r.x, r.y, r.z, m.skin[*i as usize].part])).to_variant());
+            put(&mut a, ArrayType::CUSTOM2, four(&mut f.at.iter().map(|i| more(*i as usize))).to_variant());
+            put(&mut a, ArrayType::INDEX, f.index.iter().map(|i| *i as i32).collect::<PackedInt32Array>().to_variant());
+            d.set("fur", &a);
+        }
+        let mut eyes = VarArray::new();
+        for (c, r, look, up) in b.eyes {
+            let z = look;
+            let x = up.cross(z).normalize();
+            let basis = Basis::from_cols(out(x * r), out(z.cross(x) * r), out(z * r));
+            eyes.push(&Transform3D::new(basis, out(c)).to_variant());
+        }
+        d.set("eyes", &eyes);
+        self.kilos = b.kilos;
         self.shown = Some(b);
-        a
+        d
+    }
+
+    /// Окрас и покров для шейдеров.
+    #[func]
+    fn hide(&self) -> VarDictionary {
+        let g = self.studio.genome();
+        let h = &g.hide;
+        let c = |v: [u8; 3]| Color::from_rgba8(v[0], v[1], v[2], 255);
+        let mut d = VarDictionary::new();
+        d.set("back", c(h.back));
+        d.set("belly", c(h.belly));
+        d.set("accent", c(h.accent));
+        d.set("mark", c(h.mark));
+        d.set("cover", match h.cover { Cover::Skin => 0, Cover::Scales => 1, Cover::Fur => 2 });
+        d.set("pattern", match h.pattern { Pattern::Plain => 0, Pattern::Stripes => 1, Pattern::Spots => 2, Pattern::Net => 3 });
+        d.set("scale", h.scale);
+        d.set("contrast", h.contrast);
+        d.set("grain", h.grain);
+        d.set("gloss", h.gloss);
+        d.set("body_length", g.length());
+        d.set("iris", c(g.head.iris));
+        d.set("pupil", match g.head.pupil { Pupil::Round => 0, Pupil::Slit => 1, Pupil::Bar => 2 });
+        d
+    }
+
+    /// Ставит готового зверя: 0 пушистый, 1 чешуйчатый, 2 голенастый.
+    #[func]
+    fn preset(&mut self, i: i64) -> bool {
+        self.studio.release();
+        let c = self.studio.change(|_| {
+            let mut g = zoo::all()[i.rem_euclid(3) as usize].clone();
+            g.fix(5);
+            g
+        });
+        self.after(c)
+    }
+
+    #[func]
+    fn set_pose(&mut self, head_turn: f32, tail_sway: f32, step: f32) {
+        self.pose = Pose { head_turn, tail_sway, step };
+        self.rebuild();
     }
 
     /// Показана ли точная сетка нынешнего тела, а не черновик.

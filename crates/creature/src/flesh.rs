@@ -1,4 +1,5 @@
 //! Объём тела: сечения вдоль позвоночника плюс кости и мышцы под кожей.
+use crate::form::smooth;
 use crate::genome::{Genome, Node};
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use std::f32::consts::{PI, TAU};
@@ -50,11 +51,6 @@ pub struct Flesh {
     floor: f32,
     /// Самый большой промежуток между кольцами.
     gap: f32,
-}
-
-fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 /// Наклоны монотонной кривой: толщина не «выстреливает» между узлами.
@@ -253,7 +249,7 @@ impl Flesh {
     /// Тело это свёртка: каждый кусочек позвоночника размазан колоколом по своему сечению,
     /// и кожа проходит там, где сумма равна сумме для ровной трубы. Поэтому на любом сгибе
     /// поверхность остаётся гладкой: внутренний угол заплывает мясом, а не режет сам себя.
-    fn field_on(&self, p: Vec3, from: usize, to: usize) -> (f32, f32) {
+    pub(crate) fn field_on(&self, p: Vec3, from: usize, to: usize) -> (f32, f32) {
         const SHARP: f32 = 2.2;
         let q = p.zy();
         let mut part = [(0.0f32, 0.0f32, 0u32, 0.0f32); 16 * PER_SEGMENT];
@@ -385,6 +381,49 @@ impl Flesh {
     fn node_at(&self, s: f32) -> f32 {
         let i = self.marks.partition_point(|m| *m <= s).clamp(1, self.marks.len() - 1);
         i as f32 - 1.0 + ((s - self.marks[i - 1]) / (self.marks[i] - self.marks[i - 1])).clamp(0.0, 1.0)
+    }
+
+    fn ring(&self, s: f32) -> Ring {
+        let i = self.rings.partition_point(|r| r.s <= s).clamp(1, self.rings.len() - 1);
+        let (a, b) = (&self.rings[i - 1], &self.rings[i]);
+        let t = ((s - a.s) / (b.s - a.s)).clamp(0.0, 1.0);
+        Ring { at: a.at.lerp(b.at, t), dir: a.dir.lerp(b.dir, t).normalize_or(a.dir), size: a.size.lerp(b.size, t), s }
+    }
+
+    /// Место вдоль тела для позвонка с дробью.
+    pub fn mark(&self, node: f32) -> f32 {
+        let i = (node.max(0.0) as usize).min(self.marks.len() - 2);
+        self.marks[i] + (self.marks[i + 1] - self.marks[i]) * (node - i as f32).clamp(0.0, 1.0)
+    }
+
+    pub fn section_at(&self, node: f32) -> (Vec3, Vec2) {
+        let r = self.ring(self.mark(node));
+        (Vec3::new(0.0, r.at.y, r.at.x), r.size)
+    }
+
+    /// Середина сечения, направление к хвосту, полуоси.
+    pub fn frame(&self, s: f32) -> (Vec3, Vec3, Vec2) {
+        let r = self.ring(s);
+        (Vec3::new(0.0, r.at.y, r.at.x), Vec3::new(0.0, r.dir.y, r.dir.x), r.size)
+    }
+
+    /// Точка на хребте, вверх и к хвосту.
+    pub fn ridge(&self, s: f32) -> (Vec3, Vec3, Vec3) {
+        let (c, back, size) = self.frame(s);
+        let up = Vec3::new(0.0, -back.z, back.y);
+        (c + up * size.y, up, back)
+    }
+
+    pub fn rings_at(&self) -> Vec<(f32, Vec3)> {
+        self.rings.iter().map(|r| (r.s, Vec3::new(0.0, r.at.y, r.at.x))).collect()
+    }
+
+    pub fn chest_at(&self) -> f32 {
+        self.chest
+    }
+
+    pub fn hip_at(&self) -> f32 {
+        self.hip
     }
 
     /// Низ живота под местом `node`: сюда входит опорный стержень.

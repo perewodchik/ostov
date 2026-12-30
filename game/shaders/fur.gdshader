@@ -1,0 +1,27 @@
+shader_type spatial;
+render_mode cull_disabled, diffuse_lambert_wrap, specular_schlick_ggx;
+#include "hide.gdshaderinc"
+uniform float wind = 1.0;
+varying vec3 tint;
+
+void vertex() {
+	float t = UV.x, seed = UV.y;
+	// цвет берётся у корня и один на весь пучок: так рисунок остаётся чётким
+	vec3 c = coat(CUSTOM0, COLOR, CUSTOM2, NORMAL);
+	c *= 0.78 + 0.44 * fract(seed * 7.13);
+	c = mix(c, mix(c, vec3(1.0, 0.96, 0.90), 0.5), step(0.93, fract(seed * 13.7)) * 0.8);
+	float root = mix(0.30, 1.0, smoothstep(0.0, 0.55, t));
+	tint = c * root * mix(0.6, 1.0, COLOR.r) * (1.0 + 0.22 * t * t);
+	vec3 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	VERTEX += vec3(sin(TIME * 1.7 + w.z * 5.0 + w.y * 3.0), 0.0, cos(TIME * 1.3 + w.x * 6.0)) * 0.0035 * t * t * wind;
+}
+
+void fragment() {
+	ALBEDO = tint;
+	NORMAL = FRONT_FACING ? NORMAL : NORMAL;
+	ROUGHNESS = 0.62;
+	SPECULAR = 0.28;
+	BACKLIGHT = tint * 0.55;
+	RIM = 0.25;
+	RIM_TINT = 0.7;
+}

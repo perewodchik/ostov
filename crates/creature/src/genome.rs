@@ -1,4 +1,5 @@
 //! Описание тела и его пределы.
+use crate::plan::{Head, Hide, Limb};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
@@ -19,7 +20,8 @@ pub const CEILING: f32 = 4.0;
 /// Насколько круто может меняться толщина: метров радиуса на метр длины.
 pub const SLOPE: f32 = 0.9;
 pub const MAX_BYTES: usize = 8192;
-const FORMAT: u8 = 1;
+const FORMAT: u8 = 2;
+pub const LIMBS: usize = 4;
 const EPS: f32 = 2e-3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -41,6 +43,9 @@ pub struct Genome {
     pub hip: u8,
     /// 0 = сухой, 0,5 = мускулистый, 1 = рыхлый.
     pub tone: f32,
+    pub limbs: Vec<Limb>,
+    pub head: Head,
+    pub hide: Hide,
 }
 
 impl Node {
@@ -88,6 +93,34 @@ impl Genome {
         self.tone = round(self.tone.clamp(0.0, 1.0));
         self.chest = self.chest.clamp(1, last - 2);
         self.hip = self.hip.clamp(self.chest + 1, last - 1);
+        self.limbs.truncate(LIMBS);
+        for (v, lo, hi) in self.numbers() {
+            *v = round(v.clamp(lo, hi));
+        }
+    }
+
+    /// Числа конечностей, головы и покрова вместе с пределами.
+    fn numbers(&mut self) -> Vec<(&mut f32, f32, f32)> {
+        let last = self.nodes.len() as f32 - 1.0;
+        let mut v: Vec<(&mut f32, f32, f32)> = vec![];
+        for l in &mut self.limbs {
+            l.toes = l.toes.clamp(1, 5);
+            v.extend([
+                (&mut l.at, 0.5, last - 0.5), (&mut l.thick, 0.02, 0.6), (&mut l.thin, 0.012, 0.25), (&mut l.len, 0.15, 2.0),
+                (&mut l.upper, 0.35, 0.65), (&mut l.meta, 0.05, 0.45), (&mut l.heel, 0.0, 1.0), (&mut l.straight, 0.65, 0.99),
+                (&mut l.sprawl, 0.0, 1.0), (&mut l.foot, 0.04, 0.6), (&mut l.claw, 0.0, 0.8),
+            ]);
+        }
+        let h = &mut self.head;
+        v.extend([
+            (&mut h.size, 0.15, 1.2), (&mut h.pitch, -1.2, 0.8), (&mut h.wide, 0.6, 1.5), (&mut h.muzzle, 0.05, 0.25), (&mut h.eye_at, 0.25, 0.6),
+            (&mut h.eye, 0.025, 0.15), (&mut h.eye_side, 0.0, 1.0), (&mut h.brow, 0.0, 1.5), (&mut h.jaw, 0.0, 1.2), (&mut h.gape, 0.0, 0.8),
+            (&mut h.teeth, 0.0, 2.0), (&mut h.ear, 0.0, 1.4), (&mut h.ear_low, 0.0, 1.0), (&mut h.ear_wide, 0.0, 0.9), (&mut h.horn, 0.0, 1.6),
+            (&mut h.horn_curl, -4.0, 4.0),
+        ]);
+        let k = &mut self.hide;
+        v.extend([(&mut k.scale, 0.03, 0.8), (&mut k.contrast, 0.0, 1.0), (&mut k.grain, 0.005, 0.12), (&mut k.gloss, 0.0, 1.0), (&mut k.crest, 0.0, 0.4)]);
+        v
     }
 
     fn fix_spine(&mut self, anchor: usize) {
@@ -168,7 +201,7 @@ impl Genome {
     /// Проходит ли тело по пределам. Чужие описания проверяются так же, как свои.
     pub fn valid(&self) -> bool {
         let n = self.nodes.len();
-        if !NODES.contains(&n) || !(0.0..=1.0).contains(&self.tone) {
+        if !NODES.contains(&n) || !(0.0..=1.0).contains(&self.tone) || self.limbs.len() > LIMBS {
             return false;
         }
         let finite = |n: &Node| n.at.is_finite() && n.half_w.is_finite() && n.half_h.is_finite() && n.sag.is_finite();
@@ -176,6 +209,9 @@ impl Genome {
             return false;
         }
         let near = |v: f32, lo: f32, hi: f32| v >= lo - EPS && v <= hi + EPS;
+        if !self.clone().numbers().into_iter().all(|(v, lo, hi)| near(*v, lo, hi)) {
+            return false;
+        }
         let seg: Vec<Vec2> = self.nodes.windows(2).map(|w| w[1].at - w[0].at).collect();
         self.chest >= 1
             && self.chest < self.hip
@@ -200,7 +236,7 @@ impl Genome {
             return None;
         }
         let ((format, mut g), rest): ((u8, Genome), _) = postcard::take_from_bytes(b).ok()?;
-        if format != FORMAT || !rest.is_empty() || !NODES.contains(&g.nodes.len()) || !g.tone.is_finite() {
+        if format != FORMAT || !rest.is_empty() || !NODES.contains(&g.nodes.len()) || !g.tone.is_finite() || !g.numbers().into_iter().all(|(v, _, _)| v.is_finite()) {
             return None;
         }
         let sane = |v: f32| v.is_finite() && v.abs() < 100.0;
@@ -213,30 +249,10 @@ impl Genome {
         g.valid().then_some(g)
     }
 
-    /// Комок глины, с которого начинается лепка.
+    /// С кого начинается лепка.
     pub fn starter() -> Genome {
-        let n = |z: f32, y: f32, w: f32, h: f32, sag: f32| Node { at: Vec2::new(z, y), half_w: w, half_h: h, sag };
-        let mut g = Genome {
-            nodes: vec![
-                n(1.49, 1.40, 0.062, 0.058, -0.005),
-                n(1.30, 1.48, 0.088, 0.092, 0.0),
-                n(1.09, 1.52, 0.108, 0.128, 0.0),
-                n(0.88, 1.42, 0.098, 0.142, 0.0),
-                n(0.69, 1.27, 0.135, 0.200, 0.0),
-                n(0.44, 1.12, 0.205, 0.290, 0.015),
-                n(0.12, 1.08, 0.235, 0.280, -0.035),
-                n(-0.22, 1.10, 0.210, 0.222, 0.0),
-                n(-0.54, 1.11, 0.195, 0.230, 0.0),
-                n(-0.80, 1.05, 0.130, 0.158, 0.0),
-                n(-1.10, 0.94, 0.084, 0.095, 0.0),
-                n(-1.42, 0.86, 0.054, 0.060, 0.0),
-                n(-1.74, 0.85, 0.030, 0.033, 0.0),
-            ],
-            chest: 5,
-            hip: 8,
-            tone: 0.30,
-        };
-        g.fix(6);
+        let mut g = crate::zoo::hunter();
+        g.fix(5);
         g
     }
 }
