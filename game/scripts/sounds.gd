@@ -29,6 +29,7 @@ var _bank := {}
 var _last := {}
 var _near: Array[AudioStreamPlayer3D] = []
 var _flat: Array[AudioStreamPlayer] = []
+var _clock := 0.0 # своё время: в записи ролика кадр длиннее секундомера
 var _turn := 0
 var _turn_flat := 0
 var _beasts := {} # CreatureView -> что о нём помним
@@ -192,7 +193,7 @@ func _pick(what: String) -> AudioStream:
 
 ## Не чаще, чем раз в `gap` секунд.
 func _may(what: String, gap: float) -> bool:
-	var now := Time.get_ticks_msec() / 1000.0
+	var now := _clock
 	if now < _quiet.get(what, -1.0):
 		return false
 	_quiet[what] = now + gap
@@ -270,7 +271,7 @@ static func under(at: Vector3) -> String:
 func _step(view: CreatureView, at: Vector3, kind: int, force: float) -> void:
 	var b := _beast(view)
 	var on := under(at)
-	var now := Time.get_ticks_msec() / 1000.0
+	var now := _clock
 	# шесть лап разом не должны греметь вшестеро
 	var crowd := -2.5 * log(maxf(b.legs / 4.0, 0.5)) / log(2.0) - (5.0 if now - b.step < 0.035 else 0.0)
 	b.step = now
@@ -600,6 +601,7 @@ var _walking := false
 var _friends := 1
 
 func _process(dt: float) -> void:
+	_clock += dt
 	_shore(dt)
 	var walk: Walk = main.walk
 	for v: CreatureView in main.views.values():
