@@ -268,7 +268,7 @@ func _plants() -> void:
 		var far := _mesh(Land.plant_mesh(i, true))
 		var m := _material("plant")
 		if i == 1:
-			m.set_shader_parameter("light", Color(0.50, 0.58, 0.22))
+			m.set_shader_parameter("light", Color(0.41, 0.48, 0.20))
 		elif i >= 3:
 			m.set_shader_parameter("dark", Color(0.022, 0.066, 0.024))
 			m.set_shader_parameter("light", Color(0.25, 0.37, 0.095))
