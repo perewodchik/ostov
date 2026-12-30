@@ -54,14 +54,16 @@ func _lens(wide: bool) -> void:
 	a.dof_blur_far_transition = 200.0 if wide else 90.0
 
 
-## Встаёт за спиной и начинает бежать следом.
-func start_chase(size: Vector3, behind: float) -> void:
+## Встаёт за спиной и начинает бежать следом. `tail` это сколько метров зверя позади его середины:
+## за длинным хвостом камера отходит дальше и поднимается, иначе весь кадр занял бы хвост.
+func start_chase(size: Vector3, behind: float, tail := 0.0) -> void:
 	chase = true
 	_idle = 9.0
 	_tall = size.z
 	yaw = behind + PI
-	pitch = 0.13
-	dist = clampf(1.15 + size.z * 1.45, 1.9, 6.5)
+	var long := tail - size.z * 0.6
+	pitch = 0.13 + 0.26 * smoothstep(0.0, 1.1, long)
+	dist = clampf(maxf(1.20 + size.z * 1.70, tail + 1.9), 1.9, 7.0)
 	_lens(true)
 
 

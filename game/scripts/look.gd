@@ -50,7 +50,7 @@ const ICONS := {
 	tune = '<path d="M6 15h19M35 15h7M6 33h7M23 33h19"/><circle cx="30" cy="15" r="5"/><circle cx="18" cy="33" r="5"/>',
 	minus = '<path d="M11 24h26"/>',
 	plus = '<path d="M11 24h26M24 11v26"/>',
-	dice = '<path d="M9 15l15-8 15 8v18l-15 8-15-8ZM9 15l15 8 15-8M24 23v18"/>',
+	dice = '<rect x="8" y="8" width="32" height="32" rx="8"/><path d="M17 17h.01M31 17h.01M24 24h.01M17 31h.01M31 31h.01" stroke-width="5"/>',
 	beasts = '<path d="M6 11h13l4 5h19v22H6Z"/>',
 	close = '<path d="M12 12l24 24M36 12L12 36"/>',
 	keep = '<path d="M12 6h24v36L24 33 12 42Z"/>',

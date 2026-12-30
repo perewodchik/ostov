@@ -200,6 +200,7 @@ func _column(root: Control) -> void:
 
 ## Открывает страницу правой колонки, а открытую закрывает.
 func turn_page(which: String, stay := false) -> void:
+	var was := _page
 	_page = "" if _page == which and not stay else which
 	_side.visible = _page != ""
 	get_viewport().gui_release_focus() # иначе поле ввода и дальше забирало бы Tab
@@ -210,6 +211,11 @@ func turn_page(which: String, stay := false) -> void:
 		if k in _icons: _icons[k].on = k == _page
 	if _page:
 		_heading.text = _pages[_page][0]
+	# список зверей показывает их целиком, а закрыв его, возвращаемся к начатому
+	if _page == "beasts":
+		editor.look_whole(true)
+	elif was == "beasts" and editor.view.visible:
+		editor.look_for(tray.drawer)
 
 
 ## Закрывает колонку. Правда, если было что закрывать.
@@ -277,7 +283,7 @@ func _fresh() -> void:
 ## Новый зверь может быть вдвое выше прежнего: дождаться его и отойти.
 func _refit() -> void:
 	await editor.view.changed
-	editor.look_whole()
+	editor.look_whole(_page == "beasts")
 
 
 func back() -> void:

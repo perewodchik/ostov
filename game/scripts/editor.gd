@@ -10,6 +10,7 @@ const NEAR := 22.0
 ## Где на экране стоит то, что показывает камера: весь зверь или близко то место, куда лепят.
 const WHOLE := 1090.0
 const CLOSE := 930.0
+const BESIDE := 985.0
 var centre := WHOLE
 
 var view: CreatureView
@@ -67,10 +68,11 @@ func _ready() -> void:
 
 
 ## Отойти и показать всего зверя.
-func look_whole() -> void:
+## `beside`: справа открыт список, и места остаётся меньше.
+func look_whole(beside := false) -> void:
 	var box := view.box()
 	var high := box.position.y + box.size.y
-	centre = WHOLE
+	centre = BESIDE if beside else WHOLE
 	camera.frame(view.position + Vector3(0, high * 0.5, box.get_center().z), _whole(box))
 
 
@@ -78,8 +80,10 @@ func look_whole() -> void:
 func _whole(box: AABB) -> float:
 	var screen_ := camera.get_viewport().get_visible_rect().size
 	var free := maxf(screen_.y - camera.covered - camera.roof, 1.0)
-	var wide := 2.0 * (WHOLE - Tray.WIDE - 10.0) / free
-	return maxf((box.position.y + box.size.y) * 0.51, box.size.z * 0.44 / wide)
+	var wide := 2.0 * (minf(centre, WHOLE) - Tray.WIDE - 10.0) / free
+	# у многонога ноги расставлены шире, чем тело длинное
+	var across := (box.size.z * absf(sin(camera.yaw)) + box.size.x * absf(cos(camera.yaw))) * 0.5
+	return maxf((box.position.y + box.size.y) * 0.51, maxf(box.size.z * 0.44, across) / wide)
 
 
 ## Ящик открыли: камера подходит к тому месту, куда эти части лепят, чтобы нести было недалеко.
@@ -89,6 +93,7 @@ func look_for(drawer: int) -> void:
 	var box := view.box()
 	var high := box.position.y + box.size.y
 	var at := Vector3(0, high * 0.5, box.get_center().z)
+	centre = CLOSE if drawer in [0, 1, 2, 3, 8] else WHOLE
 	var r := _whole(box)
 	var long := n[0].distance_to(n[last])
 	# ноги, руки и стопы ставят на зверя целиком: видно, достанут ли до земли
@@ -116,7 +121,6 @@ func look_for(drawer: int) -> void:
 		8:
 			at = Vector3(0, n[last].y, n[last].z).lerp(Vector3(0, n[last - 3].y, n[last - 3].z), 0.5)
 			r = minf(maxf(long * 0.24, 0.30), r)
-	centre = CLOSE if drawer in [0, 1, 2, 3, 8] else WHOLE
 	if r < high * 0.55 and drawer not in [4, 5, 6]: low = r * (0.42 if drawer != 7 else 0.25) # само место ниже середины, ближе к деталям
 	camera.frame(view.position + at + Vector3(0, low, 0), r)
 

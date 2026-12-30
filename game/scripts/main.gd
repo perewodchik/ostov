@@ -142,7 +142,7 @@ func go(on: bool) -> void:
 	mine.calm = false
 	if on:
 		walk.start(mine.position, 0.0)
-		camera.start_chase(mine.body.frame(), 0.0)
+		camera.start_chase(mine.body.frame(), 0.0, -mine.box().position.z)
 	else:
 		walk.on = false
 		camera.stop_chase()
@@ -178,7 +178,7 @@ func _process(_dt: float) -> void:
 	camera.covered = 150.0 if busy else 0.0
 	camera.roof = 125.0 if busy else 0.0
 	# зверь стоит рядом с полкой, а не посреди экрана: нести деталь недалеко
-	camera.aside = 2.0 * (hud.editor.centre - (0.0 if hud._page == "" else 60.0)) - get_viewport().get_visible_rect().size.x if busy else 0.0
+	camera.aside = 2.0 * (hud.editor.centre - (0.0 if hud._page in ["", "beasts"] else 60.0)) - get_viewport().get_visible_rect().size.x if busy else 0.0
 	# в студии виден и сосед, пока он тоже лепит; убежал на берег, значит, его здесь нет
 	var here: Array[CreatureView] = [mine]
 	for v: CreatureView in views.values():
