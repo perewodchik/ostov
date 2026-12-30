@@ -6,9 +6,10 @@ use crate::genome::Genome;
 use crate::limbs::Rig;
 use crate::lump::{Lump, Mark, Seat};
 use crate::plan::{Cover, End, Hide, Piece};
-use crate::rig::{Bind, LOOSE, LOOSES};
+use crate::rig::{Bind, LOOSE, LOOSES, OWN};
 use crate::skull::{Head, Skull};
 use glam::{Mat3, Quat, Vec3};
+use std::sync::Arc;
 
 pub enum Body {
     Jaws(Skull),
@@ -30,10 +31,13 @@ pub struct Grown {
 pub struct Solid {
     pub piece: usize,
     pub flip: bool,
-    centre: Vec3,
-    reach: f32,
-    /// Кость, за которую держится жёсткая часть; у конечности номер её цепочки.
+    pub centre: Vec3,
+    pub reach: f32,
+    /// За что часть держится корнем.
     pub bind: Bind,
+    /// Её собственная кость: едет за корнем, а в редакторе и сама по себе. У ноги это бедро.
+    pub own: Bind,
+    /// У конечности номер её цепочки.
     pub limb: Option<usize>,
     /// Своя мягкая кость, если часть болтается.
     pub loose: Option<usize>,
@@ -41,7 +45,10 @@ pub struct Solid {
 
 pub struct Creature {
     pub torso: Flesh,
-    pub grown: Vec<Grown>,
+    pub grown: Vec<Arc<Grown>>,
+    /// Бирка и величина каждой части.
+    pub tags: Vec<u16>,
+    pub sizes: Vec<f32>,
     pub solids: Vec<Solid>,
     pub hide: Hide,
     pub hard: Hard,
@@ -133,16 +140,28 @@ pub fn tangents(axis: Vec3) -> (Vec3, Vec3) {
     (up.cross(axis), up)
 }
 
+impl Near {
+    pub fn has(&self, solid: u16) -> bool {
+        self.solids.iter().any(|s| s.0 == solid)
+    }
+}
+
 impl Creature {
     pub fn new(g: &Genome, cell: f32) -> Creature {
-        let mut c = Creature { torso: Flesh::new(g, cell), grown: vec![], solids: vec![], hide: g.hide, hard: Hard::default(), hard_bind: vec![], hard_owner: vec![], jaw: 0.0, root: 0.0, trunk_key: key((format!("{:?} {}", g.nodes, g.tone), g.chest, g.hip, cell.to_bits())), keys: vec![] };
+        Creature::like(g, cell, None)
+    }
+
+    /// То же, но части, которые с прошлого раза не изменились, берутся готовыми.
+    pub fn like(g: &Genome, cell: f32, old: Option<&Creature>) -> Creature {
+        let mut c = Creature { torso: Flesh::new(g, cell), tags: g.pieces.iter().map(|p| p.tag.0).collect(), sizes: g.pieces.iter().map(|p| p.size).collect(), grown: vec![], solids: vec![], hide: g.hide, hard: Hard::default(), hard_bind: vec![], hard_owner: vec![], jaw: 0.0, root: 0.0, trunk_key: key((format!("{:?} {}", g.nodes, g.tone), g.chest, g.hip, cell.to_bits())), keys: vec![] };
         for p in &g.pieces {
             let host = if p.on == 0 { c.trunk_key } else { c.keys[p.on as usize - 1] };
             c.keys.push(key((format!("{:?}", Piece { on: 0, tint: [0; 3], ..*p }), host)));
         }
-        let (mut limbs, mut looses) = (0, 0);
+        let (mut limbs, mut looses, mut owns) = (0, 0, 0);
         for (i, p) in g.pieces.iter().enumerate() {
-            let one = c.grow(p);
+            let same = old.and_then(|o| o.keys.iter().position(|k| *k == c.keys[i]).map(|k| o.grown[k].clone()));
+            let one = same.unwrap_or_else(|| Arc::new(c.grow(p)));
             for f in one.flips.clone() {
                 let bind = c.root_bind(p, &one, f);
                 let (centre, reach, limb) = match &one.body {
@@ -155,7 +174,9 @@ impl Creature {
                 let soft = matches!(p.design().family, Family::Ear { .. } | Family::Fin { .. } | Family::Trunk { .. });
                 let loose = (soft && looses < LOOSES).then_some(looses);
                 looses += usize::from(soft);
-                c.solids.push(Solid { piece: i, flip: f, centre: flip(centre, f), reach, bind, limb, loose });
+                let own = limb.map_or_else(|| Bind::one(OWN + owns), |n| Bind::limb(n, 0));
+                owns += usize::from(limb.is_none());
+                c.solids.push(Solid { piece: i, flip: f, centre: flip(centre, f), reach, bind, own, limb, loose });
             }
             match &one.body {
                 Body::Jaws(s) => c.jaw = c.jaw.max(0.16 * s.l),
@@ -167,9 +188,9 @@ impl Creature {
         }
         for s in &c.solids {
             let (hard, one) = match &c.grown[s.piece].body {
-                Body::Jaws(k) => (&k.hard, s.bind),
+                Body::Jaws(k) => (&k.hard, s.own),
                 Body::Limb(r) => (&r.hard, Bind::limb(s.limb.unwrap(), if r.limb.stand { 3 } else { 2 })),
-                Body::Lump(l) => (&l.hard, s.loose.map_or(s.bind, |k| s.bind.mix(Bind::one(LOOSE + k), 0.6))),
+                Body::Lump(l) => (&l.hard, s.loose.map_or(s.own, |k| s.own.mix(Bind::one(LOOSE + k), 0.6))),
             };
             let base = c.hard.pos.len();
             c.hard.add(hard, s.flip);
@@ -178,7 +199,7 @@ impl Creature {
             // ряд вдоль спины гнётся вместе с ней, остальное держится целиком
             if matches!(g.pieces[s.piece].design().family, Family::Row { .. }) && g.pieces[s.piece].on == 0 {
                 for k in base..c.hard.pos.len() {
-                    let u = c.torso.node_at(c.torso.nearest(flip(c.hard.pos[k], s.flip)));
+                    let u = c.torso.node_at(c.torso.beside(c.hard.pos[k]));
                     c.hard_bind.push(Bind::spine(u));
                 }
             } else {
@@ -332,7 +353,7 @@ impl Creature {
     }
 
     fn grow(&self, piece: &Piece) -> Grown {
-        let host = (piece.on > 0).then(|| &self.grown[piece.on as usize - 1]);
+        let host = (piece.on > 0).then(|| &*self.grown[piece.on as usize - 1]);
         let central = host.is_none_or(|h| h.flips == [false] && h.seat.p.x.abs() < 1e-4);
         let mut dir = piece.dir;
         let flips = match host {
@@ -405,8 +426,19 @@ impl Creature {
         let s = self.solids.iter().find(|s| s.piece == host && (s.flip == flipped || self.grown[host].flips.len() == 1)).expect("основа построена раньше");
         match (&self.grown[host].body, s.limb) {
             (Body::Limb(r), Some(n)) => Bind::limb(n, r.bone_at(one.seat.p).0),
-            (Body::Lump(l), _) => s.loose.map_or(s.bind, |k| s.bind.mix(Bind::one(LOOSE + k), smooth(0.02, 0.65, l.share(one.seat.p)))),
-            _ => s.bind,
+            (Body::Lump(l), _) => s.loose.map_or(s.own, |k| s.own.mix(Bind::one(LOOSE + k), smooth(0.02, 0.65, l.share(one.seat.p)))),
+            _ => s.own,
+        }
+    }
+
+    /// Насколько точка далека от самой части `k` и докуда та меняет кожу вокруг, м.
+    pub fn own(&self, k: usize, p: Vec3) -> (f32, f32) {
+        let s = &self.solids[k];
+        let q = flip(p, s.flip);
+        match &self.grown[s.piece].body {
+            Body::Jaws(j) => (j.dist(q), 0.08 * j.l),
+            Body::Limb(r) => (r.dist(q, &(0..r.parts.len() as u16).collect::<Vec<_>>()), 0.6 * r.root_k),
+            Body::Lump(l) => l.eye.map_or_else(|| (l.over(1e3, q), l.k + 0.006), |e| ((q - e.c).length() - 1.9 * e.r, 0.0)),
         }
     }
 
@@ -550,7 +582,7 @@ impl Creature {
                 o.flesh = f.flesh * w;
                 o.part += (1.0 - o.part) * w;
                 o.distal += (f.f.clamp(0.0, 1.0) - o.distal) * w;
-                o.bind = o.bind.mix(sol.bind, w);
+                o.bind = o.bind.mix(sol.own, w);
                 if w > 0.5 {
                     o.owner = Owner { part: sol.piece as u8 + 1, flip: sol.flip };
                 }
@@ -623,7 +655,7 @@ impl Creature {
                         o.belly *= 1.0 - w;
                     }
                 }
-                let own = sol.loose.map_or(sol.bind, |k| sol.bind.mix(Bind::one(LOOSE + k), smooth(0.02, 0.65, l.share(q))));
+                let own = sol.loose.map_or(sol.own, |k| sol.own.mix(Bind::one(LOOSE + k), smooth(0.02, 0.65, l.share(q))));
                 o.bind = o.bind.mix(own, w);
                 if w > 0.35 {
                     o.owner = Owner { part: sol.piece as u8 + 1, flip: sol.flip };
@@ -635,31 +667,30 @@ impl Creature {
         o
     }
 
-    /// Места, которым нужна мелкая сетка: центр, радиус, шаг в метрах.
+    /// Место части `k`, которому нужна мелкая сетка: центр, радиус, шаг в метрах.
+    pub fn close_up(&self, k: usize) -> Option<(Vec3, f32, f32)> {
+        let s = &self.solids[k];
+        let (c, r, cell) = match &self.grown[s.piece].body {
+            Body::Jaws(k) => (k.centre, k.reach * 1.04, k.l * 0.0131),
+            Body::Limb(r) if matches!(r.limb.end, End::Hoof | End::Point) => (r.ball, r.limb.foot * 1.2, r.limb.foot * 0.09),
+            Body::Limb(r) => (r.end.0, r.end.1, r.limb.foot * if r.limb.stand { 0.040 } else { 0.046 }),
+            Body::Lump(l) => {
+                if l.fine == 0.0 || l.reach == 0.0 {
+                    return None;
+                }
+                match &l.eye {
+                    Some(e) if l.parts.len() < 2 => (e.c, e.r * 1.95, e.r * 0.115),
+                    Some(e) => (l.centre, l.reach + e.r * 0.5, e.r * 0.125),
+                    None if l.thin => (l.centre, l.reach * 1.05 + l.k, 0.0052),
+                    None => (l.centre, l.reach * 1.05 + l.k * 0.6, l.reach * 0.045),
+                }
+            }
+        };
+        Some((flip(c, s.flip), r, cell.clamp(0.0022, 0.02)))
+    }
+
     pub fn close_ups(&self) -> Vec<(Vec3, f32, f32)> {
-        let mut v: Vec<(Vec3, f32, f32)> = self
-            .solids
-            .iter()
-            .filter_map(|s| {
-                let (c, r, cell) = match &self.grown[s.piece].body {
-                    Body::Jaws(k) => (k.centre, k.reach * 1.04, k.l * 0.0131),
-                    Body::Limb(r) if matches!(r.limb.end, End::Hoof | End::Point) => (r.ball, r.limb.foot * 1.2, r.limb.foot * 0.09),
-                    Body::Limb(r) => (r.end.0, r.end.1, r.limb.foot * if r.limb.stand { 0.040 } else { 0.046 }),
-                    Body::Lump(l) => {
-                        if l.fine == 0.0 || l.reach == 0.0 {
-                            return None;
-                        }
-                        match &l.eye {
-                            Some(e) if l.parts.len() < 2 => (e.c, e.r * 1.95, e.r * 0.115),
-                            Some(e) => (l.centre, l.reach + e.r * 0.5, e.r * 0.125),
-                            None if l.thin => (l.centre, l.reach * 1.05 + l.k, 0.0052),
-                            None => (l.centre, l.reach * 1.05 + l.k * 0.6, l.reach * 0.045),
-                        }
-                    }
-                };
-                Some((flip(c, s.flip), r, cell.clamp(0.0022, 0.02)))
-            })
-            .collect();
+        let mut v: Vec<(Vec3, f32, f32)> = (0..self.solids.len()).filter_map(|k| self.close_up(k)).collect();
         v.sort_by(|a, b| a.2.total_cmp(&b.2));
         v
     }
@@ -671,7 +702,7 @@ impl Creature {
                 let Body::Lump(l) = &self.grown[s.piece].body else { return None };
                 let e = l.eye.as_ref()?;
                 Some(EyeBall {
-                    c: flip(e.c, s.flip), r: e.r, look: flip(e.look, s.flip), up: flip(e.up, s.flip), pupil: e.pupil, tint: e.tint, bind: s.bind,
+                    c: flip(e.c, s.flip), r: e.r, look: flip(e.look, s.flip), up: flip(e.up, s.flip), pupil: e.pupil, tint: e.tint, bind: s.own,
                     owner: Owner { part: s.piece as u8 + 1, flip: s.flip },
                 })
             })

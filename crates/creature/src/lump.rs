@@ -3,6 +3,7 @@
 use crate::design::{Family, Pupil};
 use crate::form::{Form, Hard, Part, smax, smin, smooth};
 use crate::plan::Piece;
+use rayon::prelude::*;
 use glam::{Mat3, Quat, Vec3};
 use std::f32::consts::TAU;
 
@@ -76,7 +77,7 @@ impl Eye {
 
 impl Lump {
     /// `surf`: точка, нормаль и направление к хвосту у места `u` под тем же углом: для рядов.
-    pub fn new(piece: &Piece, s: Seat, surf: &dyn Fn(f32) -> Option<(Vec3, Vec3, Vec3)>, span: (f32, f32)) -> Lump {
+    pub fn new(piece: &Piece, s: Seat, surf: &(dyn Fn(f32) -> Option<(Vec3, Vec3, Vec3)> + Sync), span: (f32, f32)) -> Lump {
         let mut l = Lump { axis: s.axis, ..Default::default() };
         let z = piece.size;
         let t = piece.tune;
@@ -233,7 +234,7 @@ impl Lump {
         (self.k, self.fine) = (r * 1.1, 0.6);
     }
 
-    fn row(&mut self, high: f32, kind: u8, u: f32, t: [f32; 4], surf: &dyn Fn(f32) -> Option<(Vec3, Vec3, Vec3)>, span: (f32, f32)) {
+    fn row(&mut self, high: f32, kind: u8, u: f32, t: [f32; 4], surf: &(dyn Fn(f32) -> Option<(Vec3, Vec3, Vec3)> + Sync), span: (f32, f32)) {
         // t0 длина ряда, t1 частота
         let half = (span.1 - span.0) * (0.06 + 0.88 * t[0] * t[0] + 0.02) * 0.5;
         let half = if t[0] < 0.02 { 0.0 } else { half };
@@ -241,9 +242,9 @@ impl Lump {
         let (mut path, mut step) = (vec![], 0.0);
         // расстояние вдоль поверхности, чтобы шипы стояли ровно
         let mut last: Option<Vec3> = None;
-        for i in 0..=48 {
-            let w = a + (b - a) * i as f32 / 48.0;
-            if let Some(q) = surf(w) {
+        let found: Vec<_> = (0..=48).into_par_iter().map(|i| surf(a + (b - a) * i as f32 / 48.0)).collect();
+        for q in found.into_iter().flatten() {
+            {
                 step += last.map_or(0.0, |l: Vec3| l.distance(q.0));
                 last = Some(q.0);
                 path.push((step, q));

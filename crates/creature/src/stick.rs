@@ -2,7 +2,7 @@
 use crate::creature::{Body, Creature, Owner, flip};
 use crate::design::{Family, design};
 use crate::genome::{Genome, PAIRS, PIECES};
-use crate::plan::{Cover, End, Limb, Pattern, Piece};
+use crate::plan::{Cover, End, Limb, Pattern, Piece, Tag};
 use glam::{Vec2, Vec3};
 
 /// Ближе этого к середине часть садится ровно на неё и пары не получает.
@@ -16,7 +16,44 @@ pub enum Joint {
     Foot,
 }
 
+/// Новая бирка. Идут по кругу: на одном звере столько частей не бывает.
+pub fn fresh_tag() -> Tag {
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    Tag(NEXT.fetch_add(1, Ordering::Relaxed) % 2000 + 1)
+}
+
 impl Genome {
+    /// Вешает бирки тем, у кого их нет, и меняет повторы.
+    pub fn name(&mut self) {
+        for i in 0..self.pieces.len() {
+            let t = self.pieces[i].tag.0;
+            if t == 0 || self.pieces[..i].iter().any(|p| p.tag.0 == t) {
+                let used = |t: Tag| self.pieces.iter().any(|p| p.tag.0 == t.0);
+                let mut new = fresh_tag();
+                while used(new) {
+                    new = fresh_tag();
+                }
+                self.pieces[i].tag = new;
+            }
+        }
+    }
+
+    /// Описание пришло без бирок: узнаём части по прежнему телу.
+    pub fn name_like(&mut self, old: &Genome) {
+        let mut left: Vec<&Piece> = old.pieces.iter().collect();
+        for (i, p) in self.pieces.iter_mut().enumerate() {
+            let far = |q: &Piece| (q.u - p.u).abs() + q.dir.distance(p.dir) * 2.0 + if q.on == p.on { 0.0 } else { 3.0 } + if old.pieces.get(i).is_some_and(|o| o.tag.0 == q.tag.0) { 0.0 } else { 1.0 };
+            let best = (0..left.len()).filter(|k| left[*k].look == p.look).min_by(|a, b| far(left[*a]).total_cmp(&far(left[*b])));
+            p.tag = best.map_or(Tag(0), |k| left.remove(k).tag);
+        }
+        self.name();
+    }
+
+    pub fn piece(&self, tag: u16) -> Option<usize> {
+        self.pieces.iter().position(|p| p.tag.0 == tag)
+    }
+
     pub fn limb_pairs(&self) -> usize {
         self.pieces.iter().filter(|p| p.limb.is_some()).count()
     }
@@ -344,5 +381,37 @@ impl Creature {
     pub fn aim(&self, g: &Genome, i: usize, to: Vec3) -> Vec2 {
         let s = &self.grown[i].seat;
         self.lean_for(&g.pieces[i], s.n, (to - s.p).normalize_or(s.axis))
+    }
+}
+
+/// Чем часть отличается от прежней.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Change {
+    /// Ничем заметным.
+    Same,
+    /// Стоит на другом месте, повёрнута или подросла.
+    Moved,
+    /// Другой формы, или её раньше не было.
+    Reshaped,
+}
+
+impl Genome {
+    /// Что стало с частью `i` по сравнению с телом `old`.
+    pub fn changed(&self, i: usize, old: &Genome) -> Change {
+        let p = &self.pieces[i];
+        let Some(q) = old.piece(p.tag.0).map(|k| &old.pieces[k]) else { return Change::Reshaped };
+        let form = |p: &Piece| {
+            // мышцы у сустава костями не покажешь: ногу и руку строим заново при любой правке
+            (p.look, p.tune, p.limb)
+        };
+        if form(p) != form(q) {
+            return Change::Reshaped;
+        }
+        let host = |g: &Genome, p: &Piece| if p.on == 0 { 0 } else { g.pieces[p.on as usize - 1].tag.0 };
+        // хребет стал длиннее или короче: номер места сдвинулся сам
+        let slack = if self.nodes.len() == old.nodes.len() { 0.01 } else { 1.1 * self.nodes.len().abs_diff(old.nodes.len()) as f32 };
+        let far = (p.u - q.u).abs() > slack || p.dir.distance(q.dir) > 0.01 || (p.out - q.out).abs() > 0.05 || p.twin != q.twin;
+        let turned = (p.size / q.size - 1.0).abs() > 0.02 || p.lean.distance(q.lean) > 0.02 || (p.spin - q.spin).abs() > 0.02;
+        if far || turned || host(self, p) != host(old, q) { Change::Moved } else { Change::Same }
     }
 }

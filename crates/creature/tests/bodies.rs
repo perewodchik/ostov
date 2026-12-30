@@ -64,7 +64,7 @@ fn messy_part(g: &Genome, d: &mut Dice) -> Genome {
 
 /// Сплошная кожа одним шагом сетки: без внахлёста голова и пальцы считаются вместе с телом.
 fn check(g: &Genome, cell: f32, what: &str) {
-    let m = Mesh::surface(&Creature::new(g, cell), cell, None, &[]);
+    let m = Mesh::surface(&Creature::new(g, cell), cell, None, &[], None, creature::mesh::NEVER);
     assert!(m.pos.len() > 200, "{what}: пустая сетка");
     // у тела, скрученного узлом, где части проросли друг сквозь друга, пара ячеек из
     // десятков тысяч может не сойтись. У обычных зверей такого не прощаем.
@@ -75,7 +75,7 @@ fn check(g: &Genome, cell: f32, what: &str) {
     assert!(m.volume() > 0.0, "{what}: вывернуто наизнанку");
     // тонкое ухо на крупной сетке может порваться, в игре голова строится мельче
     if cell < 0.02 && m.pieces() != 1 {
-        let fine = Mesh::surface(&Creature::new(g, cell * 0.4), cell * 0.4, None, &[]);
+        let fine = Mesh::surface(&Creature::new(g, cell * 0.4), cell * 0.4, None, &[], None, creature::mesh::NEVER);
         let all = fine.piece_boxes();
         let crumbs: usize = all[1..].iter().map(|b| b.0).sum();
         assert!(all.len() == 1 || messy && crumbs * 15 < fine.pos.len(), "{what}: тело распалось на куски {all:?}");
@@ -93,7 +93,7 @@ fn count_holes() {
             let g = torture(seed);
             let cell = cell_for(g.length(), true);
             let c = Creature::new(&g, cell);
-            let m = Mesh::surface(&c, cell, None, &[]);
+            let m = Mesh::surface(&c, cell, None, &[], None, creature::mesh::NEVER);
             let holes = m.open_edges();
             (holes > 0).then(|| {
                 let mut n = std::collections::HashMap::new();
@@ -158,7 +158,7 @@ fn left_and_right_are_the_same() {
         if c.grown.iter().any(|k| k.flips.len() == 1 && k.seat.p.x.abs() > 1e-3) {
             continue;
         }
-        for p in Mesh::surface(&c, 0.02, None, &[]).pos.iter().step_by(37) {
+        for p in Mesh::surface(&c, 0.02, None, &[], None, creature::mesh::NEVER).pos.iter().step_by(37) {
             let d = |p: Vec3| c.field(p, &c.near(p, 0.01, 0.012));
             assert!((d(*p * Vec3::new(-1.0, 1.0, 1.0)) - d(*p)).abs() < 6e-3, "зерно {seed}: стороны разные у {p}: {:?}", g.pieces);
         }

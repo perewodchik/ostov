@@ -425,6 +425,21 @@ impl Flesh {
         self.field_on(p, 0, self.rings.len() - 1).1
     }
 
+    /// То же, но по одной оси, без поля: для мелочи вроде шипов хватает, а считается в сотню раз быстрее.
+    pub fn beside(&self, p: Vec3) -> f32 {
+        let q = p.zy();
+        let mut best = (f32::MAX, 0.0);
+        for w in self.rings.windows(2) {
+            let d = w[1].at - w[0].at;
+            let t = ((q - w[0].at).dot(d) / d.length_squared().max(1e-9)).clamp(0.0, 1.0);
+            let far = q.distance_squared(w[0].at + d * t);
+            if far < best.0 {
+                best = (far, w[0].s + (w[1].s - w[0].s) * t);
+            }
+        }
+        best.1
+    }
+
     pub fn end(&self) -> f32 {
         self.rings[self.rings.len() - 1].s
     }

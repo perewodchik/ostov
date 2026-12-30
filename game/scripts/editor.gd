@@ -330,7 +330,7 @@ func _drop() -> void:
 		if _limb >= 0:
 			got = _limb
 			b.release()
-			b.idle(0.0, true, view._bones)
+			b.idle(0.0, true, view._skeletons)
 		else:
 			b.revert()
 	else:

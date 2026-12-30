@@ -7,8 +7,15 @@ signal changed
 ## Лапа встала на землю: место в мире, поворот, радиус, вид отпечатка, сила, куда бежит.
 signal stepped(at: Vector3, yaw: float, r: float, kind: int, force: float, way: Vector3)
 
-const CUSTOM := Mesh.ARRAY_CUSTOM_RGBA_FLOAT
-const FORMAT := (CUSTOM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) | (CUSTOM << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT) | (CUSTOM << Mesh.ARRAY_FORMAT_CUSTOM2_SHIFT)
+enum { SKIN, HARD, FUR }
+
+## Слой показа: свой скелет и куски сетки. Первый это зверь целиком, второй части, которые сейчас меняют.
+class Layer:
+	var node := Node3D.new()
+	var bones := RenderingServer.skeleton_create()
+	var parts: Array[MeshInstance3D] = []
+	var coming: Array[Array] = [] # вид, сетка
+	var box := AABB()
 
 var body := Sculptor.new()
 ## Куда смотрит, в осях зверя. Пока пусто, глядит по сторонам сам.
@@ -26,10 +33,9 @@ var _up := PackedByteArray() # какие лапы сейчас в воздух�
 var _way := Vector3.ZERO
 var _brisk := 0.0
 var _fall := 0.0
-var _bones := Skeleton3D.new()
-var _skin := MeshInstance3D.new()
-var _hard := MeshInstance3D.new()
-var _fur := MeshInstance3D.new()
+var _layers: Array[Layer] = [Layer.new(), Layer.new()]
+var _skeletons: Array[RID] = []
+var _furry := false
 var _eyes := MultiMeshInstance3D.new()
 var _mats := {}
 var _look := Vector3(0, 1, 6)
@@ -42,22 +48,14 @@ var _much := 0.0
 
 
 func _init() -> void:
-	for i in Sculptor.bone_count():
-		_bones.add_bone(str(i))
-	add_child(_bones)
+	for l in _layers:
+		RenderingServer.skeleton_allocate_data(l.bones, Sculptor.bone_count())
+		add_child(l.node)
+		_skeletons.append(l.bones)
 	for part: String in ["skin", "hard", "fur", "eye"]:
 		var m := ShaderMaterial.new()
 		m.shader = load("res://shaders/%s.gdshader" % part)
 		_mats[part] = m
-	_skin.material_override = _mats.skin
-	_hard.material_override = _mats.hard
-	_fur.material_override = _mats.fur
-	for n: MeshInstance3D in [_skin, _hard, _fur]:
-		n.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
-		n.layers = 2 # тени под лапами ложатся на землю, а не на него самого
-		n.extra_cull_margin = 1.0
-		_bones.add_child(n)
-		n.skeleton = NodePath("..")
 	var ball := SphereMesh.new()
 	ball.radius = 1.0
 	ball.height = 2.0
@@ -73,25 +71,64 @@ func _init() -> void:
 	add_child(_eyes)
 
 
-func _mesh(d: Dictionary, part: String, flags := 0) -> ArrayMesh:
-	if part not in d:
-		return null
-	var m := ArrayMesh.new()
-	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, d[part], [], {}, flags)
-	return m
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		for s in _skeletons:
+			RenderingServer.free_rid(s)
 
 
 func _process(dt: float) -> void:
-	var d := body.take_mesh()
-	if not d.is_empty():
-		_skin.mesh = _mesh(d, "skin", FORMAT)
-		_hard.mesh = _mesh(d, "hard")
-		_fur.mesh = _mesh(d, "fur", FORMAT & ~(7 << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT))
-		_paint()
-		changed.emit()
-	elif body.repainted():
-		_paint()
+	feed(dt)
 	_live(dt)
+
+
+## Один кусок новой сетки за кадр. Пока не пришли все, видно прежнюю.
+func feed(dt: float) -> void:
+	body.tick(dt)
+	var d := body.next_piece()
+	if d:
+		var l := _layers[d.layer]
+		if "surface" in d:
+			var m := ArrayMesh.new()
+			RenderingServer.mesh_add_surface(m.get_rid(), d.surface)
+			m.custom_aabb = d.box
+			l.coming.append([d.kind, m])
+		if d.last:
+			l.box = d.box
+			_wear(l)
+			body.worn(d.layer)
+			changed.emit()
+	if body.repainted():
+		_paint()
+	_layers[1].node.visible = body.apart()
+
+
+func _wear(l: Layer) -> void:
+	while l.parts.size() < l.coming.size():
+		var n := MeshInstance3D.new()
+		n.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
+		n.layers = 2 # тени под лапами ложатся на землю, а не на него самого
+		n.extra_cull_margin = 1.0
+		l.node.add_child(n)
+		l.parts.append(n)
+	var first := true
+	for i in l.parts.size():
+		var n := l.parts[i]
+		if i >= l.coming.size():
+			n.mesh = null
+			n.set_meta("kind", -1)
+			continue
+		var kind: int = l.coming[i][0]
+		n.mesh = l.coming[i][1]
+		RenderingServer.instance_attach_skeleton(n.get_instance(), l.bones)
+		n.set_meta("kind", kind)
+		n.visible = true
+		n.material_override = [_mats.skin, _mats.hard, _mats.fur][kind]
+		# тень от части пучков такая же, как от всех
+		n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if kind != FUR or first else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if kind == FUR:
+			first = false
+	l.coming.clear()
 
 
 func _live(dt: float) -> void:
@@ -103,7 +140,7 @@ func _live(dt: float) -> void:
 	_look = _look.lerp(to, 1.0 - exp(-dt * (4.0 if _walks else 12.0)))
 	body.look_at(_look)
 	if not _walks:
-		body.idle(dt, calm, _bones)
+		body.idle(dt, calm, _skeletons)
 		_shade(false)
 
 	_blink_in -= dt
@@ -124,7 +161,7 @@ func _live(dt: float) -> void:
 		_mats[part].set_shader_parameter("pop_age", _pop)
 		_mats[part].set_shader_parameter("hot_much", _much)
 		if hot >= 0:
-			_mats[part].set_shader_parameter("hot", float(hot + 1))
+			_mats[part].set_shader_parameter("hot", float(body.tag_of(hot)))
 
 
 ## Бежит: место, поворот и скорость решает тот, кто его ведёт, а лапы сами находят землю.
@@ -135,7 +172,7 @@ func stride(dt: float, at: Vector3, yaw: float, vel: Vector3, air: bool) -> void
 	var ground := PackedFloat32Array()
 	for p in body.probes(at, yaw, vel):
 		ground.append(_ground(p, at.y))
-	body.stride(dt, at, yaw, vel, air, false, ground, _bones)
+	body.stride(dt, at, yaw, vel, air, ground, _skeletons)
 	_way = Vector3(vel.x, 0, vel.z)
 	_brisk = clampf(_way.length() / maxf(body.paces().z, 0.1), 0.0, 1.0)
 	_fall = maxf(_fall * 0.9, -vel.y) if air else _fall
@@ -212,6 +249,11 @@ static func _blot() -> GradientTexture2D:
 	return _spot
 
 
+## Сколько кусков такого вида сейчас показано.
+func count(kind: int) -> int:
+	return _layers[0].parts.filter(func(n: MeshInstance3D) -> bool: return n.get_meta("kind", -1) == kind).size()
+
+
 ## Волна по коже от места, куда прилепили.
 func pop(at: Vector3) -> void:
 	_pop = 0.0
@@ -220,7 +262,7 @@ func pop(at: Vector3) -> void:
 
 
 func box() -> AABB:
-	return _skin.mesh.get_aabb() if _skin.mesh else AABB(Vector3(-0.5, 0, -1), Vector3(1, 1.5, 2))
+	return _layers[0].box if _layers[0].parts else AABB(Vector3(-0.5, 0, -1), Vector3(1, 1.5, 2))
 
 
 func _paint() -> void:
@@ -228,3 +270,10 @@ func _paint() -> void:
 	for part: String in _mats:
 		for key: String in h:
 			_mats[part].set_shader_parameter(key, h[key])
+	# шерсть уходит сразу, как только её сменили на чешую или кожу
+	if _furry != (h.cover == 2) or _furry:
+		_furry = h.cover == 2
+		for l in _layers:
+			for n in l.parts:
+				if n.get_meta("kind", -1) == FUR:
+					n.visible = _furry

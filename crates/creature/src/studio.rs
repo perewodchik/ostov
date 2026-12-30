@@ -14,7 +14,7 @@ pub struct Studio {
 
 impl Default for Studio {
     fn default() -> Self {
-        Studio { now: Genome::starter(), before: None, undo: vec![], redo: vec![] }
+        Studio { now: { let mut g = Genome::starter(); g.name(); g }, before: None, undo: vec![], redo: vec![] }
     }
 }
 
@@ -35,13 +35,14 @@ impl Studio {
 
     /// Меняет тело, считая от начала жеста. Вне жеста это сразу отдельный шаг истории.
     pub fn change(&mut self, f: impl FnOnce(&Genome) -> Genome) -> bool {
-        let next = f(self.start());
+        let mut next = f(self.start());
         if next == self.now {
             return false;
         }
         if self.before.is_none() {
             self.push(self.now.clone());
         }
+        next.name();
         self.now = next;
         true
     }
@@ -80,8 +81,14 @@ impl Studio {
         (!self.undo.is_empty(), !self.redo.is_empty())
     }
 
+    /// Идёт ли жест.
+    pub fn busy(&self) -> bool {
+        self.before.is_some()
+    }
+
     /// Чужое тело: без истории, лепит его другой игрок.
-    pub fn show(&mut self, g: Genome) {
+    pub fn show(&mut self, mut g: Genome) {
+        g.name_like(&self.now);
         *self = Studio { now: g, before: None, undo: vec![], redo: vec![] };
     }
 

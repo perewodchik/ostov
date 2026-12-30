@@ -19,6 +19,11 @@ pub struct Mesh {
 
 type Block = [i32; 3];
 
+/// Спрашивает, не пора ли бросить: тело уже другое, и эта сетка никому не нужна.
+pub type Stop<'a> = &'a (dyn Fn() -> bool + Sync);
+
+pub const NEVER: Stop<'static> = &|| false;
+
 fn at(x: usize, y: usize, z: usize) -> usize {
     x + SIDE * (y + SIDE * z)
 }
@@ -35,12 +40,12 @@ pub struct Cache(HashMap<u64, Mesh>);
 
 impl Mesh {
     pub fn build(c: &Creature, cell: f32, draft: bool) -> Mesh {
-        Mesh::rebuild(c, cell, draft, &mut Cache::default())
+        Mesh::rebuild(c, cell, draft, &mut Cache::default(), NEVER)
     }
 
     /// Зверь целиком. Голова, кисти и стопы строятся мельче остального и заходят на
     /// тело внахлёст: обе сетки лежат на одной поверхности, поэтому шва не видно.
-    pub fn rebuild(c: &Creature, cell: f32, draft: bool, cache: &mut Cache) -> Mesh {
+    pub fn rebuild(c: &Creature, cell: f32, draft: bool, cache: &mut Cache, stop: Stop) -> Mesh {
         let mut ups = c.close_ups();
         if draft {
             // пока тянут, пальцы и веки могут быть погрубее
@@ -56,9 +61,12 @@ impl Mesh {
                 // то, что займёт более мелкая сетка, незачем и считать
                 let holes: Vec<(Vec3, f32)> = ups[..if j == 0 { ups.len() } else { j - 1 }].iter().map(|u| (u.0, u.1 - 2.0 * k)).collect();
                 let print = c.print(*zone, *k, &holes);
-                (print, old.get(&print).cloned().unwrap_or_else(|| Mesh::surface(c, *k, *zone, &holes)))
+                (print, old.get(&print).cloned().unwrap_or_else(|| Mesh::surface(c, *k, *zone, &holes, None, stop)))
             })
             .collect();
+        if stop() {
+            return Mesh::default();
+        }
         let mut parts: Vec<Mesh> = made.iter().map(|m| m.1.clone()).collect();
         cache.0 = made.into_iter().collect();
         let mut all = parts.remove(0);
@@ -73,8 +81,73 @@ impl Mesh {
         for m in parts {
             all.join(m);
         }
-        all.finish(c, cell);
+        all.finish(c, cell, stop);
         all
+    }
+
+    /// Только отмеченные части, каждая со своей кромкой кожи: их несут по телу, пока само тело ждёт.
+    pub fn parts(c: &Creature, cell: f32, who: &(dyn Fn(usize) -> bool + Sync), stop: Stop) -> Mesh {
+        let made: Vec<Mesh> = (0..c.solids.len())
+            .into_par_iter()
+            .filter(|k| who(c.solids[*k].piece))
+            // левая половина пары это отражённая правая
+            .filter(|k| !c.solids[*k].flip || c.grown[c.solids[*k].piece].flips.len() == 1)
+            .map(|k| {
+                let s = &c.solids[k];
+                let up = c.close_up(k);
+                let mut m = Mesh::default();
+                // вместо грубой основы только то место, до которого достаёт часть
+                if up.is_none() || matches!(c.grown[s.piece].body, crate::creature::Body::Limb(_)) {
+                    let holes: Vec<(Vec3, f32)> = up.iter().map(|u| (u.0, u.1 - 2.0 * cell)).collect();
+                    m = Mesh::surface(c, cell, Some((s.centre, s.reach)), &holes, Some(k as u16), stop);
+                    let gone: Vec<bool> = m.pos.iter().map(|p| holes.iter().any(|h| p.distance(h.0) < h.1)).collect();
+                    m.keep(|t| !t.iter().all(|i| gone[*i as usize]));
+                }
+                if let Some(u) = up {
+                    let mut near = Mesh::surface(c, u.2, Some((u.0, u.1)), &[], Some(k as u16), stop);
+                    let out: Vec<bool> = near.pos.iter().map(|p| p.distance(u.0) > u.1).collect();
+                    near.keep(|t| !t.iter().any(|i| out[*i as usize]));
+                    m.join(near);
+                }
+                let mine: Vec<bool> = m.pos.par_iter().map(|p| { let (far, soft) = c.own(k, *p); far < soft + 2.0 * cell }).collect();
+                m.keep(|t| t.iter().any(|i| mine[*i as usize]));
+                m.finish(c, cell, stop);
+                let own = crate::creature::Owner { part: s.piece as u8 + 1, flip: s.flip };
+                let mine: Vec<bool> = m.skin.iter().map(|k| k.owner == own).collect();
+                m.keep(|t| t.iter().any(|i| mine[*i as usize]));
+                if let Some(o) = c.solids.iter().find(|o| o.piece == s.piece && o.flip != s.flip) {
+                    let twin = m.mirrored(s, o);
+                    m.join(twin);
+                }
+                m
+            })
+            .collect();
+        let mut all = Mesh::default();
+        for m in made {
+            all.join(m);
+        }
+        all
+    }
+
+    /// Отражение: та же часть с другой стороны, на своих костях.
+    fn mirrored(&self, from: &crate::creature::Solid, to: &crate::creature::Solid) -> Mesh {
+        use crate::rig::LOOSE;
+        let f = |p: &Vec3| crate::creature::flip(*p, true);
+        let (a, b) = (from.own.bone[0], to.own.bone[0]);
+        let skin = self.skin.iter().map(|k| {
+            let mut k = *k;
+            (k.flow, k.owner.flip) = (f(&k.flow), if k.owner.part as usize == to.piece + 1 { to.flip } else { k.owner.flip });
+            for i in 0..4 {
+                let v = &mut k.bind.bone[i];
+                if *v >= a && *v < a + if from.limb.is_some() { 4 } else { 1 } {
+                    *v = *v - a + b;
+                } else if from.loose.is_some_and(|l| *v as usize == LOOSE + l) {
+                    *v = to.loose.map_or(b, |l| (LOOSE + l) as u8);
+                }
+            }
+            k
+        });
+        Mesh { pos: self.pos.iter().map(f).collect(), normal: self.normal.iter().map(f).collect(), open: self.open.clone(), skin: skin.collect(), index: self.index.chunks(3).flat_map(|t| [t[0], t[2], t[1]]).collect() }
     }
 
     fn keep(&mut self, ok: impl Fn(&[u32]) -> bool) {
@@ -99,6 +172,11 @@ impl Mesh {
             let mut k = keep.iter();
             self.normal.retain(|_| *k.next().unwrap());
         }
+        if !self.skin.is_empty() {
+            let (mut a, mut b) = (keep.iter(), keep.iter());
+            self.open.retain(|_| *a.next().unwrap());
+            self.skin.retain(|_| *b.next().unwrap());
+        }
         self.index.retain(|i| keep[*i as usize]);
         for i in &mut self.index {
             *i = to[*i as usize];
@@ -109,12 +187,14 @@ impl Mesh {
         let base = self.pos.len() as u32;
         self.pos.extend(o.pos);
         self.normal.extend(o.normal);
+        self.open.extend(o.open);
+        self.skin.extend(o.skin);
         self.index.extend(o.index.iter().map(|i| i + base));
     }
 
     /// Затенение и приметы кожи.
     #[doc(hidden)]
-    pub fn finish(&mut self, c: &Creature, cell: f32) {
+    pub fn finish(&mut self, c: &Creature, cell: f32, stop: Stop) {
         // соседей ищем один раз на кубик, а не для каждой точки
         const CUBE: f32 = 0.05;
         let mut cubes: HashMap<glam::IVec3, Vec<u32>> = HashMap::new();
@@ -126,6 +206,9 @@ impl Mesh {
         let found: Vec<Vec<(u32, f32, Spotlight)>> = cubes
             .par_iter()
             .map(|(k, ids)| {
+                if stop() {
+                    return vec![];
+                }
                 let mid = (k.as_vec3() + 0.5) * CUBE;
                 let near = c.near(mid, 0.17 + CUBE * 0.87, cell);
                 let close = c.near(mid, 0.05 + CUBE * 0.87, cell);
@@ -145,7 +228,7 @@ impl Mesh {
     }
 
     /// Замкнутая поверхность всего тела или той его части, что внутри шара `zone`.
-    pub fn surface(f: &Creature, cell: f32, zone: Option<(Vec3, f32)>, holes: &[(Vec3, f32)]) -> Mesh {
+    pub fn surface(f: &Creature, cell: f32, zone: Option<(Vec3, f32)>, holes: &[(Vec3, f32)], must: Option<u16>, stop: Stop) -> Mesh {
         let (mut lo, mut hi) = f.bounds();
         if let Some((c, r)) = zone {
             lo = lo.max(c - r - cell * 2.0);
@@ -161,6 +244,14 @@ impl Mesh {
         let half = cell * B as f32 * 0.5;
         let centre = |b: &Block| point(*b, 0, 0, 0) + Vec3::splat(half);
         let around = |b: &Block| f.near(centre(b), half * 1.733, cell);
+        // когда нужна одна часть, места, где её нет, пропускаем
+        let idle = |b: &Block, n: &Near| {
+            stop() || must.is_some_and(|k| !n.has(k) || {
+                let (far, soft) = f.own(k as usize, centre(b));
+                // у сплющенных частей расстояние завышено
+                far > half * 1.733 * 1.9 + soft + 2.0 * cell
+            })
+        };
         // блок целиком за краем своего места или целиком под чужой мелкой сеткой
         let spare = |b: &Block| {
             let c = centre(b);
@@ -208,6 +299,9 @@ impl Mesh {
             .filter(|b| !spare(b))
             .filter_map(|b| {
                 let near = around(b);
+                if idle(b, &near) {
+                    return None;
+                }
                 (f.field(centre(b), &near).abs() < half * 1.733 * 2.2 + cell * 4.0).then(|| sample(b, near)).flatten()
             })
             .collect();
@@ -240,7 +334,7 @@ impl Mesh {
                 }
             }
             fresh = live.len();
-            live.extend(next.par_iter().filter_map(|b| sample(b, around(b))).collect::<Vec<_>>());
+            live.extend(next.par_iter().filter_map(|b| Some(around(b)).filter(|n| !idle(b, n)).and_then(|n| sample(b, n))).collect::<Vec<_>>());
         }
 
         let mut m = Mesh::default();

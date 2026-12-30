@@ -13,7 +13,7 @@ void vertex() {
 	rest = CUSTOM0;
 	more = CUSTOM2;
 	obj_n = NORMAL;
-	owner = UV2.x;
+	owner = CUSTOM1.w;
 	at = VERTEX;
 	VERTEX = plop(VERTEX, NORMAL);
 	// голая кожа под шерстью чуть глубже, чтобы не просвечивала между пучками

@@ -11,11 +11,11 @@ fn main() {
         zones.push((None, cell));
         for (z, k) in &zones {
             let t = Instant::now();
-            let m = Mesh::surface(&c, *k, *z, &[]);
+            let m = Mesh::surface(&c, *k, *z, &[], None, creature::mesh::NEVER);
             println!("шаг {:.4} радиус {:.3}: {} точек, {:.1} мс", k, z.map_or(0.0, |z| z.1), m.pos.len(), t.elapsed().as_secs_f32() * 1e3);
         }
         let t = Instant::now();
         let m = Mesh::build(&c, cell, draft);
-        println!("всё: {} точек, {:.1} мс, из них приметы {:.1}", m.pos.len(), t.elapsed().as_secs_f32() * 1e3, { let mut m = m.clone(); let t = Instant::now(); m.finish(&c, cell); t.elapsed().as_secs_f32() * 1e3 });
+        println!("всё: {} точек, {:.1} мс, из них приметы {:.1}", m.pos.len(), t.elapsed().as_secs_f32() * 1e3, { let mut m = m.clone(); let t = Instant::now(); m.finish(&c, cell, creature::mesh::NEVER); t.elapsed().as_secs_f32() * 1e3 });
     }
 }

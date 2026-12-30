@@ -4,17 +4,36 @@ use crate::surprise::Dice;
 use glam::Vec3;
 use rayon::prelude::*;
 
-#[derive(Default)]
-pub struct Fur {
-    pub pos: Vec<Vec3>,
-    pub normal: Vec<Vec3>,
+/// Один пучок: четыре точки вдоль, остальное получается из них.
+#[derive(Clone, Copy)]
+pub struct Tuft {
+    pub line: [Vec3; 4],
+    pub side: Vec3,
+    pub wide: f32,
+    pub soft: Vec3,
     /// Корень в покое: по нему берётся цвет.
-    pub root: Vec<Vec3>,
+    pub root: Vec3,
     /// Номер точки кожи под корнем.
-    pub at: Vec<u32>,
-    /// x: 0 корень, 1 кончик; y: случайное число пучка.
-    pub uv: Vec<[f32; 2]>,
-    pub index: Vec<u32>,
+    pub at: u32,
+    pub seed: f32,
+}
+
+/// Точек и треугольников у пучка.
+pub const POINTS: usize = 7;
+pub const TRIS: [u16; 15] = [0, 2, 1, 1, 2, 3, 2, 4, 3, 3, 4, 5, 4, 6, 5];
+
+impl Tuft {
+    /// Место, нормаль и доля от корня к кончику.
+    pub fn points(&self) -> [(Vec3, Vec3, f32); POINTS] {
+        let (p, s, w) = (&self.line, self.side, self.wide);
+        let n = [(self.soft - s * 0.45).normalize(), (self.soft + s * 0.45).normalize()];
+        [
+            (p[0] - s * w, n[0], 0.0), (p[0] + s * w, n[1], 0.0),
+            (p[1] - s * w * 0.9, n[0], 0.34), (p[1] + s * w * 0.9, n[1], 0.34),
+            (p[2] - s * w * 0.6, n[0], 0.70), (p[2] + s * w * 0.6, n[1], 0.70),
+            (p[3], self.soft, 1.0),
+        ]
+    }
 }
 
 fn blob(p: Vec3, seed: f32) -> Vec3 {
@@ -26,10 +45,23 @@ fn blob(p: Vec3, seed: f32) -> Vec3 {
 use glam::Vec3Swizzles;
 
 /// `length`: длина шерсти на боку, м. `count`: сколько пучков на всего зверя.
-pub fn grow(m: &Mesh, length: f32, count: usize) -> Fur {
-    let tri: Vec<(f32, [usize; 3])> = m
-        .index
-        .chunks(3)
+pub fn grow(m: &Mesh, length: f32, count: usize) -> Vec<Tuft> {
+    sow(m, length, |total| count as f32 / total)
+}
+
+/// Та же густота, что вышла бы у зверя целиком: для частей, которые растут отдельно от него.
+pub fn grow_like(m: &Mesh, length: f32, per: f32) -> Vec<Tuft> {
+    sow(m, length, |_| per)
+}
+
+/// Сколько пучков приходится на единицу кожи, если всего их `count`.
+pub fn thick(m: &Mesh, count: usize) -> f32 {
+    count as f32 / weigh(m).iter().map(|t| t.0).sum::<f32>().max(1e-6)
+}
+
+fn weigh(m: &Mesh) -> Vec<(f32, [usize; 3])> {
+    m.index
+        .par_chunks(3)
         .map(|t| {
             let t = [t[0] as usize, t[1] as usize, t[2] as usize];
             let area = (m.pos[t[1]] - m.pos[t[0]]).cross(m.pos[t[2]] - m.pos[t[0]]).length() * 0.5;
@@ -37,20 +69,24 @@ pub fn grow(m: &Mesh, length: f32, count: usize) -> Fur {
             // где шерсть короче, пучки мельче и чаще
             (if l < 0.03 { 0.0 } else { area / (0.25 + l).powf(1.1) }, t)
         })
-        .collect();
+        .collect()
+}
+
+fn sow(m: &Mesh, length: f32, per: impl Fn(f32) -> f32) -> Vec<Tuft> {
+    let tri = weigh(m);
     let total: f32 = tri.iter().map(|t| t.0).sum();
     if total <= 0.0 {
-        return Fur::default();
+        return vec![];
     }
-    let per = count as f32 / total;
-    let tufts: Vec<Vec<(Vec3, Vec3, Vec3, u32, [f32; 2])>> = tri
+    let per = per(total);
+    let tufts: Vec<Vec<Tuft>> = tri
         .par_iter()
         .enumerate()
         .map(|(i, (w, t))| {
             let mut d = Dice::new(i as u64 * 7919 + 13);
             let want = w * per;
             let n = want as usize + usize::from(d.range(0.0, 1.0) < want.fract());
-            let mut out = Vec::with_capacity(n * 7);
+            let mut out = Vec::with_capacity(n);
             for _ in 0..n {
                 let (mut a, mut b) = (d.range(0.0, 1.0), d.range(0.0, 1.0));
                 if a + b > 1.0 {
@@ -78,26 +114,10 @@ pub fn grow(m: &Mesh, length: f32, count: usize) -> Fur {
                 let p3 = p2 + d2 * len * 0.30;
                 let soft = (nrm + d0 * 0.25).normalize();
                 let at = t[if k[0] > k[1].max(k[2]) { 0 } else if k[1] > k[2] { 1 } else { 2 }] as u32;
-                for (q, w, u) in [(p0, wide, 0.0), (p1, wide * 0.9, 0.34), (p2, wide * 0.6, 0.70)] {
-                    out.push((q - side * w, (soft - side * 0.45).normalize(), rest, at, [u, seed]));
-                    out.push((q + side * w, (soft + side * 0.45).normalize(), rest, at, [u, seed]));
-                }
-                out.push((p3, soft, rest, at, [1.0, seed]));
+                out.push(Tuft { line: [p0, p1, p2, p3], side, wide, soft, root: rest, at, seed });
             }
             out
         })
         .collect();
-    let mut f = Fur::default();
-    for v in tufts.iter().flat_map(|t| t.chunks(7)) {
-        let q = f.pos.len() as u32;
-        for (p, n, r, a, uv) in v {
-            f.pos.push(*p);
-            f.normal.push(*n);
-            f.root.push(*r);
-            f.at.push(*a);
-            f.uv.push(*uv);
-        }
-        f.index.extend([0, 2, 1, 1, 2, 3, 2, 4, 3, 3, 4, 5, 4, 6, 5].map(|i| q + i));
-    }
-    f
+    tufts.concat()
 }

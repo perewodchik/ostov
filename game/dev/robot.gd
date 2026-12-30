@@ -616,7 +616,7 @@ func _paint_test() -> void:
 	await click_on(main.hud.find_child("beast1", true, false))
 	expect(b.part_look(0) == 8, "готовый зверь ставится кнопкой")
 	await settle(main.mine)
-	expect(main.mine._fur.mesh == null, "и он в чешуе")
+	expect(main.mine.count(CreatureView.FUR) == 0, "и он в чешуе")
 
 
 # --- два компьютера

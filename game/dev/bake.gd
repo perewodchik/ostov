@@ -141,19 +141,4 @@ func _snap(mid: Vector3, way: Vector3, r: float, name_: String) -> void:
 
 
 func _bounds() -> AABB:
-	var b := AABB()
-	var first := true
-	for m: MeshInstance3D in [view._skin, view._hard]:
-		if m.mesh == null:
-			continue
-		var a := m.mesh.surface_get_arrays(0)
-		var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
-		var o: PackedVector2Array = a[Mesh.ARRAY_TEX_UV2]
-		for i in range(0, v.size(), 3):
-			if o[i].x > 0.5:
-				if first:
-					b = AABB(v[i], Vector3.ZERO)
-					first = false
-				else:
-					b = b.expand(v[i])
-	return b
+	return view.body.parts_box()

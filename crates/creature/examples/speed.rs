@@ -19,6 +19,13 @@ fn main() {
             let cell = cell_for(g.length(), draft);
             time(if draft { "черновик" } else { "точная" }, &mut || { Mesh::build(&Creature::new(&g, cell), cell, draft); });
         }
+        let fine = cell_for(g.length(), false);
+        let c = Creature::new(&g, fine);
+        time("рамки", &mut || { let f = c.frames(); std::hint::black_box(c.fit(&f, &f, &|_| false)); });
+        for i in 0..g.pieces.len() {
+            let m = Mesh::parts(&c, fine, &|p| p == i, creature::mesh::NEVER);
+            time(&format!("одна часть {i} ({:?}), {} точек", g.pieces[i].design().group as u8, m.pos.len()), &mut || { Mesh::parts(&c, fine, &|p| p == i, creature::mesh::NEVER); });
+        }
         let m = Mesh::build(&Creature::new(&g, cell_for(g.length(), false)), cell_for(g.length(), false), false);
         time("шерсть", &mut || { creature::fur::grow(&m, 0.05, 150_000); });
         println!("{} точек", m.pos.len());

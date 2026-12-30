@@ -5,6 +5,7 @@
 pub mod creature;
 pub mod design;
 pub mod edit;
+pub mod fit;
 pub mod flesh;
 pub mod form;
 pub mod fur;

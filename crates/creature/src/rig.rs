@@ -15,7 +15,10 @@ pub const LIMBS: usize = 12;
 /// Уши, плавники и хоботы болтаются каждый на своей кости. Кому не хватило, держатся жёстко.
 pub const LOOSE: usize = LIMB + LIMBS * PER_LIMB;
 pub const LOOSES: usize = 12;
-pub const BONES: usize = LOOSE + LOOSES;
+/// У каждой несгибаемой части с каждой стороны своя кость: деталь можно двигать, не трогая сетку.
+pub const OWN: usize = LOOSE + LOOSES;
+pub const OWNS: usize = 2 * crate::genome::PIECES;
+pub const BONES: usize = OWN + OWNS;
 
 /// До четырёх костей и их доли.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -111,7 +114,8 @@ pub struct RestLimb {
 pub struct RestLoose {
     pub root: Vec3,
     pub tip: Vec3,
-    pub bind: Bind,
+    /// Номер своей кости части.
+    pub own: usize,
     /// Собственных качаний в секунду: маленькое ухо дрожит часто, хобот качается лениво.
     pub rate: f32,
 }
@@ -124,6 +128,8 @@ pub struct Rest {
     pub hip: f32,
     pub limbs: Vec<RestLimb>,
     pub loose: Vec<RestLoose>,
+    /// За что держится каждая несгибаемая часть, по порядку их костей.
+    pub owns: Vec<Bind>,
     /// Наибольшая полуширина и полувысота туловища: по ним строится столкновение.
     pub half_w: f32,
     pub half_h: f32,
@@ -157,7 +163,7 @@ impl Rest {
             let Body::Lump(l) = &c.grown[s.piece].body else { return None };
             let f = |p: Vec3| crate::creature::flip(p, s.flip);
             let (root, tip) = (f(l.root()), f(l.tip()));
-            Some(RestLoose { root, tip, bind: s.bind, rate: (1.35 / root.distance(tip).max(0.03).sqrt()).clamp(1.4, 5.0) })
+            Some(RestLoose { root, tip, own: s.own.bone[0] as usize, rate: (1.35 / root.distance(tip).max(0.03).sqrt()).clamp(1.4, 5.0) })
         });
         let core = &g.nodes[g.chest as usize..=g.hip as usize];
         Rest {
@@ -166,6 +172,7 @@ impl Rest {
             hip: g.hip as f32,
             limbs,
             loose: loose.collect(),
+            owns: c.solids.iter().filter(|s| s.limb.is_none()).map(|s| s.bind).collect(),
             half_w: core.iter().map(|n| n.half_w).fold(0.0, f32::max),
             half_h: core.iter().map(|n| n.half_h).fold(0.0, f32::max),
             kilos: 0.0,

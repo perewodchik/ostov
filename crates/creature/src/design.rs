@@ -176,7 +176,7 @@ impl Piece {
         let d = design(look).unwrap_or(&DESIGNS[0]);
         let limb = if let Family::Limb(l) = d.family { Some(l) } else { None };
         Piece {
-            look, on: 0, u: 0.0, dir: Vec3::X, out: 0.0, twin: true, size: d.min, spin: 0.0, lean: Vec2::ZERO, tune: [0.5; 4], tint: d.tint, limb,
+            look, on: 0, u: 0.0, dir: Vec3::X, out: 0.0, twin: true, size: d.min, spin: 0.0, lean: Vec2::ZERO, tune: [0.5; 4], tint: d.tint, limb, tag: Default::default(),
         }
     }
 

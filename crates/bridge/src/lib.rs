@@ -1,4 +1,6 @@
 //! Мост в Godot. Здесь нет правил игры: только перевод чисел и рабочий поток.
+mod layer;
+mod pack;
 mod sculptor;
 mod rocks;
 mod wires;

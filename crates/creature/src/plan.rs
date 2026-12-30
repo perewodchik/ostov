@@ -42,6 +42,23 @@ pub struct Limb {
     pub claw: f32,
 }
 
+/// Бирка: по ней часть узнают, как бы её ни переставляли в списке. В описание зверя не входит:
+/// два одинаковых зверя равны, какие бы бирки на них ни висели.
+#[derive(Clone, Copy, Default)]
+pub struct Tag(pub u16);
+
+impl PartialEq for Tag {
+    fn eq(&self, _: &Tag) -> bool {
+        true
+    }
+}
+
+impl std::fmt::Debug for Tag {
+    fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        Ok(())
+    }
+}
+
 /// Одна прилепленная часть.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Piece {
@@ -64,6 +81,8 @@ pub struct Piece {
     pub tune: [f32; 4],
     pub tint: [u8; 3],
     pub limb: Option<Limb>,
+    #[serde(skip)]
+    pub tag: Tag,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

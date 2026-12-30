@@ -4,7 +4,7 @@
 //! Всё считается в осях зверя: +Z вперёд, +Y вверх, ноль на земле под серединой тела.
 use creature::form::{knee, smooth};
 use creature::glam::{Affine3A, Mat3, Quat, Vec2, Vec3};
-use creature::rig::{BONES, Bind, HEAD, LIMB, LOOSE, PER_LIMB, Rest, RestLimb, SPINE};
+use creature::rig::{BONES, Bind, HEAD, LIMB, LOOSE, OWN, OWNS, PER_LIMB, Rest, RestLimb, SPINE};
 
 pub const GRAVITY: f32 = 9.8;
 
@@ -663,9 +663,14 @@ impl Walker {
     /// Уши, плавники и хоботы: каждый поворачивается у корня вслед за своим грузом.
     fn dangle(&mut self, dt: f32, d: &Drive) {
         let turn = Quat::from_rotation_y(d.yaw);
-        for k in 0..self.rest.loose.len().min(self.loose.len()) {
-            let l = self.rest.loose[k];
-            let host = blend(&self.bones, &l.bind);
+        let mut next = 0;
+        for n in 0..self.rest.owns.len().min(OWNS) {
+            // основа стоит в списке раньше того, что на ней сидит, поэтому её кость уже готова
+            let host = blend(&self.bones, &self.rest.owns[n]);
+            self.bones[OWN + n] = host;
+            let k = next;
+            let Some(l) = self.rest.loose.get(k).copied().filter(|l| l.own == OWN + n && k < self.loose.len()) else { continue };
+            next += 1;
             let (root, tip) = (host.transform_point3(l.root), host.transform_point3(l.tip));
             let long = root.distance(tip).max(0.01);
             // воздух на бегу прижимает назад, но не до конца
