@@ -27,7 +27,7 @@ func _ready() -> void:
 	rng.seed = int(args.get("seed", "1"))
 	get_tree().root.size = Vector2i(1600, 900)
 	main.shore.visible = false
-	b.preset(rng.randi() % 3)
+	b.preset([0, 1, 2, 4, 5, 6, 7, 8][rng.randi() % 8])
 	b.dye("cover", 0, Color.BLACK)
 	await bot.settle(main.mine)
 	var n := int(args.storm)
@@ -131,7 +131,7 @@ func _gesture(i: int) -> void:
 				await _frame(rng.randi_range(0, 3))
 		16:
 			doing = "меняет #%d" % i
-			if rng.randf() < 0.5: b.preset(rng.randi() % 3)
+			if rng.randf() < 0.5: b.preset([0, 1, 2, 4, 5, 6, 7, 8][rng.randi() % 8])
 			else: b.surprise(rng.randi())
 			await _frame(rng.randi_range(1, 20))
 		17, 18:
