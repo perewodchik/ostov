@@ -436,15 +436,15 @@ func _top() -> void:
 			expect(best > 0.3 and calm < 0.05, "%s: стоит на камне высотой %.2f м" % [who, best])
 
 
-## Ролик: film out=папка scene=0..3 [each=2]. Рисует только те кадры, что сохраняет.
-##   0 с разбега в камень и в обход; 1 тяжёлый толкает лёгкого; 2 безногий; 3 на спичках
+## Ролик: film out=папка scene=0..4 [each=2]. Рисует только те кадры, что сохраняет.
+##   0 с разбега в камень и в обход; 1 тяжёлый толкает лёгкого; 2 безногий; 3 на спичках; 4 безногий в гору
 func _film() -> void:
 	var scene := int(args.get("scene", "0"))
 	var each := int(args.get("each", "2"))
 	DirAccess.make_dir_recursive_absolute(args.out)
 	main.hud.visible = false
 	RenderingServer.render_loop_enabled = false
-	await _wear(["p1", "p1", "b0", "b2"][scene])
+	await _wear(["p1", "p1", "b0", "b2", "b0"][scene])
 	var c: Orbit = main.camera
 	var ghost := Hull.new()
 	var other: Walk = null
@@ -468,16 +468,23 @@ func _film() -> void:
 			return [me] as Array[Hull]
 		other.start(Vector3(0.1, Land.height(0.1, -0.6), -0.6), -1.9)
 		other.puppet = Vector4.ZERO
-	var from: Vector3 = [Vector3(5.1, 0, -4.6), Vector3(-0.2, 0, 4.6), Vector3(0.4, 0, 1.2), Vector3(0.4, 0, 1.4)][scene]
-	var way: float = [PI, PI, PI, PI][scene]
+	var from: Vector3 = [Vector3(5.1, 0, -4.6), Vector3(-0.2, 0, 4.6), Vector3(0.4, 0, 1.2), Vector3(0.4, 0, 1.4), Vector3(17.0, 0, -4.0)][scene]
+	var way: float = [PI, PI, PI, PI, PI * 0.5][scene]
 	from.y = Land.height(from.x, from.z)
 	w.start(from, way)
-	var eye: Array = [[Vector3(-1.2, 1.35, -9.6), Vector3(4.6, 0.75, -10.4), 44.0], [Vector3(-4.6, 1.2, 1.0), Vector3(0.1, 0.75, -0.6), 42.0], [Vector3(-3.0, 1.5, -2.2), Vector3(0.2, 0.3, -0.5), 42.0], [Vector3(-3.4, 1.0, -2.0), Vector3(0.3, 0.6, -0.4), 42.0]][scene]
+	# высота глаз в сцене на склоне берётся от земли под ними
+	var eye: Array = [[Vector3(-1.2, 1.35, -9.6), Vector3(4.6, 0.75, -10.4), 44.0], [Vector3(-4.6, 1.2, 1.0), Vector3(0.1, 0.75, -0.6), 42.0], [Vector3(-2.0, 0.45, -1.5), Vector3(0.1, 0.25, -0.5), 54.0], [Vector3(-2.2, 0.5, -1.5), Vector3(0.2, 0.40, -0.4), 54.0], [Vector3(18.3, 0, -1.3), Vector3(18.4, 2.0, -4.0), 50.0]][scene]
+	if scene == 4:
+		eye[0].y = Land.height(eye[0].x, eye[0].z) + 1.0
 	c.set_process(false)
 	c.fov = eye[2]
+	# пусть уляжется, как лежит всегда: на столе он стоял
+	for i in 80:
+		w.puppet = Vector4.ZERO
+		await get_tree().process_frame
 	var t := 0.0
 	var n := 0
-	while t < [4.4, 3.6, 3.0, 3.0][scene]:
+	while t < [4.4, 3.6, 3.0, 3.0, 3.2][scene]:
 		var want := Vector4.ZERO
 		if t > 0.15:
 			want = Vector4(0, 1, 0, 0)
