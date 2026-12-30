@@ -1,11 +1,9 @@
 name: Сборка для Windows
 
 # Метка вида v0.1.0 собирает игру и кладёт её в раздел Releases.
-# Ветка proba/... только проверяет сборку.
 on:
   push:
     tags: ["v*"]
-    branches: ["proba/**"]
   workflow_dispatch:
 
 permissions:

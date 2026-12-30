@@ -2,13 +2,53 @@
 
 Рабочее название. Игра, в которой лепишь существо из костей, мышц и кожи, а потом живёшь им в настоящем на вид мире. Godot 4.8 и Rust, с первого дня по домашней сети. Вдохновлена стадиями 2–4 из Spore, но имена, существа и картинки здесь свои.
 
-**Сейчас:** шаг 1 из пяти, «Глина». Лепишь тело, и его видно на втором компьютере. Что готово и что нет, написано в [плане](docs/06-plan.md).
+**Сейчас:** шаг 1 из пяти. Три живых зверя на берегу лагуны: пушистый с руками, чешуйчатый и голенастый. Тело можно лепить мышью. Ходить они ещё не умеют. Что готово и что нет, написано в [плане](docs/06-plan.md).
 
-![Редактор](docs/img/step1-editor.jpg)
+![Три зверя на берегу](docs/img/zveri.jpg)
 
-## Поиграть
+## Запустить на Windows
 
-Возьми `Ostov-windows.zip` из [Releases](https://github.com/perewodchik/ostov/releases), распакуй папку целиком, открой `Ostov.exe`. Для игры вдвоём поставь ту же сборку на второй компьютер в той же домашней сети.
+**Один раз поставить:**
+
+1. **Godot 4.8**, обычный, не .NET: [godotengine.org/download/windows](https://godotengine.org/download/windows/). Это один файл, устанавливать не нужно.
+2. **Git, Rust и сборщик Visual C++.** В PowerShell:
+
+   ```powershell
+   winget install Git.Git
+   winget install Rustlang.Rustup
+   winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+   ```
+
+   Сборщик весит несколько гигабайт. Если Visual Studio с C++ уже стоит, он не нужен. Потом закрой PowerShell и открой заново.
+
+**Скачать и собрать:**
+
+```powershell
+git clone https://github.com/perewodchik/ostov.git
+cd ostov
+rustup update stable
+cargo build --release -p bridge
+New-Item -ItemType Directory -Force game\bin
+Copy-Item target\release\bridge.dll game\bin\
+```
+
+Нужен Rust не старше 1.94, `rustup update` это обеспечит. Первая сборка идёт несколько минут.
+
+**Открыть:** запусти Godot, нажми «Импорт» (Import), выбери файл `ostov\game\project.godot`, потом F5.
+
+- Если Godot при первом открытии закрылся сам, открой проект ещё раз: шрифты и картинки к этому времени уже подготовлены.
+- Пишет, что нет `bridge.dll` или класса `Sculptor`: не выполнены последние две команды.
+- Медленно: кнопка «Графика» справа внизу.
+
+**Обновить потом:** закрой Godot, затем
+
+```powershell
+git pull
+cargo build --release -p bridge
+Copy-Item target\release\bridge.dll game\bin\
+```
+
+На Linux то же делает `tools/build.sh`.
 
 ## Документы
 
