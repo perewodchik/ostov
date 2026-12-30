@@ -501,9 +501,28 @@ impl Mesh {
         v
     }
 
+    /// Масса, кг, и центр тяжести: мясо чуть легче воды, рог и коготь вдвое тяжелее.
+    pub fn weigh(&self, c: &Creature) -> (f32, Vec3) {
+        let (a, b) = (moment(&self.pos, &self.index), moment(&c.hard.pos, &c.hard.index));
+        let (m, k) = (a.0 * 1000.0, b.0.max(0.0) * 1900.0);
+        (m + k, (a.1 * 1000.0 + if b.0 > 0.0 { b.1 * 1900.0 } else { Vec3::ZERO }) / (m + k).max(1e-3))
+    }
+
     /// Объём в кубометрах.
     pub fn volume(&self) -> f32 {
         let v = |i: u32| self.pos[i as usize];
         -self.index.chunks(3).map(|t| v(t[0]).dot(v(t[1]).cross(v(t[2]))) as f64 / 6.0).sum::<f64>() as f32
     }
+}
+
+/// Объём замкнутой сетки и объём, умноженный на его середину.
+fn moment(pos: &[Vec3], index: &[u32]) -> (f32, Vec3) {
+    let (mut all, mut sum) = (0.0f64, glam::DVec3::ZERO);
+    for t in index.chunks_exact(3) {
+        let [a, b, c] = [pos[t[0] as usize], pos[t[1] as usize], pos[t[2] as usize]];
+        let v = -f64::from(a.dot(b.cross(c))) / 6.0;
+        all += v;
+        sum += ((a + b + c) / 4.0).as_dvec3() * v;
+    }
+    (all as f32, sum.as_vec3())
 }

@@ -75,8 +75,72 @@ impl Bob {
     }
 }
 
+/// Как тело стоит под своим весом. Считается один раз на тело.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stance {
+    /// На сколько стопы сдвинуты вперёд, чтобы встать под центр тяжести.
+    pub under: f32,
+    /// Куда клонится то, что стопами не поправить: вперёд плюс, назад минус, рад.
+    pub tip: f32,
+    /// Крен на тяжёлый бок.
+    pub list: f32,
+    /// 0 стоит, 1 лежит на брюхе: опоры под центром тяжести нет или ноги его не держат.
+    pub fall: f32,
+    /// На сколько осело туловище, м.
+    pub drop: f32,
+    /// Сила ног на свой вес: 1 у обычного зверя.
+    pub power: f32,
+}
+
+impl Default for Stance {
+    fn default() -> Stance {
+        Stance { under: 0.0, tip: 0.0, list: 0.0, fall: 0.0, drop: 0.0, power: 1.0 }
+    }
+}
+
+impl Stance {
+    pub fn of(r: &Rest) -> Stance {
+        let legs: Vec<&RestLimb> = r.limbs.iter().filter(|l| l.stand).collect();
+        let mut s = Stance::default();
+        if r.kilos <= 0.0 || r.nodes.is_empty() {
+            return s;
+        }
+        // просвет под брюхом
+        let core = &r.nodes[r.chest as usize..=r.hip as usize];
+        let low = (core.iter().map(|n| n.y).fold(f32::MAX, f32::min) - r.half_h - 0.02).max(0.0);
+        if legs.is_empty() {
+            return Stance { fall: 1.0, drop: low, power: 0.25, ..s };
+        }
+        let h = (legs.iter().map(|l| l.hip.y).sum::<f32>() / legs.len() as f32).max(0.15);
+        let area: f32 = legs.iter().map(|l| l.thick * l.thick).sum();
+        s.power = (area / (r.kilos / 1000.0).powf(2.0 / 3.0) * 10.0 / 1.5).clamp(0.02, 1.8);
+        let (back, front) = legs.iter().fold((f32::MAX, f32::MIN), |a, l| (a.0.min(l.ball.z - 0.6 * l.ball.distance(l.toe)), a.1.max(l.toe.z)));
+        let edge = (0.3 * (front - back)).min(0.10);
+        let ahead = (r.heart.z - (front - edge)).max(0.0) - (back + edge - r.heart.z).max(0.0);
+        s.under = ahead.clamp(-0.36 * h, 0.36 * h);
+        let rest = ahead - s.under;
+        let wide = legs.iter().map(|l| l.ball.x.abs()).fold(0.0, f32::max);
+        let aside = r.heart.x.signum() * (r.heart.x.abs() - 0.2 * wide).max(0.0);
+        s.list = (aside / (wide + 0.10) * 0.30).clamp(-0.30, 0.30);
+        let topple = smooth(0.0, 0.22, rest.abs() / h).max(smooth(wide + 0.02, wide + 0.16, r.heart.x.abs()));
+        let weak = smooth(0.16, 0.05, s.power);
+        s.fall = topple.max(weak);
+        // падает той стороной, что тяжелее: нос или хвост опускается до земли, но не в неё
+        s.drop = low * (0.60 * topple).max(weak);
+        let mid = (r.nodes[r.chest as usize] + r.nodes[r.hip as usize]) * 0.5;
+        let end = if rest >= 0.0 { r.nodes[0] } else { *r.nodes.last().unwrap() };
+        let long = (end.z - mid.z).abs().max(0.2);
+        let room = ((end.y - 0.12 - s.drop) / long).clamp(0.0, 0.6);
+        s.tip = rest.signum() * (1.6 * rest.abs() / h).min(0.40 * low / (r.nodes[r.chest as usize].z - mid.z).abs().max(0.15)).min(room) * f32::from(rest.abs() > 1e-3);
+        s
+    }
+}
+
 pub struct Walker {
     pub rest: Rest,
+    pub stance: Stance,
+    /// То же, но плавно: зверь перекашивается под новой частью, а не прыгает.
+    now: Stance,
     feet: Vec<Foot>,
     phase: f32,
     time: f32,
@@ -150,6 +214,8 @@ impl Walker {
     pub fn new(rest: Rest) -> Walker {
         let mut w = Walker {
             rest: Rest::default(),
+            stance: Stance::default(),
+            now: Stance::default(),
             feet: vec![],
             phase: 0.0,
             time: 0.0,
@@ -186,6 +252,10 @@ impl Walker {
         if rest.loose.len() != self.loose.len() {
             self.loose = vec![Bob::default(); rest.loose.len()];
         }
+        self.stance = Stance::of(&rest);
+        if self.fresh {
+            self.now = self.stance;
+        }
         self.rest = rest;
     }
 
@@ -201,14 +271,22 @@ impl Walker {
 
     /// Спокойный шаг, бег и рывок, м/с. Из высоты ног: длинноногий быстрее.
     pub fn speeds(&self) -> (f32, f32, f32) {
-        let u = (GRAVITY * self.hip_height()).sqrt();
+        let u = (GRAVITY * self.hip_height()).sqrt() * self.stance.power.powf(0.22).min(1.12) * (1.0 - 0.72 * self.stance.fall);
         (0.45 * u, 1.45 * u, 2.3 * u)
     }
 
     /// Скорость прыжка вверх.
     pub fn leap(&self) -> f32 {
         let weight = 1.0 - 0.7 * smooth(250.0, 1100.0, self.rest.kilos);
+        let weight = weight * self.stance.power.powf(0.6).min(1.25) * (1.0 - 0.9 * self.stance.fall);
         (2.0 * GRAVITY * (0.55 * self.hip_height() + 0.25) * weight).sqrt()
+    }
+
+    /// Разгон и поворот против обычного зверя: тяжёлый и слабый раскачивается дольше.
+    pub fn nimble(&self) -> (f32, f32) {
+        let light = (150.0 / self.rest.kilos.clamp(15.0, 3000.0)).powf(0.2);
+        let hold = 1.0 - 0.6 * self.stance.fall;
+        ((light * self.stance.power.powf(0.3) * hold).clamp(0.25, 1.4), (light * hold).clamp(0.3, 1.3))
     }
 
     /// Место в мире, над которым стопа `i` стоит в покое.
@@ -218,7 +296,8 @@ impl Walker {
         let run = smooth(0.8, 2.6, self.froude());
         let pair = self.rest.limbs[..i].iter().filter(|o| o.side == l.side && o.stand).count();
         let step = if (pair % 2 == 0) ^ l.hind { 0.07 } else { -0.07 } * l.side * l.hip.y * (1.0 - smooth(0.1, 0.4, self.speed)) * f32::from(!d.desk);
-        let p = Vec3::new(l.ball.x * (1.0 - 0.45 * run), 0.0, l.ball.z + step);
+        let under = if d.desk { 0.0 } else { self.now.under };
+        let p = Vec3::new(l.ball.x * (1.0 - 0.45 * run), 0.0, l.ball.z + step + under);
         d.pos + Quat::from_rotation_y(d.yaw) * p
     }
 
@@ -324,6 +403,12 @@ impl Walker {
         self.vel = d.vel;
         self.surge_v += (push * 0.9 - self.surge * 110.0 - self.surge_v * 11.0) * dt;
         self.surge = (self.surge + self.surge_v * dt).clamp(-0.30, 0.30);
+
+        // на столе поза та, что вылепили; на берегу вес берёт своё
+        let to = if d.desk { Stance::default() } else { self.stance };
+        for (now, to) in [(&mut self.now.under, to.under), (&mut self.now.tip, to.tip), (&mut self.now.list, to.list), (&mut self.now.fall, to.fall), (&mut self.now.drop, to.drop)] {
+            follow(now, to, 3.5, dt);
+        }
 
         self.feet_step(dt, d, ground, landed);
         self.body(dt, d);
@@ -453,7 +538,11 @@ impl Walker {
         let rock = gallop * 0.085 * (beat + 1.9).sin();
         let lean = (self.turn * self.speed * 0.022).clamp(-0.22, 0.22);
         let sway = 0.012 * h * walk * beat.sin();
-        let mut lift = self.rise + self.dip + bob + crouch + 0.004 * breath * (1.0 - go);
+        let on_feet = if d.air { 0.3 } else { 1.0 };
+        let mut lift = self.rise + self.dip + bob * (1.0 - 0.7 * self.now.fall) + crouch + 0.004 * breath * (1.0 - go) - self.now.drop * on_feet;
+        // тяжёлая сторона покачивается: зверь всё время ловит равновесие
+        let teeter = self.now.fall * 0.03 * (self.time * 2.3).sin();
+        let (tip, list) = ((self.now.tip + teeter) * on_feet, self.now.list * on_feet);
 
         let nodes = &r.nodes;
         let last = nodes.len() as f32 - 1.0;
@@ -487,7 +576,7 @@ impl Walker {
         // бедро должно доставать до каждой опорной стопы: если нет, тело оседает
         let base = |lift: f32| -> (Vec3, Quat) {
             let m = nodes[mid as usize].lerp(nodes[(mid as usize + 1).min(nodes.len() - 1)], mid.fract());
-            (m + Vec3::new(sway, lift, 0.0), Quat::from_rotation_x(-self.pitch - rock - 0.55 * self.surge) * Quat::from_rotation_z(-lean + self.roll))
+            (m + Vec3::new(sway, lift, 0.0), Quat::from_rotation_x(-self.pitch - rock - 0.55 * self.surge + tip) * Quat::from_rotation_z(-lean + self.roll - list))
         };
         let spine = |lift: f32, whip: [Vec2; 2]| -> Vec<Affine3A> {
             let (p0, q0) = base(lift);

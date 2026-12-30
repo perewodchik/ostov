@@ -8,7 +8,8 @@ const DT: f32 = 1.0 / 60.0;
 
 fn rest(g: &Genome) -> Rest {
     let c = Creature::new(g, 0.02);
-    Rest { kilos: 150.0, ..Rest::new(g, &c) }
+    let (kilos, heart) = creature::Mesh::build(&c, 0.05, true).weigh(&c);
+    Rest { kilos, heart, ..Rest::new(g, &c) }
 }
 
 fn beasts() -> Vec<Genome> {
