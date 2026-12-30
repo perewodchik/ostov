@@ -115,10 +115,14 @@ func _later() -> void:
 	called.connect(main.net.cry)
 	main.net.cry_came.connect(func(slot: int, what: int) -> void: cry(main.views.get(slot), what))
 	var walk: Walk = main.walk
-	walk.landed.connect(func(speed: float) -> void: _touch_down(main.mine, speed))
 	if walk.has_signal("bumped"):
 		walk.connect("bumped", func(at: Vector3, speed: float, what: int) -> void:
-			hit(at, ["stone", "wood", "body"][clampi(what, 0, 2)], clampf(speed / 14.0, 0.05, 0.6))
+			if what == 2:
+				# бок о бок: глухой толчок, а не шлепок
+				var h: float = _beast(main.mine).heavy
+				_at(_pick("weight"), at, lerpf(-9.0, 4.0, clampf(speed / 7.0, 0.0, 1.0)), lerpf(1.35, 0.85, h), 6.0)
+			else:
+				hit(at, ["stone", "wood"][clampi(what, 0, 1)], clampf(speed / 14.0, 0.05, 0.6))
 			if speed > 6.5:
 				_cry(main.mine, OOF))
 
@@ -251,13 +255,16 @@ static func _heavy(kilos: float) -> float:
 func _beast(view: CreatureView) -> Dictionary:
 	if view not in _beasts:
 		var b := {
-			kilos = 60.0, heavy = 0.4, legs = 4, air = false, high = 0.0, fall = 0.0, step = 0.0, tune = 0.2, bytes = PackedByteArray(), parts = -1,
-			voice = null, cries = [[], [], [], [], [], []], was = -1, murmur = randf_range(9.0, 20.0), mouth = null,
+			kilos = 60.0, heavy = 0.4, legs = 4, air = false, high = 0.0, step = 0.0, tune = 0.2, bytes = PackedByteArray(), parts = -1,
+			voice = null, cries = [[], [], [], [], [], []], was = -1, drag = null, dragged = "", murmur = randf_range(9.0, 20.0), mouth = null,
 		}
 		if ClassDB.class_exists("Voice"):
 			b.voice = ClassDB.instantiate("Voice")
 		_beasts[view] = b
 		view.stepped.connect(func(at: Vector3, _yaw: float, _r: float, kind: int, force: float, _way: Vector3) -> void: _step(view, at, kind, force))
+		# те же сигналы, по которым летят брызги и пыль: звук и картинка не расходятся
+		view.fell.connect(func(at: Vector3, speed: float, _r: float, _way: Vector3) -> void: _touch_down(view, at, speed))
+		view.lifted.connect(func(at: Vector3, _r: float, force: float, _way: Vector3) -> void: _pull_out(view, at, force))
 		view.changed.connect(func() -> void: b.tune = 0.35)
 		view.tree_exited.connect(func() -> void: _beasts.erase(view))
 	return _beasts[view]
@@ -303,11 +310,61 @@ func _take_off(view: CreatureView) -> void:
 		_cry(view, EFFORT, -3.0)
 
 
-func _touch_down(view: CreatureView, speed: float) -> void:
+## Лапа вырвалась из воды: за ней тянется шлейф капель.
+func _pull_out(view: CreatureView, at: Vector3, force: float) -> void:
+	if force < 0.12 or Land.height(at.x, at.z) > Land.water() - 0.05 or at.y > Land.water() + 0.25:
+		return
+	var h: float = _beast(view).heavy
+	_at(_pick("step_water"), at, lerpf(-20.0, -8.0, sqrt(force)) + lerpf(-4.0, 2.0, h), lerpf(1.75, 1.15, h) * randf_range(0.93, 1.08))
+
+
+## Брюхо по земле и бока в воде: звучит, пока зверь движется.
+func _drag(view: CreatureView, b: Dictionary, pace: float, air: bool, dt: float) -> void:
+	var at := view.global_position
+	var lies: float = view.body.stance().w
+	var land := Land.height(at.x, at.z)
+	var sunk := clampf((Land.water() - at.y) / maxf(view.body.frame().z, 0.2), 0.0, 1.0)
+	var fast := clampf(pace / maxf(view.body.paces().z, 0.5), 0.0, 1.0)
+	var what := ""
+	var much := 0.0
+	if fast > 0.02 and not air:
+		if sunk > 0.12 and land < Land.water() - 0.05:
+			what = "wade"
+			much = smoothstep(0.12, 0.45, sunk)
+		elif lies > 0.35 and at.y < land + 0.35:
+			what = "drag_grass" if Land.grass(at.x, at.z) > 0.45 else "drag_sand"
+			much = smoothstep(0.35, 0.8, lies)
+	var p: AudioStreamPlayer3D = b.drag
+	if p == null:
+		if what == "":
+			return
+		p = AudioStreamPlayer3D.new()
+		p.bus = TRACKS[1]
+		p.volume_db = -60.0
+		p.attenuation_filter_cutoff_hz = 9000.0
+		p.unit_size = 4.5
+		view.add_child(p)
+		b.drag = p
+	var want := -60.0
+	if what and (b.dragged == what or p.volume_db < -38.0):
+		if b.dragged != what or not p.playing:
+			b.dragged = what
+			p.stream = _ring(what)
+			if p.stream:
+				p.play(randf() * p.stream.get_length())
+			played[what] = played.get(what, 0) + 1
+		want = lerpf(-17.0, -3.0, sqrt(fast)) + lerpf(-5.0, 3.0, b.heavy) + lerpf(-12.0, 0.0, much)
+	p.position = Vector3(0, 0.15, 0)
+	p.volume_db = move_toward(p.volume_db, want, dt * 130.0)
+	p.pitch_scale = lerpf(lerpf(1.15, 0.85, b.heavy), lerpf(1.4, 1.05, b.heavy), fast)
+	if p.playing and want < -50.0 and p.volume_db < -50.0:
+		p.stop()
+
+
+func _touch_down(view: CreatureView, at: Vector3, speed: float) -> void:
 	if speed < 1.6:
 		return
 	var b := _beast(view)
-	var at := view.global_position
 	var k := clampf((speed - 1.6) / 8.0, 0.0, 1.0)
 	var h: float = b.heavy
 	var on := under(at)
@@ -324,8 +381,8 @@ func _touch_down(view: CreatureView, speed: float) -> void:
 
 ## Рука или голова пошла вперёд.
 func swing(view: CreatureView, at: Vector3, power: float, how := 0) -> void:
-	_at(_pick("swing_big" if how > 0 or power > 0.6 else "swing"), at, lerpf(-9.0, 2.0, clampf(power, 0.0, 1.0)), lerpf(1.35, 0.72, clampf(power, 0.0, 1.0)) * randf_range(0.93, 1.07))
-	if power > 0.35 and randf() < 0.6:
+	_at(_pick("swing_big" if how > 0 or power > 0.6 else "swing"), at, lerpf(-9.0, 2.0, clampf(power, 0.0, 1.0)) - (4.0 if how == 2 else 0.0), lerpf(1.35, 0.72, clampf(power, 0.0, 1.0)) * randf_range(0.93, 1.07))
+	if power > 0.35 and randf() < 0.4:
 		_cry(view, EFFORT, -5.0)
 
 
@@ -335,7 +392,7 @@ func _hurt(by: CreatureView, at: Vector3) -> void:
 	for v: CreatureView in _beasts:
 		if v != by and (best == null or v.global_position.distance_to(at) < best.global_position.distance_to(at)):
 			best = v
-	if best and best.global_position.distance_to(at) < 3.0:
+	if best and best.global_position.distance_to(at) < 3.0 and randf() < 0.7:
 		_cry(best, PAIN)
 
 
@@ -344,6 +401,9 @@ static func hit(at: Vector3, what: String, power: float) -> void:
 	if me == null:
 		return
 	power = clampf(power, 0.0, 1.0)
+	# обе руки пришли разом: это один удар
+	if not me._may("hit_%s%s" % [what, Vector3i(at)], 0.08) or (what == "body" and not me._may("hit_body", 0.05)):
+		return
 	var db := lerpf(-15.0, 3.0, sqrt(power))
 	var pitch := lerpf(1.30, 0.78, power) * randf_range(0.94, 1.07)
 	if what == "grass":
@@ -351,6 +411,8 @@ static func hit(at: Vector3, what: String, power: float) -> void:
 		me._at(me._pick("step_grass"), at, db + 2.0, pitch * 0.8)
 	else:
 		me._at(me._pick(HIT.get(what, "hit_ground")), at, db, pitch, 6.0)
+		if what == "ground" and under(at) == "grass":
+			me._at(me._pick("step_grass"), at, db + 3.0, pitch * 0.85)
 
 
 ## Голос зверя: 0 бормочет, 1 рад, 2 рык, 3 толкнулся, 4 тяжело сел, 5 больно.
@@ -427,16 +489,15 @@ func _learn(view: CreatureView, b: Dictionary, dt: float) -> void:
 		b.voice.tune(bytes, b.kilos)
 
 
-func _live(view: CreatureView, b: Dictionary, air: bool, moving: bool, dt: float) -> void:
+func _live(view: CreatureView, b: Dictionary, air: bool, pace: float, dt: float) -> void:
+	var moving := pace > 0.4
 	var y := view.global_position.y
 	var up: float = (y - b.high) / maxf(dt, 0.001)
 	b.high = y
 	if air and not b.air and up > 0.4:
 		_take_off(view)
-	elif b.air and not air and view != main.mine:
-		_touch_down(view, b.fall)
-	b.fall = maxf(-up, b.fall * 0.92) if air else 0.0
 	b.air = air
+	_drag(view, b, pace, air, dt)
 	if not moving and not air:
 		b.murmur -= dt
 		if b.murmur <= 0.0:
@@ -615,12 +676,12 @@ func _process(dt: float) -> void:
 		var b := _beast(v)
 		_learn(v, b, dt)
 		if v == main.mine:
-			_live(v, b, walk.on and walk.air, walk.on and walk.speed > 0.4, dt)
+			_live(v, b, walk.on and walk.air, walk.speed if walk.on else 0.0, dt)
 		elif main.views.find_key(v) in main.far:
 			var f: FarWalk = main.far[main.views.find_key(v)]
-			_live(v, b, f.air, not f.home and f.pace > 0.4, dt)
+			_live(v, b, f.air, 0.0 if f.home else f.pace, dt)
 		else:
-			_live(v, b, false, false, dt)
+			_live(v, b, false, 0.0, dt)
 	if walk.on != _walking:
 		_walking = walk.on
 		_desk("go_out" if _walking else "go_home", -4.0)

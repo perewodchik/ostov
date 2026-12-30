@@ -253,7 +253,7 @@ fn dwellers() -> Vec<Wave> {
 }
 
 /// Кольцу концы не гладим, только ставим громкость.
-fn level(mut sides: Vec<Wave>, want: f32) -> Vec<Wave> {
+pub(crate) fn level(mut sides: Vec<Wave>, want: f32) -> Vec<Wave> {
     // среднее, а не самое громкое: кольцо слышно всё время
     let hear = sides.iter().map(|w| w.iter().map(|x| x * x).sum::<f32>() / w.len() as f32).sum::<f32>() / sides.len() as f32;
     let k = want / hear.sqrt().max(1e-6);

@@ -11,21 +11,24 @@ var _marks := []
 var _t0 := 0
 
 
-## Удар, каким его объявляет игра.
-class Fake:
-	signal swung(view: CreatureView, at: Vector3, power: float, how: int)
-	signal landed(view: CreatureView, at: Vector3, way: Vector3, power: float, what: int)
-
-
 func _ready() -> void:
-	get_tree().root.size = Vector2i(1600, 900)
 	seed(7)
+	if args.get("part", "") != "film":
+		get_tree().root.size = Vector2i(1600, 900)
+	else:
+		RenderingServer.render_loop_enabled = false # рисовать начнём, когда зверь готов
 	AudioServer.add_bus_effect(0, _rec)
 	var b: Sculptor = main.mine.body
 	b.preset(int(String(args.get("who", "p0")).substr(1)))
 	await robot.settle(main.mine)
 	await _voice()
 	var part: String = args.get("part", "all")
+	if part == "fists":
+		await _fists()
+		return
+	if part == "crawl":
+		await _crawl()
+		return
 	if part == "film":
 		await _film()
 		return
@@ -58,7 +61,10 @@ func secs(s: float) -> void:
 ## Ждёт, пока у зверя появятся все голоса.
 func _voice() -> void:
 	var from := Time.get_ticks_msec()
-	while Time.get_ticks_msec() - from < 6000:
+	# в медленной съёмке кадров за это время мало, поэтому ждём и по ним
+	var seen := 0
+	while Time.get_ticks_msec() - from < 6000 or seen < 300:
+		seen += 1
 		await get_tree().process_frame
 		var b: Dictionary = main.sounds._beast(main.mine)
 		if b.get("fresh", 0) and b.cries.all(func(l: Array) -> bool: return l.size() >= 3):
@@ -126,13 +132,6 @@ func _shore() -> void:
 		await get_tree().process_frame
 	w.puppet = Vector4.ZERO
 	mark("удары")
-	var fake := Fake.new()
-	main.sounds.hear_strikes(fake)
-	for what in 6:
-		fake.swung.emit(main.mine, w.position + Vector3.UP, 0.5, 0)
-		await secs(0.15)
-		fake.landed.emit(main.mine, w.position + Vector3.UP, Vector3.FORWARD, 0.5, what)
-		await secs(0.35)
 	for what: String in ["body", "stone", "wood", "ground", "water", "grass"]:
 		main.sounds.swing(main.mine, w.position, 0.7)
 		await secs(0.18)
@@ -140,37 +139,176 @@ func _shore() -> void:
 		await secs(0.75)
 
 
-## Ролик со звуком: godot --write-movie /tmp/к.avi --fixed-fps 30 ... -- ears=/dev/null part=film
-func _film() -> void:
-	main.hud.visible = false
+## Настоящий удар: через сколько после взмаха рука доходит и что при этом слышно.
+func _fists() -> void:
+	var f: Node = load("res://dev/fists.gd").new()
+	f.main = main
+	f.args = {fists = "none"}
+	robot.add_child(f)
+	main.go(true)
+	f.watch_pushes()
+	var home: Vector3 = Shore.place(0)
+	var went := [0.0]
+	var log_ := []
+	main.strikes.swung.connect(func(_v: CreatureView, _a: Vector3, p: float, how: int) -> void:
+		went[0] = main.sounds._clock
+		log_.append("взмах %d сила %.2f" % [how, p]))
+	main.strikes.landed.connect(func(_v: CreatureView, _a: Vector3, _w: Vector3, p: float, what: int) -> void:
+		log_.append("через %3.0f мс попал в %s, сила %.2f" % [(main.sounds._clock - went[0]) * 1000.0, ["зверя", "камень", "ствол", "куст", "песок", "воду"][what], p]))
+	for who: String in args.get("who", "p0").split(","):
+		await f.wear(main.mine, who)
+		await secs(0.8)
+		var at: Vector3 = home + Vector3(0, 0, main.mine.body.reach_out(0.8) + 0.5)
+		at.y = Land.height(at.x, at.z)
+		await f.foe("p1", at, PI * 0.5)
+		await secs(1.0)
+		for n in 3:
+			main.far[1].set_meta("at", at)
+			main.far[1].set_meta("push", Vector3.ZERO)
+			log_.clear()
+			main.sounds.played.clear()
+			await f.blow(Vector2(home.x, home.z), 0.0, n)
+			print("кадр ", who, " удар ", n, ": ", ", ".join(log_), "  ", main.sounds.played)
+			robot.expect(main.sounds.played.get("hit_body", 0) == 1, "шлепок ровно один")
+		main._forget(1)
+		main.strikes._live.clear()
+	await f.wear(main.mine, "p0")
+	var marks: Dictionary = f._marks()
+	for what: String in marks:
+		var p: Vector3 = marks[what][0]
+		var from: Vector2 = Vector2(p.x, p.z) - Vector2(sin(0.3), cos(0.3)) * (marks[what][1] + 0.55)
+		log_.clear()
+		main.sounds.played.clear()
+		await f.blow(from, 0.3, 0)
+		print("кадр ", what, ": ", ", ".join(log_), "  ", main.sounds.played)
+	print("ИТОГ ошибок: %d" % robot.bad)
+	get_tree().quit()
+
+
+## Нелепые звери: у кого брюхо на земле, тот шуршит, а в воде любой плещет. Тела даёт `cargo run -p creature --example freaks`.
+func _crawl() -> void:
+	var f: Node = load("res://dev/fists.gd").new()
+	f.main = main
+	f.args = {fists = "none"}
+	robot.add_child(f)
 	main.go(true)
 	var w: Walk = main.walk
-	var points := [[Vector2(1.5, 7.0), 0.45, 0.0], [Vector2(6.0, 12.0), 1.0, 0.0], [Vector2(2.0, 17.0), 1.0, 1.0], [Vector2(-13.0, 15.0), 1.0, 1.0]]
-	var t := 0.0
-	var leap := 0.0
-	var roared := false
-	while t < float(args.get("long", "17")):
-		var dt := get_process_delta_time()
-		t += dt
-		leap -= dt
-		var p := Vector2(w.position.x, w.position.z)
-		var goal: Array = points[0]
-		if points.size() > 1 and p.distance_to(goal[0]) < 1.6:
-			points.pop_front()
-			leap = 0.12 if points.size() <= 2 else leap
-			print("кадр ", snappedf(t, 0.1), " место ", p)
-		var deep: bool = Land.height(p.x, p.y) < Land.water() - 0.30
-		if deep and points.size() == 1 and not roared:
-			roared = true
-			print("кадр ", snappedf(t, 0.1), " в воде, рычит")
-			Sounds.cry.call_deferred(main.mine, Sounds.ROAR)
-		var way: Vector2 = (goal[0] - p).normalized()
-		var a := atan2(way.x, way.y)
-		main.camera.yaw = lerp_angle(main.camera.yaw, w.yaw + PI + 0.55, 1.0 - exp(-dt * 1.4))
-		var turn: float = main.camera.yaw + PI - a
-		w.puppet = Vector4.ZERO if roared else Vector4(sin(turn) * goal[1], cos(turn) * goal[1], goal[2], float(leap > 0.0))
-		await get_tree().process_frame
-	print("кадр сыграно ", main.sounds.played)
+	for who: String in args.get("who", "p0,b0,b1,b2").split(","):
+		await f.wear(main.mine, who)
+		await secs(0.8)
+		var lies: float = main.mine.body.stance().w
+		for place: Array in [["по песку", Vector2(-4.4, 3.6), PI], ["по траве", Vector2(3.0, 6.0), 0.5], ["по воде", Vector2(-10.6, 13.0), PI]]:
+			var at: Vector2 = place[1]
+			w.start(Vector3(at.x, maxf(Land.height(at.x, at.y), Land.water() - 0.5), at.y), place[2])
+			await secs(0.3)
+			main.sounds.played.clear()
+			var t := 0.0
+			var loud := -99.0
+			while t < 1.6:
+				main.camera.yaw = place[2] + PI
+				w.puppet = Vector4(0, 1, 0, 0)
+				await get_tree().process_frame
+				t += get_process_delta_time()
+				var drag: Variant = main.sounds._beast(main.mine).drag
+				if drag and drag.playing:
+					loud = maxf(loud, drag.volume_db)
+			w.puppet = Vector4.ZERO
+			print("кадр %s лежит на %.2f, %s: %.1f м/с, волочится %.0f дБ, %s" % [who, lies, place[0], w.speed, loud, main.sounds.played])
+			if lies > 0.8 or place[0] == "по воде":
+				robot.expect(loud > -25.0, "слышно тело " + place[0])
+			elif lies < 0.2:
+				robot.expect(loud < -50.0, "на ногах не шуршит")
+	print("ИТОГ ошибок: %d" % robot.bad)
+	get_tree().quit()
+
+
+## Ролик со звуком: подбежал к соседу, ударил трижды, зарычал, потом вода, прыжок и удар по воде.
+##   godot --write-movie /tmp/к.avi --fixed-fps 30 --resolution 1280x720 -- ears=/dev/null part=film [scene=0,1] [who=p0] [foe=p1]
+func _film() -> void:
+	RenderingServer.render_loop_enabled = "dry" not in args and "peek" not in args
+	var f: Node = load("res://dev/fists.gd").new()
+	f.main = main
+	f.args = {fists = "none"}
+	robot.add_child(f)
+	main.hud.visible = false
+	main.go(true)
+	main.hud.visible = false
+	main.shore.grade(int(args.get("grade", "2")))
+	f.watch_pushes()
+	var peeked := 0
+	if "peek" in args:
+		get_viewport().use_taa = false
+	var w: Walk = main.walk
+	var c: Orbit = main.camera
+	for scene: String in args.get("scene", "0,1").split(","):
+		var turn := PI
+		var from: Vector2 = [Vector2(-4.4, 9.2), Vector2(-11.5, 16.0)][int(scene)]
+		w.start(Vector3(from.x, maxf(Land.height(from.x, from.y), Land.water() - 0.4), from.y), turn)
+		c.start_chase(main.mine.body.frame(), turn)
+		if scene == "0":
+			var p := Vector3(-4.4, 0, 3.0)
+			p.y = Land.height(p.x, p.z)
+			await f.foe(args.get("foe", "p1"), p, PI * 0.5)
+		# миг, что делать: [с, до, вперёд, рывок, прыжок], камера [откуда, наклон, даль]
+		var plan: Array = [[[0.0, 1.0, 0.45, 0.0], [1.0, 9.0, 1.0, 1.0]], [[0.0, 1.2, 1.0, 0.0], [1.2, 3.3, 1.0, 1.0], [3.3, 3.9, 0.5, 0.0]]][int(scene)]
+		var blows: Array = [[], [4.9]][int(scene)]
+		var stop := 99.0
+		var roar: float = [99.0, 6.1][int(scene)]
+		var till: float = [99.0, 7.8][int(scene)]
+		var t := -0.25 # постоял, камера встала: это вырежет монтаж
+		var first := true
+		while t < till:
+			var side: float = wrapf(turn + PI + ([1.15, 0.85][int(scene)] as float), -PI, PI)
+			var way := Vector2.ZERO
+			var dash := 0.0
+			if t < stop:
+				for leg: Array in plan:
+					if t >= leg[0] and t < leg[1]:
+						way = Vector2(0, leg[2])
+						dash = leg[3]
+			if scene == "0" and stop > 90.0:
+				var gap := absf(w.position.z - main.far[1].view.position.z)
+				if gap < main.mine.body.reach_out(0.8) + 1.1:
+					stop = t
+					blows = [t + 0.35, t + 1.0, t + 1.65]
+					roar = t + 2.9
+					till = t + 4.6
+			w.puppet = Vector4(sin(side + PI - turn) * way.y, cos(side + PI - turn) * way.y, dash, float(scene == "1" and absf(t - 2.0) < 0.05))
+			if blows and t >= blows[0]:
+				blows.pop_front()
+				c.yaw = turn + PI
+				if scene == "1":
+					main.strikes._count = 1
+				main.strikes._rest = 0.0
+				main.strikes.press(true)
+				main.strikes._process(0.0)
+				main.strikes.press(false)
+				main.strikes._want = 0.0
+			if t >= roar:
+				roar = 99.0
+				Sounds.cry(main.mine, Sounds.ROAR)
+			c.yaw = side
+			c.pitch = [0.07, 0.13][int(scene)]
+			c.dist = [4.5, 3.9][int(scene)]
+			c._idle = -99.0
+			if t < 0.0:
+				w.puppet = Vector4.ZERO
+				c.snap()
+			elif first:
+				first = false
+				print("кадр сцена ", scene, " с кадра ", Engine.get_process_frames())
+			await get_tree().process_frame
+			t += get_process_delta_time()
+			if "peek" in args:
+				# только каждый двенадцатый кадр: посмотреть, как стоит камера
+				peeked += 1
+				if peeked % 12 == 0:
+					RenderingServer.render_loop_enabled = true
+					await RenderingServer.frame_post_draw
+					get_viewport().get_texture().get_image().save_jpg("%s/%03d.jpg" % [args.peek, peeked / 12], 0.9)
+					RenderingServer.render_loop_enabled = false
+		print("кадр сцена ", scene, " до кадра ", Engine.get_process_frames(), " место ", w.position.snapped(Vector3.ONE * 0.1), " ", main.sounds.played)
+		main.sounds.played.clear()
 	get_tree().quit()
 
 
@@ -188,6 +326,11 @@ func _pair(part: String) -> void:
 		for leg: Array in [[2.0, Vector4(0, 1, 0, 0)], [0.2, Vector4(0, 1, 0, 1)], [2.0, Vector4(0, 1, 0, 0)], [0.5, Vector4.ZERO]]:
 			w.puppet = leg[1]
 			await secs(leg[0])
+		main.strikes.press(true)
+		await secs(0.1)
+		main.strikes.press(false)
+		await secs(1.0)
+		robot.expect(main.sounds.played.get("swing", 0) + main.sounds.played.get("swing_big", 0) > 1, "слышен свой взмах")
 		var e := InputEventKey.new()
 		e.physical_keycode = KEY_R
 		e.pressed = true
@@ -195,11 +338,11 @@ func _pair(part: String) -> void:
 		await secs(3.0)
 		robot.expect(main.sounds.played.get("cry2", 0) == 1, "R: зверь рычит")
 	else:
-		await secs(6.5)
+		await secs(7.6)
 		var p: Dictionary = main.sounds.played
 		print("кадр гость слышал ", p)
 		robot.expect(p.get("weight", 0) > 8, "слышны шаги соседа")
-		robot.expect(p.get("swing", 0) > 0, "слышен его прыжок")
+		robot.expect(p.get("swing", 0) + p.get("swing_big", 0) > 1, "слышны его прыжок и взмах")
 		robot.expect(p.get("cry2", 0) == 1, "слышен его рык, один раз")
 	print("ИТОГ ошибок: %d" % robot.bad)
 	get_tree().quit()

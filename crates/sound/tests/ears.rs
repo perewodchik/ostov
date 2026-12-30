@@ -32,7 +32,7 @@ fn files_are_clean_and_even() {
         }
     }
     // разные шаги по одной земле звучат одинаково громко, но не одинаково
-    for a in &all {
+    for a in all.iter().filter(|s| !s.ring) {
         let Some((what, _)) = a.name.rsplit_once('_') else { continue };
         for b in all.iter().filter(|b| b.name.rsplit_once('_').is_some_and(|n| n.0 == what) && b.name != a.name && !what.starts_with("far")) {
             assert!(a.sides[0] != b.sides[0], "{} и {} один и тот же звук", a.name, b.name);
