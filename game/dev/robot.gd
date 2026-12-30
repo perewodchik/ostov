@@ -24,6 +24,9 @@ func _ready() -> void:
 	ed = main.hud.editor
 	tray = main.hud.tray
 	b = main.mine.body
+	# эти проверки снимают на берегу, а не в студии редактора
+	if ["effects", "bumps", "fists", "looks", "shots", "seams", "chase", "pan", "cost", "round", "ears", "group"].any(func(k: String) -> bool: return k in args):
+		main._studio(false)
 	if "count" in args:
 		# подбор качества: дорого, дёшево, не туда-сюда
 		for t: Array in [[2, 20.0, 0, 1], [1, 20.0, 4, 0], [0, 40.0, 6, 0], [1, 3.0, 4, 1], [0, 3.0, 4, 1], [1, 3.0, 0, 2], [2, 9.0, 0, 2]]:

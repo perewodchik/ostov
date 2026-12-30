@@ -311,7 +311,7 @@ impl Mesh {
             const H: usize = B / 2;
             // восьмушки, где поверхности быть не может, целиком внутри или снаружи
             let calm: [f32; 8] = std::array::from_fn(|q| {
-                let d = f.field(point(*b, H / 2 + H * (q & 1), H / 2 + H * (q >> 1 & 1), H / 2 + H * (q >> 2)), &near);
+                let d = f.wary(point(*b, H / 2 + H * (q & 1), H / 2 + H * (q >> 1 & 1), H / 2 + H * (q >> 2)), &near);
                 if d.abs() > half * 0.5 * 1.733 * 2.6 + cell * 2.0 { d } else { 0.0 }
             });
             let mut v = Vec::with_capacity(SIDE * SIDE * SIDE);
@@ -351,7 +351,7 @@ impl Mesh {
                 if idle(b, &near) {
                     return None;
                 }
-                (f.field(centre(b), &near).abs() < half * 1.733 * 2.2 + cell * 4.0).then(|| sample(b, near)).flatten()
+                (f.wary(centre(b), &near).abs() < half * 1.733 * 2.2 + cell * 4.0).then(|| sample(b, near)).flatten()
             })
             .collect();
         // «Почти» проверяем: если поверхность уходит через грань в пропущенный блок, берём и его.

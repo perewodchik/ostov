@@ -230,6 +230,10 @@ impl Rig {
 
     /// 0 это один сустав, 1 это чужие места, которые только сложились вместе.
     fn apart(&self, at: &[(f32, f32); 4], i: usize, j: usize) -> f32 {
+        // слоновья стопа толще собственной плюсны: щиколотка и пальцы у неё одно целое, щель порвала бы её спереди
+        if self.limb.end == End::Pad && i.min(j) > 0 {
+            return 0.0;
+        }
         let shut = if i.abs_diff(j) == 1 { self.bend.shut[i.min(j)] } else { 1.0 };
         if shut == 0.0 { 0.0 } else { shut * smooth(1.6, 2.7, self.way(at, i, j)) }
     }

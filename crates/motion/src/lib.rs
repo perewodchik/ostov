@@ -839,6 +839,10 @@ impl Walker {
             }
             let lean = facing.slerp(trunk, 0.35);
             let (bent, pin) = (lean * crook, lean * hinge);
+            // куда смотрит колено, решает ось сустава: у приземистого зверя стопа заходит вперёд бедра,
+            // и колено, которое просто смотрит вперёд, перекинулось бы на другую сторону
+            let way = pin.cross((ankle - hip).normalize_or(Vec3::NEG_Y));
+            let bent = if way.length() > 0.3 { way } else { bent };
             let kn = knee(hip, ankle, l1, l2, bent);
             self.bones[base] = carry(l.hip, l.knee, hinge, hip, kn, pin);
             self.bones[base + 1] = carry(l.knee, l.ankle, hinge, kn, ankle, pin);

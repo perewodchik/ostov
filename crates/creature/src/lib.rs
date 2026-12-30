@@ -19,6 +19,7 @@ pub mod skull;
 pub mod stick;
 pub mod studio;
 pub mod surprise;
+pub mod wild;
 pub mod zoo;
 
 pub use creature::Creature;

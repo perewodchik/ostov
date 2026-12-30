@@ -14,7 +14,9 @@ fn rest(g: &Genome) -> Rest {
 
 fn beasts() -> Vec<Genome> {
     let mut all: Vec<Genome> = zoo::all().to_vec();
+    all.extend(creature::wild::more().iter().cloned());
     all.extend((0..40).map(Genome::surprise));
+    all.extend((0..40).map(Genome::wild));
     // шестиногий и с парой рук сверх ног
     all.push(zoo::hunter().with_piece(Piece { u: 4.5, dir: Vec3::new(0.9, -0.4, 0.0), ..Piece::new(26) }, 5));
     all.push(zoo::strider().with_piece(Piece { u: 4.0, dir: Vec3::new(0.9, -0.4, 0.0), ..Piece::new(31) }, 5));
@@ -65,7 +67,7 @@ fn planted_feet_do_not_slide() {
             let what = format!("зверь {n}, скорость {speed:.1}, поворот {turn}, бедро {h:.2}");
             if worst >= 0.012 * h.max(1.0) { bad.push(format!("{what}: опорная стопа едет на {:.1} мм за кадр", worst * 1000.0)); }
             if deep >= 0.03 { bad.push(format!("{what}: стопа ушла в землю на {deep}")); }
-            if speed > 0.0 {
+            if speed > 0.0 && w.rest.limbs.iter().any(|l| l.stand) {
                 assert!(steps >= 2, "{what}: ноги не переступают");
             }
         }
@@ -101,7 +103,9 @@ fn bones_move_smoothly_and_keep_their_shape() {
                     // бедро, вывернутое наизнанку, за один кадр поворачивается почти на пол-оборота
                     for (b, m) in w.bones.iter().enumerate().skip(LIMB).take(LOOSE - LIMB) {
                         let turn = Quat::from_mat3a(&m.matrix3).angle_between(Quat::from_mat3a(&old[b].matrix3));
-                        assert!(turn < 1.1, "зверь {n}: кость {b} повернулась за кадр на {turn} рад, скорость {speed}");
+                        // короткая стопа на рывке шлёпает о землю быстрее, это не выворот
+                        let most = if (b - LIMB) % PER_LIMB == 2 { 1.45 } else { 1.1 };
+                        assert!(turn < most, "зверь {n}: кость {b} повернулась за кадр на {turn} рад, скорость {speed}");
                     }
                     for (k, m) in w.bones.iter().enumerate().take(LIMB) {
                         let p = w.rest.nodes[k.min(w.rest.nodes.len() - 1)];

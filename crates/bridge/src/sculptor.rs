@@ -561,7 +561,7 @@ impl Sculptor {
     #[func]
     fn surprise(&mut self, seed: i64) -> bool {
         self.studio.release();
-        let c = self.studio.change(|_| Genome::surprise(seed as u64));
+        let c = self.studio.change(|_| Genome::wild(seed as u64));
         self.swapped();
         c
     }
@@ -574,11 +574,11 @@ impl Sculptor {
         c
     }
 
-    /// Ставит готового зверя: 0 пушистый, 1 чешуйчатый, 2 голенастый, 3 голый комочек.
+    /// Ставит готового зверя: 0 пушистый, 1 чешуйчатый, 2 голенастый, 3 голый комочек, 4..8 многоног, толстокожий, бегун, прыгун, змей.
     #[func]
     fn preset(&mut self, i: i64) -> bool {
         self.studio.release();
-        let c = self.studio.change(|_| if i == 3 { zoo::blob() } else { zoo::all()[i.rem_euclid(3) as usize].clone() });
+        let c = self.studio.change(|_| match i { 3 => zoo::blob(), 4..=8 => creature::wild::more()[i as usize - 4].clone(), _ => zoo::all()[i.rem_euclid(3) as usize].clone() });
         self.swapped();
         c
     }

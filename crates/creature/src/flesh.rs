@@ -319,6 +319,11 @@ impl Flesh {
         (d - self.relief(s, angle.clamp(0.0, PI), radius) * smooth(0.6, 0.35, d.abs() / radius), s)
     }
 
+    /// Ближе этого кожи туловища точно нет, м.
+    pub(crate) fn at_least(&self, p: Vec3) -> f32 {
+        self.rings.iter().map(|k| Vec3::new(p.x, p.y - k.at.y, p.z - k.at.x).length() - k.size.max_element()).fold(f32::MAX, f32::min).max(1e-4)
+    }
+
     /// Кольца, которые могут достать до шара; `None`, если поверхности там точно нет.
     pub(crate) fn reach(&self, c: Vec3, r: f32) -> Option<(usize, usize)> {
         self.pick(c, r, 0, self.rings.len() - 1)

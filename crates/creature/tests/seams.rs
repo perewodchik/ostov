@@ -11,7 +11,7 @@ use rayon::prelude::*;
 /// Внутри колена и щиколотки сплошное мясо: щель сложенной ноги начинается дальше от сустава.
 #[test]
 fn joints_are_not_cut() {
-    let all = zoo::all().iter().cloned().chain((0..60).map(Genome::surprise));
+    let all = zoo::all().iter().cloned().chain((0..60).map(Genome::surprise)).chain((0..40).map(Genome::wild));
     for g in all {
         let c = Creature::new(&g, 0.012);
         for s in &c.solids {

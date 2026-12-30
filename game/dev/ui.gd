@@ -97,11 +97,12 @@ func _pose(pose: String) -> void:
 		"bake":
 			# портреты готовых зверей для списка
 			RenderingServer.render_loop_enabled = true
-			for i in 3:
-				b.preset(i)
+			for i in Array(args.get("many", "0,1,2,4,5,6,7,8").split(",")).map(func(t: String) -> int: return int(t)):
+				if i < 100: b.preset(i)
+				else: b.surprise(i)
 				while not b.settled(): await get_tree().process_frame
 				for k in 12: await get_tree().process_frame
-				var pic := await Herd.portrait(main.mine)
+				var pic := await Herd.portrait(main.mine, Vector2i(760, 520) if "big" in args else Vector2i(380, 260))
 				pic.save_png("%s/beast%d.png" % [args.ui, i])
 			RenderingServer.render_loop_enabled = false
 		"two":

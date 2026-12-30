@@ -202,6 +202,7 @@ func _column(root: Control) -> void:
 func turn_page(which: String, stay := false) -> void:
 	_page = "" if _page == which and not stay else which
 	_side.visible = _page != ""
+	get_viewport().gui_release_focus() # иначе поле ввода и дальше забирало бы Tab
 	_ways.visible = _page == ""
 	card.visible = _page == ""
 	for k: String in _pages:

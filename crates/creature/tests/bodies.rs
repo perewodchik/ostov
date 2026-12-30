@@ -120,7 +120,7 @@ fn count_holes() {
 // 400 сеток, точные и черновые сетки. Разбито на части, чтобы ядра не простаивали.
 fn batch(seeds: std::ops::Range<u64>) {
     for seed in seeds {
-        for (g, what) in [(Genome::surprise(seed), "случайное"), (torture(seed), "измученное")] {
+        for (g, what) in [(Genome::surprise(seed), "случайное"), (Genome::wild(seed), "дикое"), (torture(seed), "измученное")] {
             check(&g, cell_for(g.length(), false), &format!("{what} {seed}"));
             check(&g, cell_for(g.length(), true), &format!("{what} {seed}, черновик"));
         }
@@ -174,7 +174,9 @@ fn left_and_right_are_the_same() {
 #[test]
 fn legs_reach_the_ground() {
     let mut all: Vec<Genome> = zoo::all().to_vec();
+    all.extend(creature::wild::more().iter().cloned());
     all.extend((0..150).map(Genome::surprise));
+    all.extend((0..150).map(Genome::wild));
     all.extend((0..100).map(torture));
     let mut legs = 0;
     for (i, g) in all.iter_mut().enumerate() {

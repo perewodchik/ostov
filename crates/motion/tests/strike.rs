@@ -16,6 +16,7 @@ fn rest(g: &Genome) -> Rest {
 fn beasts() -> Vec<(String, Genome)> {
     let mut all: Vec<(String, Genome)> = zoo::all().iter().enumerate().map(|(i, g)| (format!("зверь {i}"), g.clone())).collect();
     all.extend((0..30).map(|i| (format!("случайный {i}"), Genome::surprise(i))));
+    all.extend((0..30).map(|i| (format!("дикий {i}"), Genome::wild(i))));
     let spots = [("грудь", 3.0, Vec3::new(0.9, -0.4, 0.0)), ("спина", 3.5, Vec3::new(0.3, 0.95, 0.0)), ("живот", 4.0, Vec3::new(0.4, -0.9, 0.0)), ("бок", 4.5, Vec3::new(1.0, 0.0, 0.0)), ("таз", 5.5, Vec3::new(0.95, 0.3, 0.0)), ("шея", 1.0, Vec3::new(0.9, 0.0, 0.0))];
     for (b, base) in [("охотник", zoo::hunter()), ("ходок", zoo::strider())] {
         for look in [31, 32, 33] {
