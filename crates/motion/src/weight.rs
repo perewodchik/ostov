@@ -33,9 +33,9 @@ impl Stance {
         if r.kilos <= 0.0 || r.nodes.is_empty() {
             return s;
         }
-        // просвет под брюхом
-        let core = &r.nodes[r.chest as usize..=r.hip as usize];
-        let low = (core.iter().map(|n| n.y).fold(f32::MAX, f32::min) - r.half_h - 0.02).max(0.0);
+        // просвет под брюхом: самое низкое место между грудью и крестцом
+        let core = r.chest as usize..=r.hip as usize;
+        let low = r.nodes[core.clone()].iter().zip(&r.girth[core]).map(|(n, g)| n.y - g.y * 1.08).fold(f32::MAX, f32::min).max(0.0);
         if legs.is_empty() {
             return Stance { fall: 1.0, drop: low, power: 0.25, ..s };
         }

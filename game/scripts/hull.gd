@@ -162,7 +162,7 @@ func _shoulder(o: Hull, gone: Vector3, turned: float, way: Vector3, dt: float) -
 	hits.append({at = spot, normal = n, speed = maxf(theirs - mine, 0.0), what = 2})
 	var together := lerpf(mine, theirs, share)
 	# разойтись: чем глубже, тем живее
-	var want := maxf(mine, together + minf(deep * 6.0, 2.0) * share)
-	if deep > 0.16:
+	var want := maxf(mine, together + minf(deep * 9.0, 2.4) * share)
+	if deep > 0.10:
 		want = maxf(want, theirs + 0.5 * share)
 	return n * (want - mine) * dt

@@ -35,6 +35,7 @@ func _ready() -> void:
 		"hills": await _hills()
 		"top": await _top()
 		"water": await _water()
+		"film": await _film()
 		"look":
 			for who: String in args.get("who", "p1").split("+"):
 				await _wear(who)
@@ -424,3 +425,72 @@ func _top() -> void:
 		print(">> ", who, " выше всего стоял на ", snappedf(best, 0.01), ", за 0,8 с сдвинулся на ", snappedf(calm, 0.001), ", прыжок ", snappedf(b.paces().w * b.paces().w / 19.6, 0.01))
 		if b.paces().w * b.paces().w / 19.6 > 0.55:
 			expect(best > 0.3 and calm < 0.05, "%s: стоит на камне высотой %.2f м" % [who, best])
+
+
+## Ролик: film out=папка scene=0..3 [each=2]. Рисует только те кадры, что сохраняет.
+##   0 с разбега в камень и в обход; 1 тяжёлый толкает лёгкого; 2 безногий; 3 на спичках
+func _film() -> void:
+	var scene := int(args.get("scene", "0"))
+	var each := int(args.get("each", "2"))
+	DirAccess.make_dir_recursive_absolute(args.out)
+	main.hud.visible = false
+	RenderingServer.render_loop_enabled = false
+	await _wear(["p1", "p1", "b0", "b2"][scene])
+	var c: Orbit = main.camera
+	var ghost := Hull.new()
+	var other: Walk = null
+	if scene == 1:
+		var v := CreatureView.new()
+		main.add_child(v)
+		v.stepped.connect(main.shore.traces.step)
+		v.body.preset(0)
+		await bot.settle(v)
+		other = Walk.new()
+		other.view = v
+		other.camera = Orbit.new()
+		main.add_child(other)
+		var me := Hull.new()
+		w.others = func() -> Array[Hull]: return [ghost] as Array[Hull]
+		other.others = func() -> Array[Hull]:
+			me.shape(main.mine.body)
+			me.at = w.position
+			me.yaw = w.yaw
+			me.vel = w.velocity
+			return [me] as Array[Hull]
+		other.start(Vector3(0.1, Land.height(0.1, -0.6), -0.6), -1.9)
+		other.puppet = Vector4.ZERO
+	var from: Vector3 = [Vector3(5.1, 0, -4.6), Vector3(-0.2, 0, 4.6), Vector3(0.4, 0, 1.2), Vector3(0.4, 0, 1.4)][scene]
+	var way: float = [PI, PI, PI, PI][scene]
+	from.y = Land.height(from.x, from.z)
+	w.start(from, way)
+	var eye: Array = [[Vector3(-1.2, 1.35, -9.6), Vector3(4.6, 0.75, -10.4), 44.0], [Vector3(-4.6, 1.2, 1.0), Vector3(0.1, 0.75, -0.6), 42.0], [Vector3(-3.0, 1.5, -2.2), Vector3(0.2, 0.3, -0.5), 42.0], [Vector3(-3.4, 1.0, -2.0), Vector3(0.3, 0.6, -0.4), 42.0]][scene]
+	c.set_process(false)
+	c.fov = eye[2]
+	var t := 0.0
+	var n := 0
+	while t < [4.4, 3.6, 3.0, 3.0][scene]:
+		var want := Vector4.ZERO
+		if t > 0.15:
+			want = Vector4(0, 1, 0, 0)
+			if scene == 0:
+				want = Vector4(0, 1, 1, 0) if t < 1.55 else Vector4(0, 0, 0, 0) if t < 2.3 else Vector4(-1, 0.25, 0, 0) if t < 3.2 else Vector4(-0.15, 1, 0, 0)
+			if scene == 1 and t > 2.5: want = Vector4.ZERO
+		c.yaw = way + PI
+		w.puppet = want
+		if other:
+			ghost.shape(other.view.body)
+			ghost.at = other.position
+			ghost.yaw = other.yaw
+			ghost.vel = other.velocity
+		# взгляд идёт за зверем, но лениво
+		var aim: Vector3 = eye[1]
+		aim = aim.lerp(w.position + Vector3(0, b.frame().z * 0.5, 0), 0.55)
+		c.look_at_from_position(eye[0], aim)
+		RenderingServer.render_loop_enabled = n % each == 0 or n % each == each - 1
+		await get_tree().process_frame
+		if n % each == 0:
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_jpg("%s/%04d.jpg" % [args.out, n / each], 0.93)
+		t += get_process_delta_time()
+		n += 1
+	RenderingServer.render_loop_enabled = false
