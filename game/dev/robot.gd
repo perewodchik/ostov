@@ -587,6 +587,8 @@ func _hands() -> void:
 	if args.hands in ["1", "d"]:
 		await _names_test()
 		await _first_leg_test()
+	if args.hands in ["1", "e"]:
+		await _hold_test()
 	expect(_same(), "описание переживает пересылку")
 	print("ИТОГ: ", "всё верно" if bad == 0 else "ошибок %d" % bad)
 	get_tree().quit(bad)
@@ -775,25 +777,46 @@ func _first_leg_test() -> void:
 	for look_: int in [25, 28, 30]:
 		for u: float in [1.0, 1.6, 2.4]:
 			b.preset(3)
-			await settle(main.mine)
-			ed.look_whole()
-			await tab(4)
-			await still()
-			var to := on_body(u, -0.2, 0.9)
-			var t: Control = tray._row.find_child("part%d" % look_, false, false)
-			var from := t.get_global_rect().get_center()
-			await glide(from, 2)
-			mouse("down", from)
-			var lost := 0
-			var was := false
-			for k in 26:
-				mouse("move", from.lerp(to, minf(k / 14.0, 1.0)), MOUSE_BUTTON_LEFT, Vector2(3, 1))
-				await frames(3)
-				if was and not ed._landed: lost += 1
-				was = ed._landed
-			mouse("up", to)
-			await settle(main.mine)
-			expect(b.parts() == 1 and lost == 0, "первая нога %d в месте %.1f ложится и не отлипает: частей %d, отлипала %d" % [look_, u, b.parts(), lost])
+			await _slow_stick(look_, u, "комок")
+
+
+## То же на готовых зверях: деталь, которую ведут медленно, не дрожит и не отлипает.
+func _hold_test() -> void:
+	for who: String in args.get("beasts", "0,1,2,4,5,6,7,8").split(","):
+		for look_: int in [28, 31, 0, 15, 20]:
+			for u: float in [0.25, 0.6]:
+				b.preset(int(who))
+				await _slow_stick(look_, u * (b.nodes().size() - 1), who)
+
+
+func _slow_stick(look_: int, u: float, name_: String) -> void:
+	await settle(main.mine)
+	var n := b.parts()
+	await tab(Sculptor.design_group(look_))
+	ed.look_whole()
+	await still()
+	await still() # кадр сдвигается вслед за полкой, целиться надо после этого
+	var to := on_body(u, 0.1, 0.9)
+	var t: Control = tray._row.find_child("part%d" % look_, false, false)
+	var from := t.get_global_rect().get_center()
+	await glide(from, 2)
+	mouse("down", from)
+	var lost := 0
+	var was := false
+	var jump := 0.0
+	var at := Vector2.INF
+	for k in 24:
+		mouse("move", from.lerp(to, minf(k / 12.0, 1.0)), MOUSE_BUTTON_LEFT, Vector2(3, 1))
+		await frames(3)
+		if was and not ed._landed: lost += 1
+		was = ed._landed
+		if k > 13 and ed._landed:
+			var p := ed.screen(b.handles(b.carried(), false).at)
+			if at != Vector2.INF: jump = maxf(jump, p.distance_to(at))
+			at = p
+	mouse("up", to)
+	await settle(main.mine)
+	expect(b.parts() == n + 1 and lost == 0 and jump < 12.0, "%s: деталь %d в месте %.1f: частей %d из %d, отлипала %d, дрожит на %.0f точек" % [name_, look_, u, b.parts(), n + 1, lost, jump])
 
 
 ## Звери по именам и копия выбранной детали кнопкой.
