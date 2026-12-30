@@ -1,0 +1,6 @@
+[workspace]
+resolver = "2"
+members = ["core", "gd"]
+
+[profile.release]
+debug = false
