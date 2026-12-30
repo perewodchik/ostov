@@ -765,6 +765,7 @@ impl Creature {
             // кости переходят шире, чем краска: иначе на взмахе ноги кожа у корня собирается в складку.
             // Рука, которая растёт из другой руки, держится за неё, как та за тело
             let mut under = body;
+            let bare = o.bind;
             legs[..count].sort_unstable_by_key(|l| self.solids[l.0 as usize].piece);
             for (j, d, free, core) in legs[..count].iter().filter(|l| l.0 == i || self.kin(l.0, i)) {
                 let (sol, Body::Limb(r)) = self.body(*j) else { unreachable!() };
@@ -773,6 +774,17 @@ impl Creature {
                     o.bind = o.bind.mix(self.hold(sol, flip(p, sol.flip)), pull);
                 }
                 under = under.min(*d);
+            }
+            // у корней толстые соседние ноги срослись кожей. Там, где они сходятся, она держится за обе поровну,
+            // иначе на бегу между ними вытянулся бы клин
+            for (j, far, loose, core) in legs[..count].iter().filter(|l| l.0 != i && !self.kin(l.0, i)) {
+                let (sol, Body::Limb(other)) = self.body(*j) else { unreachable!() };
+                let wide = 0.45 * r.limb.thick.min(other.limb.thick);
+                let half = 0.5 * smooth(wide, 0.0, far - d) * (1.0 - smooth(0.55, 1.0, free.max(*loose)));
+                if half > 0.0 {
+                    let pull = grip(1.5 * other.root_k, far - body, *loose) * core;
+                    o.bind = o.bind.mix(bare.mix(self.hold(sol, flip(p, sol.flip)), pull), half);
+                }
             }
         }
         // чья точка и чем держится, решает та из накладных частей, что ближе. Пара у самой середины делит её поровну:

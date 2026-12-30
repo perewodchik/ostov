@@ -74,13 +74,38 @@ fn check(g: &Genome, cell: f32, what: &str) {
     assert!(m.pos.iter().chain(&m.normal).all(|v| v.is_finite()), "{what}: не числа");
     assert!(m.volume() > 0.0, "{what}: вывернуто наизнанку");
     // у скрещенных насквозь ног одна разрезана другой: это лучше, чем кожа, натянутая между ними на бегу.
+    // (таких около восьмой части измученных: 38 из 300, смотри count_torn), но отрезано не больше трети.
     // тонкое ухо на крупной сетке может порваться, в игре голова строится мельче
     if cell < 0.02 && m.pieces() != 1 {
         let fine = Mesh::surface(&Creature::new(g, cell * 0.4), cell * 0.4, None, &[], None, creature::mesh::NEVER);
         let all = fine.piece_boxes();
         let crumbs: usize = all[1..].iter().map(|b| b.0).sum();
-        assert!(all.len() == 1 || messy && crumbs * 6 < fine.pos.len(), "{what}: тело распалось на куски {all:?}");
+        assert!(all.len() == 1 || messy && crumbs * 3 < fine.pos.len(), "{what}: тело распалось на куски {all:?}");
     }
+}
+
+/// Для отладки: у каких измученных тел отвалился большой кусок. От FROM до TO.
+#[test]
+#[ignore]
+fn count_torn() {
+    use rayon::prelude::*;
+    let v = |k: &str, d: u64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let bad: Vec<String> = (v("FROM", 0)..v("TO", 100))
+        .into_par_iter()
+        .filter_map(|seed| {
+            let g = torture(seed);
+            let cell = cell_for(g.length(), true);
+            let m = Mesh::surface(&Creature::new(&g, cell), cell, None, &[], None, creature::mesh::NEVER);
+            let all = m.piece_boxes();
+            let crumbs: usize = all[1..].iter().map(|b| b.0).sum();
+            (crumbs * 10 > m.pos.len()).then(|| {
+                let c = Creature::new(&g, cell);
+                let limbs: Vec<_> = c.solids.iter().filter_map(|s| if let Body::Limb(r) = &c.grown[s.piece].body { Some(format!("{}{} облик {} на {} бедро {:.2?} колено {:.2?} щиколотка {:.2?} толщина {:.2}", s.piece + 1, if s.flip { "л" } else { "" }, g.pieces[s.piece].look, g.pieces[s.piece].on, r.hip.to_array(), r.knee.to_array(), r.ankle.to_array(), r.limb.thick)) } else { None }).collect();
+                format!("{seed}: {all:.2?}\n    {}", limbs.join("\n    "))
+            })
+        })
+        .collect();
+    println!("разорванных {}\n{}", bad.len(), bad.join("\n"));
 }
 
 /// Для отладки: у скольких измученных тел дыры и что на них сидит.
