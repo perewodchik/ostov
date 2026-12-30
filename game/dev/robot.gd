@@ -51,8 +51,8 @@ func _ready() -> void:
 		_run()
 	elif "reach" in args:
 		_reach()
-	elif "cost" in args or "count" in args or "round" in args or "wall" in args or "looks" in args:
-		var n: Node = load("res://dev/%s.gd" % ("cost" if "cost" in args or "count" in args else "round" if "round" in args else "wall" if "wall" in args else "looks")).new()
+	elif "cost" in args or "count" in args or "round" in args or "wall" in args or "studio" in args or "looks" in args:
+		var n: Node = load("res://dev/%s.gd" % ("cost" if "cost" in args or "count" in args else "round" if "round" in args else "wall" if "wall" in args else "studio" if "studio" in args else "looks")).new()
 		n.main = main
 		n.args = args
 		add_child(n)

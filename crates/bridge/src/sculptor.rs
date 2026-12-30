@@ -598,6 +598,13 @@ impl Sculptor {
         [&l.skin, &l.hard].into_iter().flat_map(|n| n.index.iter().map(|i| *i as usize).filter(|i| n.whose[*i].tag > 0).map(|i| n.pos[i].dot(d))).fold(eyes, f32::max)
     }
 
+    /// Докуда всё тело тянется в сторону `way`, в осях зверя.
+    #[func]
+    fn span_to(&self, way: Vector3) -> f32 {
+        let d = inn(way);
+        self.layers[0].as_ref().map_or(0.0, |l| l.skin.pos.iter().map(|p| p.dot(d)).fold(0.0, f32::max))
+    }
+
     /// Треугольников в самих деталях: кожа и твёрдое. По ним видно, сколько стоят живые полки.
     #[func]
     fn part_weight(&self) -> i64 {

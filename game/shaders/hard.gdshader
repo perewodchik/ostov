@@ -7,6 +7,7 @@ uniform vec3 mark : source_color = vec3(0.05, 0.05, 0.1);
 uniform vec3 belly : source_color = vec3(0.9, 0.85, 0.8);
 // 1: деталь на полке, рог светлый, чтобы читался на тёмном
 uniform float light = 0.0;
+uniform float root = 0.0; // сколько корня спрятать: он сидел бы в коже
 varying vec3 at;
 varying flat float owner;
 varying flat float seed;
@@ -19,6 +20,7 @@ void vertex() {
 }
 
 void fragment() {
+	if (only >= 0.0 && UV.x < root) discard;
 	float t = UV.x, kind = COLOR.r * 4.0;
 	float n1 = vnoise(vec3(UV.y * 22.0, t * 5.0, seed * 40.0));
 	vec3 c; float rough;
