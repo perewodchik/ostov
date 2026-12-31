@@ -112,6 +112,9 @@ func go_out() -> void:
 func _place(at: Vector3, yaw: float, cam: float) -> void:
 	main.walk.start(at, yaw)
 	main.camera.start_chase(main.mine.body.frame(), cam, -main.mine.box().position.z)
+	# камера сразу там же, а не летит через всю долину
+	main.camera.target = main.walk.position + Vector3(0, main.mine.body.frame().z * 0.82, 0)
+	main.camera.snap()
 
 
 func go_in() -> void:
@@ -320,7 +323,7 @@ func _act(p: Play, what: String, much: float) -> void:
 			p.up = 0.0
 			v.body.set_pose(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 			Sounds.straw(v.position, 0.7)
-			if mine: _swing = 1.0
+			if mine and p.kind <= QUICK: _swing = 1.0
 		"shake":
 			if mine and main.walk.speed > 0.4 or not mine and p.slot in main.far and main.far[p.slot].pace > 0.4: return
 			v.body.gesture(3)
