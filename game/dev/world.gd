@@ -154,6 +154,6 @@ func _ready() -> void:
 				for i in 16: await get_tree().process_frame
 			await RenderingServer.frame_post_draw
 			get_viewport().get_texture().get_image().save_jpg("%s/%s%02d%s.jpg" % [args.world, args.get("tag", ""), shot, "_" + sky.replace("/", "_") if sky else ""], 0.92)
-			print("кадр ", shot, " ", sky)
+			print("кадр %d %s: видеопамять %d МБ, из них картинки %d, сетки %d" % [shot, sky, Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0, Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1048576.0, Performance.get_monitor(Performance.RENDER_BUFFER_MEM_USED) / 1048576.0])
 		shot += 1
 	get_tree().quit()

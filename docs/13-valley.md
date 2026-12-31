@@ -69,4 +69,6 @@ tools/robot.sh bumps=woods                                     # зверь с �
 tools/robot.sh world=check                                     # твёрдое совпадает с нарисованным во всех местах
 tools/robot.sh marks=check                                     # под рёбрами и аркой проходят, по столбам забираются
 tools/robot.sh world=папка at=x,z,выше,куда x,куда z,выше,угол  # кадр с любой точки; geyser=1 застаёт гейзер в полную силу
+tools/robot.sh world=dash                                      # пробежка через всю долину: кадры подгрузки и земля под ногами
+SIZE=960x540 tools/robot.sh world=film out=папка scene=0       # кадры ролика, 24 в секунду, зверь бежит, камера как в игре
 ```

@@ -495,7 +495,7 @@ func paint(s: Dictionary) -> void:
 	var up: Color = s.middle.lerp(s.haze, 0.35)
 	_dusk.ambient_color = up.lerp(Color(0.42, 0.55, 0.30) * up.get_luminance() * 1.7, 0.55)
 	# ночью под деревьями всё равно видно, куда идёшь
-	_dusk.ambient_color_energy = s.ambient * lerpf(1.9, 1.7, s.night)
+	_dusk.ambient_color_energy = s.ambient * lerpf(1.9, 3.4, s.night)
 	_beams.visible = s.shafts > 0.01 and _level >= 1
 	var m := _beams.multimesh.mesh.surface_get_material(0) as ShaderMaterial
 	m.set_shader_parameter("sun", s.way.normalized())
