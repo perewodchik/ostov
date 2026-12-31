@@ -261,6 +261,14 @@ impl Fauna {
         }
     }
 
+    /// Для проверок: `stray` теряется детёныш, `dig` друзья находят подарок, `kill` зверь с этим номером станет тушей (меньше нуля: никто).
+    #[func]
+    fn urge(&mut self, stray: bool, dig: bool, kill: i64) {
+        if let Some(w) = &mut self.wild {
+            w.urge(stray, dig, u8::try_from(kill).ok());
+        }
+    }
+
     /// Сколько сытости даёт порция такому рту: 0 не по зубам.
     #[func]
     fn feeds(mouth: i64, sharp: f32, dish: i64) -> f32 {

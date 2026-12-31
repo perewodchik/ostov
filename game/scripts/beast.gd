@@ -370,6 +370,14 @@ func _show(dt: float) -> void:
 		_now.set_instance_shader_parameter("mien", Vector4(m.x, FLUFF * (1.0 - _full), _full, _coat))
 
 
+## Тает точками: 1 весь, 0 совсем пропал.
+func melt(much: float) -> void:
+	_calm_tufts()
+	_tint(_now, clampf(much, 0.0, 0.999))
+	_dark.visible = false
+	_eyes.visible = false
+
+
 ## Чем ближе, тем больше кусков меха: каждый кусок это пучки вразброс по всему телу, и растёт он пучок за пучком.
 func _comb() -> void:
 	var edge: float = minf(NEAR_TO[grade], _close)

@@ -46,6 +46,14 @@ func _ready() -> void:
 	life.set_process(true)
 	if "feet" in args:
 		await _feet()
+	elif "meet" in args: # tools/robot.sh fauna=check meet
+		Engine.max_fps = 60
+		main.go(true)
+		w.puppet = Vector4.ZERO
+		await until(func() -> bool: return life.beasts.size() > 12, 4.0)
+		await visit(0)
+		await corpse()
+		await lost_cub()
 	elif args.fauna == "check":
 		Engine.max_fps = 60
 		await _check()
@@ -54,6 +62,8 @@ func _ready() -> void:
 		await _pair()
 	elif "reel" in args:
 		await _reel()
+	elif "look" in args:
+		await _look()
 	elif "marks" in args:
 		await _marks()
 	elif "acts" in args:
@@ -934,3 +944,112 @@ func _reel_friend(many: int) -> void:
 		cam.look_at_from_position(eye, look + Vector3.UP * 0.55)
 		await _snap("friend", i)
 	cam.set_process(true)
+
+
+## Туша остаётся собой, пока её не объедят.
+func corpse() -> void:
+	var b := nearest(func(o: Beast) -> bool: return kind_of(o) in [0, 6, 1] and not cub(o) and o.is_ready() and life.act_of(o) != Life.DOWN and not life.is_friend(o))
+	expect(b != null, "есть кому упасть")
+	if b == null: return
+	var at := b.position
+	life._wild.urge(false, false, life.id_of(b))
+	expect(await until(func() -> bool: return life._dead.size() > 0, 6.0), "упавший стал тушей")
+	expect(life._dead.values().has(b), "и это то же самое тело")
+	await wait(0.6)
+	var f: Dictionary = life.foods.get(life._dead.find_key(b), {})
+	expect(not f.is_empty() and not f.node.visible and b.visible, "ребра под ним пока не видны")
+	var spine := b.body.nodes()
+	var back: Vector3 = b.global_transform * spine[spine.size() / 2]
+	expect(back.y - Land.height(back.x, back.z) < b.body.frame().z * 0.75, "лежит, а не стоит: спина в %.2f м над землёй, рост %.2f" % [back.y - Land.height(back.x, back.z), b.body.frame().z])
+	stand(at, 1.2)
+	var bites := 0
+	for i in 14:
+		if life._dead.is_empty(): break
+		await until(func() -> bool: return not life.tasty.is_empty(), 1.0)
+		life._ask({plea = "eat", food = f.id})
+		bites += 1
+		await wait(0.5)
+	expect(life._dead.is_empty() and is_instance_valid(f.node) and f.node.visible, "объели, и остались рёбра, укусов %d" % bites)
+
+
+## Потерявшийся детёныш: зовёт, идёт следом, и его ждут дома.
+func lost_cub() -> void:
+	main.weather.set_now(10.0, 0)
+	stand(Vector3(0, 0, 8), 1.0)
+	await wait(1.0)
+	life._wild.urge(true, false, -1)
+	var got := [-1]
+	var hear := func(d: Dictionary) -> void: if d.deed == "stray": got[0] = d.how
+	life.happened.connect(hear)
+	var pity := func(o: Beast) -> bool: return life.act_of(o) == Life.LOST
+	expect(await until(func() -> bool: return nearest(pity) != null, 40.0), "кто-то потерялся")
+	var b := nearest(pity)
+	if b == null: return
+	expect(cub(b), "это детёныш: %s" % life.kinds[kind_of(b)].name)
+	stand(b.position, 2.6)
+	expect(await until(func() -> bool: return got[0] == 0, 12.0), "подошёл спокойно, и он пошёл за мной")
+	expect(life.led == life.id_of(b), "стрелка ведёт к его гнезду, %d м" % roundi(life.led_to.distance_to(w.position)))
+	# перенести его нельзя, поэтому переносим только конец пути
+	var from := b.position
+	w.puppet = Vector4(0, 0.6, 0, 0)
+	face(life.led_to)
+	await wait(4.0)
+	w.puppet = Vector4.ZERO
+	await wait(1.0)
+	expect(is_instance_valid(b) and b.position.distance_to(from) > 2.0 and b.position.distance_to(w.position) < 7.0, "идёт следом: прошёл %.1f м, до меня %.1f" % [b.position.distance_to(from), b.position.distance_to(w.position)])
+	life.happened.disconnect(hear)
+
+
+## Кадры новых встреч: tools/robot.sh fauna=папка look=corpse,cub,coats,dig [kind=0]
+func _look() -> void:
+	DirAccess.make_dir_recursive_absolute(args.fauna)
+	get_viewport().disable_3d = true
+	main.go(true)
+	w.puppet = Vector4.ZERO
+	main.hud._keys_left = 0.0
+	args.every = "1"
+	for what: String in args.look.split(","):
+		get_viewport().disable_3d = true
+		main.weather.set_now(float(args.get("hour", "9.5")), 0)
+		match what:
+			"corpse":
+				var kind := int(args.get("kind", "0"))
+				await visit(kind)
+				var b := nearest(func(o: Beast) -> bool: return kind_of(o) == kind and not cub(o))
+				life._wild.urge(false, false, life.id_of(b))
+				await until(func() -> bool: return life._dead.size() > 0, 6.0)
+				await wait(1.0)
+				stand(b.position, 3.2)
+				await wait(0.7)
+				await _snap("corpse", kind)
+				for i in 20:
+					if life._dead.is_empty(): break
+					life._ask({plea = "eat", food = life._dead.keys()[0]})
+					stand(b.position, 1.2)
+					await wait(0.5)
+				stand(life.foods.values().filter(func(f: Dictionary) -> bool: return f.dish == Life.MEAT and f.kind == kind)[0].at, 3.2)
+				await wait(1.5)
+				await _snap("ribs", kind)
+			"cub":
+				await lost_cub()
+				await _snap("cub", 0)
+			"coats":
+				await visit(0)
+				var n := 0
+				for b in life.near(8, 40.0):
+					if kind_of(b) == 0:
+						b.own(100, [1, 4, 6, 100][n % 4])
+						n += 1
+				await wait(0.5)
+				await _snap("coats", 0)
+			"dig":
+				_behind(main.mine.home, Vector3(4, 0, 6))
+				await wait(1.0)
+				life._ask({plea = "old", kind = 0, own = 90, own2 = 200})
+				await wait(4.0)
+				life._wild.urge(false, true, -1)
+				var hit := [false]
+				life.happened.connect(func(d: Dictionary) -> void: if d.deed == "dug": hit[0] = true)
+				await until(func() -> bool: return hit[0], 25.0)
+				await wait(0.4)
+				await _snap("dig", 0)

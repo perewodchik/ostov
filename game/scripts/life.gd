@@ -74,6 +74,7 @@ var _panel := LifeHud.new()
 var _pad := {}
 var _down := false # мой зверь лежит без сил
 var _skip := 0
+var _dead := {} # номер туши -> тело, которое ещё лежит целиком
 var _heard := {} # о каких потерявшихся уже сказано
 var _nested := false # гнёзда уже стоят
 
@@ -249,6 +250,7 @@ func _process(dt: float) -> void:
 	if not _nested and not quiet and _wild.ready(): _nests()
 	Things.tend()
 	_show(dt)
+	_rot(dt)
 	_rank()
 	_play(dt)
 	_fade(asks, dt)
@@ -404,6 +406,8 @@ func _show(dt: float) -> void:
 		tr.now = s[3]
 		tr.vel = s[2]
 		if b == null:
+			# снимок опоздал: этот уже лежит тушей
+			if int(tr.now[8]) == DOWN and _dead.values().any(func(d: Beast) -> bool: return d.kind == int(s[3][1]) and d.position.distance_to(at) < 1.0): continue
 			if tr.gone or fresh <= 0:
 				if tr.gone: _tracks.erase(id)
 				continue
@@ -755,6 +759,7 @@ func _lay(rev: int, list: Array) -> void:
 		f.node.rotation.y = f.turn
 		add_child(f.node)
 		foods[f.id] = f
+		if f.dish == MEAT and f.kind < 8 and (f.left > _torn(f.kind) or _was_cub(f)): _lay_down(f)
 		_portion(f)
 	for id: int in foods.keys():
 		if id not in left: _pick_up(id)
@@ -763,6 +768,64 @@ func _lay(rev: int, list: Array) -> void:
 ## Туша детёныша: он только что лежал на этом месте.
 func _was_cub(f: Dictionary) -> bool:
 	return beasts.values().any(func(b: Beast) -> bool: return b.get_meta("kin") == Vector2i(f.kind, 1) and b.position.distance_to(f.at) < 1.0)
+
+
+## Сколько порций остаётся, когда от целого тела видны уже одни рёбра.
+func _torn(kind: int) -> int:
+	return int(clampf(kinds[kind].kilos / 12.0, 2.0, 14.0) * 0.6)
+
+
+## Упавший зверь остаётся лежать собой, пока его не объедят. Если я видел, как он упал, это то же самое тело.
+func _lay_down(f: Dictionary) -> void:
+	var b: Beast = null
+	for id: int in beasts:
+		var o: Beast = beasts[id]
+		if o.kind == f.kind and act_of(o) == DOWN and o.position.distance_to(f.at) < 1.5: b = o
+	if b:
+		beasts.erase(id_of(b))
+		_tracks.erase(id_of(b))
+		if before == b: before = null
+	else:
+		b = Beast.make(f.kind, false)
+		add_child(b)
+		b.own(f.id * 7 % 256, 99)
+		b.position = f.at
+		b.rotation.y = f.turn
+		b.visible = false
+	b.set_meta("left", 0.0) # сколько ещё тает, когда его объели
+	b.set_meta("set", b.visible)
+	b.set_meta("torn", 1 if b.cub else _torn(f.kind))
+	_dead[f.id] = b
+	f.node.visible = false
+
+
+## Лежащие тела: улеглись и не шевелятся. Объеденное рассеивается, и под ним видны рёбра.
+func _rot(dt: float) -> void:
+	for id: int in _dead.keys():
+		var b: Beast = _dead[id]
+		var f: Dictionary = foods.get(id, {})
+		var gone: float = b.get_meta("left")
+		if gone > 0.0 or f.is_empty() or f.dish != MEAT or f.left <= b.get_meta("torn"):
+			if gone == 0.0 and visible: main.shore.traces.burst(b.position + Vector3.UP * 0.25, Vector3.UP * 0.5, 10, 0.05, Color(0.40, 0.33, 0.25, 0.7))
+			gone += dt
+			b.set_meta("left", gone)
+			b.melt(1.0 - gone / 0.6)
+			if not f.is_empty(): f.node.visible = true
+			if gone >= 0.6:
+				b.queue_free()
+				_dead.erase(id)
+			continue
+		if not b.is_ready(): continue
+		_hold(b, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+		if b.body.has_method("set_sleep"): b.body.call("set_sleep", 1.0)
+		b.anger = 0.0
+		b.fear = 0.0
+		if not b.get_meta("set"):
+			# пришли позже: он давно лежит
+			b.set_meta("set", true)
+			b.body.rouse(b.position, b.rotation.y, Vector3.ZERO)
+			for i in 24: b.drive(0.09, b.position, b.rotation.y, Vector3.ZERO)
+		b.drive(minf(dt, 0.05), b.position, b.rotation.y, Vector3.ZERO)
 
 
 func _pick_up(id: int) -> void:

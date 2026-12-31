@@ -13,6 +13,19 @@ const KEEP: f32 = 300.0;
 const WAITS: f32 = 240.0;
 
 impl Wild {
+    /// Для проверок и съёмки: пусть сейчас потеряется детёныш, друг найдёт подарок, а этот зверь станет тушей.
+    pub fn urge(&mut self, stray: bool, dig: bool, kill: Option<u8>) {
+        if stray {
+            self.stray_in = 0.0;
+        }
+        if dig {
+            self.beasts.iter_mut().for_each(|b| b.dig_in = 0.0);
+        }
+        if let Some(i) = kill.and_then(|id| self.index(id)) {
+            self.wound(i, 1e6, Vec2::ZERO, NOBODY, true);
+        }
+    }
+
     /// Друг рядом с тобой то и дело что-нибудь находит. Правда, если сейчас этим и занят.
     pub(crate) fn dig(&mut self, i: usize, s: usize, called: bool) -> bool {
         let mut b = self.beasts[i];
