@@ -237,6 +237,7 @@ func paint(s: Dictionary) -> void:
 	for p: Array in [["horizon", s.sea], ["zenith", s.top], ["hills", s.hills], ["light", s.deep]]:
 		sea.set_shader_parameter(p[0], p[1])
 	var to_sun: Vector3 = s.way.normalized()
+	landmarks.sun(to_sun)
 	var motes := _motes.multimesh.mesh.surface_get_material(0) as ShaderMaterial
 	motes.set_shader_parameter("sun", to_sun)
 	motes.set_shader_parameter("night", s.night)

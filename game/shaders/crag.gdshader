@@ -11,6 +11,7 @@ uniform vec3 moss : source_color = vec3(0.19, 0.26, 0.08);
 uniform float beds = 0.0; // 1: слои разного цвета
 uniform float green_ = 1.0; // сколько мха
 uniform float birds = 0.0; // 1: наверху белёсые потёки
+uniform vec3 sun = vec3(-0.57, 0.55, 0.61); // откуда светит
 varying vec3 world;
 varying vec3 wn;
 
@@ -43,6 +44,9 @@ void fragment() {
 	}
 	slope += a.xyz * 0.05 + b.xyz * sign(b.w - 0.5) * 0.13 + c1.xyz * sign(c1.w - 0.5) * 0.17 * f1 + d.xyz * 0.17 * f2 + e.xyz * 0.12 * f3 + away * split * 0.35;
 	slope.y += cut * 0.5;
+	// где свет скользит вдоль стены, мелкий рельеф гасим: иначе он ловит солнце там, где карта теней рябит точками
+	float glance = dot(n, sun);
+	slope *= max(smoothstep(0.02, 0.34, glance), smoothstep(-0.10, -0.45, glance));
 	vec3 m = normalize(n - (slope - dot(slope, n) * n));
 	vec3 c = mix(stone, pale, smoothstep(0.25, 0.85, a.w * 0.45 + b.w * 0.30 + own * 0.28 + 0.12 * (c1.w - 0.5)));
 	// слои: серый, охристый, светлый

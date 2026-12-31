@@ -26,8 +26,8 @@ void fragment() {
 	float tiny = mix(0.5, vnoise(vec3(u * 95.0, run * 15.0, seed + 9.0)), f2);
 	float body = big * 0.50 + mid * 0.33 + tiny * 0.17;
 	float torn = mix(0.18, 0.47, smoothstep(0.15, 1.7, t));
-	float side = min(u, 1.0 - u) + 0.10 * (big - 0.5);
-	float a = smoothstep(torn - 0.10, torn + 0.24, body) * smoothstep(0.0, 0.16 + 0.10 * COLOR.b, side);
+	float side = min(u, 1.0 - u) + 0.22 * (big - 0.5) + 0.10 * (mid - 0.5);
+	float a = smoothstep(torn - 0.10, torn + 0.24, body) * smoothstep(0.02, 0.16 + 0.24 * COLOR.b, side);
 	// у самого края вода ещё гладкая и тёмная, белеет, пока падает
 	float white = smoothstep(0.05, 0.55, t + 0.35 * (mid - 0.5));
 	vec3 clear = vec3(0.16, 0.25, 0.25);

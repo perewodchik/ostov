@@ -12,6 +12,7 @@ const EDGES := {"кости": [30.0, 95.0], "арка": [48.0, 110.0], "стол
 
 var _pairs: Array[Array] = [] # [вблизи, вдали, тень, граница, докуда тень]
 var _airy: Array[MultiMeshInstance3D] = [] # пар и брызги: на простом качестве их меньше
+var _hard: Array[ShaderMaterial] = []
 var _jet: MultiMeshInstance3D
 var _steam: MultiMeshInstance3D
 var _pose := -1.0 # для съёмки: гейзер замер на этой доле извержения
@@ -50,6 +51,7 @@ func _solids() -> void:
 		"столбы": _paint("crag", rock.merged({birds = 0.25, green_ = 0.45, pale = Color(0.36, 0.345, 0.32)}, true)),
 		"иглы": _paint("crag", {stone = Color(0.27, 0.25, 0.23), pale = Color(0.50, 0.46, 0.40), rust = Color(0.46, 0.29, 0.17), beds = 1.0}),
 	}
+	for m: ShaderMaterial in paints.values(): _hard.append(m)
 	for s: Array in Land.marks():
 		var m: Material = paints[s[0]]
 		var near := _show(Valley._mesh(s[1]), m)
@@ -175,6 +177,11 @@ func _swarm(at: Vector3, count: int, material: Material) -> MultiMeshInstance3D:
 	add_child(n)
 	_airy.append(n)
 	return n
+
+
+## Откуда светит солнце или луна.
+func sun(way: Vector3) -> void:
+	for m in _hard: m.set_shader_parameter("sun", way)
 
 
 func grade(level: int) -> void:
