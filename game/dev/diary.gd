@@ -242,7 +242,7 @@ func _shoot() -> void:
 		for i in [1, 2, 7]:
 			main.hud.tray.open(i)
 			await until(func() -> bool: return main.hud.tray.shelf._shown.all(func(it: Shelf.Item) -> bool: return it.ready and it.come >= 1.0), 60.0)
-			main.hud.tray.tag(d.hint(62))
+			main.hud.tray.tag(d.hint({1: 62, 2: 61, 7: 63}[i]))
 			await wait(0.2)
 			await bot.save(args.diary + "/shelf%d.png" % i)
 	if "card" in what or "shore" in what:

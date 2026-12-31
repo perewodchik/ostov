@@ -861,7 +861,7 @@ func _reel_hunt(many: int) -> void:
 		for h: Beast in life.beasts.values():
 			if kind_of(h) not in [4, 5] or life._tracks[life.id_of(h)].vel.length() < 3.0: continue
 			for p: Beast in life.beasts.values():
-				if kind_of(p) in [4, 5] or life.act_of(p) != Life.FLEE or p.position.distance_to(h.position) > 12.0: continue
+				if kind_of(p) in [4, 5] or life.is_friend(p) or life.act_of(p) != Life.FLEE or p.position.distance_to(h.position) > 12.0: continue
 				var key_ := Vector2i(life.id_of(p), int(t / 20.0))
 				if key_ in seen: continue
 				seen[key_] = true
@@ -926,8 +926,8 @@ func _reel_friend(many: int) -> void:
 		for b: Beast in pals: mid += b.position / pals.size()
 		var fore := Vector3(to.x - w.position.x, 0, to.z - w.position.z).normalized()
 		# сбоку и чуть впереди, чтобы было видно всех
-		var see := w.position.lerp(mid, 0.5) if pals else w.position
-		var goal := see + fore * lerpf(3.4, 1.6, float(i) / (many * 2)) + fore.cross(Vector3.UP) * 5.6
+		var see := w.position.lerp(mid, 0.45) + fore * 1.5 if pals else w.position # камера чуть отстаёт, поэтому вперёд
+		var goal := see + fore * lerpf(3.4, 1.6, float(i) / (many * 2)) + fore.cross(Vector3.UP) * 6.3
 		eye = goal if i == 0 else eye.lerp(goal, 0.12)
 		look = see if i == 0 else look.lerp(see, 0.12)
 		eye.y = maxf(Land.height(eye.x, eye.z), Land.water()) + 1.15
