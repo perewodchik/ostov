@@ -1,6 +1,7 @@
 class_name KeyStrip
 extends Control
 # Подсказка клавиш: контур клавиши или мыши и слово рядом. Строкой внизу берега или столбиком в настройках.
+# Вместо клавиши бывает значок: «*leaf». «#WASD» это четыре клавиши рядом, «мышь» без тёплой кнопки: её двигают.
 
 const CAP := 38.0
 const GAP := 12.0 # от клавиши до слова
@@ -48,7 +49,9 @@ static func _wide(t: String, f: Font, s: int) -> float:
 
 
 func _cap(key: String) -> float:
-	return 28.0 if key in ["ЛКМ", "ПКМ"] else maxf(_wide(key, Look.font(true), text_size - 4) + 22.0, CAP)
+	if key[0] == "*": return 26.0
+	if key[0] == "#": return (key.length() - 1) * (CAP + 5.0) - 5.0
+	return 28.0 if key in ["ЛКМ", "ПКМ", "мышь"] else maxf(_wide(key, Look.font(true), text_size - 4) + 22.0, CAP)
 
 
 func _draw() -> void:
@@ -64,22 +67,29 @@ func _draw() -> void:
 ## Рисует одну пару и отдаёт её ширину.
 func _pair(at: Vector2, key: String, what: String) -> float:
 	var w := _cap(key)
-	if key in ["ЛКМ", "ПКМ"]:
-		_mouse(Rect2(at + Vector2(0, -1), Vector2(w, CAP + 2)), key == "ЛКМ")
+	if key[0] == "*":
+		Look.icon(self, key.substr(1), at + Vector2(w, CAP) * 0.5, w, Look.PAPER)
+	elif key[0] == "#":
+		for i in key.length() - 1: _box(Rect2(at + Vector2(i * (CAP + 5.0), 0), Vector2(CAP, CAP)), key[i + 1])
+	elif key in ["ЛКМ", "ПКМ", "мышь"]:
+		_mouse(Rect2(at + Vector2(0, -1), Vector2(w, CAP + 2)), key)
 	else:
-		var s := StyleBoxFlat.new()
-		s.bg_color = Color(Look.NIGHT, 0.42)
-		s.border_color = Color(Look.PAPER, 0.62)
-		s.set_border_width_all(2)
-		s.set_corner_radius_all(8)
-		s.shadow_color = Color(Look.NIGHT, 0.35)
-		s.shadow_size = 3
-		draw_style_box(s, Rect2(at, Vector2(w, CAP)))
-		var f := Look.font(true)
-		var small := text_size - 4
-		_say(f, Vector2(at.x + (w - _wide(key, f, small)) * 0.5, at.y), key, small, Look.PAPER)
+		_box(Rect2(at, Vector2(w, CAP)), key)
 	_say(Look.font(), Vector2(at.x + w + GAP, at.y), what, text_size, Look.PAPER)
 	return w + GAP + _wide(what, Look.font(), text_size)
+
+
+func _box(r: Rect2, key: String) -> void:
+	var s := StyleBoxFlat.new()
+	s.bg_color = Color(Look.NIGHT, 0.42)
+	s.border_color = Color(Look.PAPER, 0.62)
+	s.set_border_width_all(2)
+	s.set_corner_radius_all(8)
+	s.shadow_color = Color(Look.NIGHT, 0.35)
+	s.shadow_size = 3
+	draw_style_box(s, r)
+	var f := Look.font(true)
+	_say(f, Vector2(r.position.x + (r.size.x - _wide(key, f, text_size - 4)) * 0.5, r.position.y), key, text_size - 4, Look.PAPER)
 
 
 func _say(f: Font, at: Vector2, t: String, s: int, c: Color) -> void:
@@ -89,7 +99,8 @@ func _say(f: Font, at: Vector2, t: String, s: int, c: Color) -> void:
 
 
 ## Мышь: нужная кнопка тёплая.
-func _mouse(r: Rect2, left: bool) -> void:
+func _mouse(r: Rect2, key: String) -> void:
+	var left := key == "ЛКМ"
 	var body := StyleBoxFlat.new()
 	body.bg_color = Color(Look.NIGHT, 0.42)
 	body.border_color = Color(Look.PAPER, 0.62)
@@ -101,7 +112,9 @@ func _mouse(r: Rect2, left: bool) -> void:
 	var hot := StyleBoxFlat.new()
 	hot.bg_color = Look.OCHRE
 	var round := int(r.size.x * 0.5) - 4
-	if left:
+	if key == "мышь":
+		pass
+	elif left:
 		hot.corner_radius_top_left = round
 		draw_style_box(hot, Rect2(r.position + Vector2(4, 4), Vector2(c - r.position.x - 5, low - r.position.y - 5)))
 	else:

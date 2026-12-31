@@ -31,7 +31,7 @@ func _ready() -> void:
 	tray = main.hud.tray
 	b = main.mine.body
 	# эти проверки снимают на берегу, а не в студии редактора
-	if ["egg", "effects", "bumps", "flight", "exit", "mood", "poses", "fists", "looks", "shots", "prey", "fauna", "things", "diary", "seams", "chase", "pan", "cost", "world", "round", "ears", "group", "crowd", "flora", "critters"].any(func(k: String) -> bool: return k in args):
+	if ["egg", "effects", "bumps", "flight", "exit", "mood", "poses", "fists", "looks", "shots", "prey", "fauna", "things", "diary", "first", "seams", "chase", "pan", "cost", "world", "round", "ears", "group", "crowd", "flora", "critters"].any(func(k: String) -> bool: return k in args):
 		main._studio(false)
 	if "count" in args:
 		# подбор качества: дорого, дёшево, не туда-сюда
@@ -112,6 +112,11 @@ func _ready() -> void:
 		add_child(f)
 	elif "diary" in args:
 		var f: Node = load("res://dev/diary.gd").new()
+		f.main = main
+		f.args = args
+		add_child(f)
+	elif "first" in args:
+		var f: Node = load("res://dev/first.gd").new()
 		f.main = main
 		f.args = args
 		add_child(f)
