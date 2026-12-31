@@ -6,3 +6,7 @@ publish.workspace = true
 
 [dependencies]
 creature = { path = "../creature" }
+
+[dev-dependencies]
+life = { path = "../life" }
+rayon = "1"
