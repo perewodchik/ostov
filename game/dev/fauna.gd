@@ -44,12 +44,16 @@ func _ready() -> void:
 	life.set_process(false) # сперва достроится мой зверь, потом всё стадо
 	await bot.settle(main.mine)
 	life.set_process(true)
-	if args.fauna == "check":
+	if "feet" in args:
+		await _feet()
+	elif args.fauna == "check":
 		Engine.max_fps = 60
 		await _check()
 	elif args.fauna == "host" or "127." in args.fauna or "192." in args.fauna:
 		Engine.max_fps = 60
 		await _pair()
+	elif "reel" in args:
+		await _reel()
 	elif "marks" in args:
 		await _marks()
 	elif "acts" in args:
@@ -658,3 +662,201 @@ func _marks() -> void:
 	life.vitals[2] = 1.0
 	await hold.call(2.2, Life.STAND, 45.0, 0)
 	await shoot.call("obmorok")
+
+
+## Стоят ли на земле: наклон спины против наклона земли под ней и просвет под стоящими лапами, у всех, кто занят обычными делами.
+##   tools/robot.sh fauna=check feet=0,1,2,3,4,5,6,7
+func _feet() -> void:
+	main.go(true)
+	w.puppet = Vector4.ZERO
+	main.hud.visible = false
+	var angles := {} # вид -> [[наклон спины, наклон земли, занятие, место, скорость]]
+	var gaps := {}
+	for k: String in args.feet.split(","):
+		var kind := int(k)
+		await visit(kind)
+		var b0 := nearest(func(b: Beast) -> bool: return kind_of(b) == kind and not cub(b))
+		if b0 == null: continue
+		main.camera.look_at(b0.position)
+		var t := 0.0
+		while t < 9.0:
+			await get_tree().process_frame
+			t += get_process_delta_time()
+			for b in life.near(12, 25.0):
+				if b._asleep or cub(b) or life.act_of(b) in [Life.SLEEP, Life.REST, Life.DOWN]: continue
+				var spine := b.body.nodes()
+				var a: Vector3 = b.global_transform * spine[int(spine.size() * 0.3)]
+				var c: Vector3 = b.global_transform * spine[int(spine.size() * 0.5)]
+				var long := Vector2(a.x - c.x, a.z - c.z).length()
+				var row := [rad_to_deg(atan2(a.y - c.y, long)), rad_to_deg(atan2(Land.height(a.x, a.z) - Land.height(c.x, c.z), long)), life.act_of(b), b.position, b._vel if "_vel" in b else Vector3.ZERO]
+				angles.get_or_add(kind_of(b), []).append(row)
+				var s := b.body.soles()
+				for i in range(0, s.size(), 7):
+					if s[i + 5] > 0.005: continue
+					var p: Vector3 = b.global_transform * Vector3(s[i], s[i + 1], s[i + 2])
+					gaps.get_or_add(kind_of(b), []).append([p.y - Land.height(p.x, p.z), life.act_of(b), b.position])
+	for k: int in angles:
+		var own := []
+		for r: Array in angles[k]: own.append(r[0] - r[1])
+		own.sort()
+		var mid: float = own[own.size() / 2]
+		var worst: Array = angles[k][0]
+		for r: Array in angles[k]:
+			if absf(r[0] - r[1] - mid) > absf(worst[0] - worst[1] - mid): worst = r
+		print(">> вид %d: спина против земли обычно %.0f°, девять из десяти %.0f..%.0f, хуже всего %.0f° при земле %.0f°, занятие %d, %s" % [k, mid, own[own.size() / 20], own[own.size() * 19 / 20], worst[0], worst[1], worst[2], worst[3]])
+		if k in gaps:
+			gaps[k].sort_custom(func(p: Array, q: Array) -> bool: return p[0] < q[0])
+			var g: Array = gaps[k]
+			print(">>   просвет под лапой: ", g[0], " ", g[g.size() / 20][0], " ", g[g.size() / 2][0], " ", g[g.size() * 19 / 20][0], " ", g[-1])
+
+
+## Ролик: стадо, охота и друзья рядом. Пока ничего не происходит, мир живёт без картинки, поэтому ждать недолго.
+##   FPS=24 SIZE=960x540 tools/robot.sh fauna=папка reel=herd,feed,hunt,friend [secs=5] [hour=9]
+func _reel() -> void:
+	DirAccess.make_dir_recursive_absolute(args.fauna)
+	RenderingServer.render_loop_enabled = false
+	main.go(true)
+	w.puppet = Vector4.ZERO
+	main.hud.visible = "ui" in args
+	main.hud._keys_left = 0.0
+	var many := int(float(args.get("secs", "5")) * 24.0)
+	for scene: String in args.reel.split(","):
+		main.weather.set_now(float(args.get("hour", {hunt = "17.6"}.get(scene, "9"))), 0)
+		match scene:
+			"herd": await _reel_herd(many)
+			"feed": await _reel_feed(many)
+			"hunt": await _reel_hunt(many)
+			"friend": await _reel_friend(many)
+
+
+func _snap(scene: String, n: int) -> void:
+	RenderingServer.render_loop_enabled = true
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_jpg("%s/%s_%04d.jpg" % [args.fauna, scene, n], 0.94)
+	if n % 24 == 0: print("кадр ", scene, " ", n)
+
+
+## Свой зверь идёт к месту `to`, камера за ним.
+func _steer(to: Vector3, run: float, near_ := 1.5, side := 0.0) -> void:
+	var go := Vector2(to.x - w.position.x, to.z - w.position.z)
+	var aim := atan2(go.x, go.y)
+	main.camera.yaw = lerp_angle(main.camera.yaw, aim + PI + side, 0.05)
+	main.camera._idle = 0.0
+	var off := angle_difference(main.camera.yaw + PI, aim)
+	w.puppet = Vector4(-sin(off), cos(off), run, 0.0) if go.length() > near_ else Vector4.ZERO
+	await get_tree().process_frame
+
+
+func _behind(at: Vector3, to: Vector3, side := 0.0) -> void:
+	at.y = Land.height(at.x, at.z)
+	var turn := atan2(to.x - at.x, to.z - at.z)
+	w.start(at, turn)
+	main.shore.arrive(at)
+	main.camera.start_chase(main.mine.body.frame(), turn, -main.mine.box().position.z)
+	main.camera.yaw = turn + PI + side
+	main.camera.snap()
+
+
+## Проходит мимо пасущегося стада.
+func _reel_herd(many: int) -> void:
+	await visit(int(args.get("kind", "0")))
+	await wait(20.0)
+	var mid := Vector3.ZERO
+	var some := life.near(12, 30.0).filter(func(b: Beast) -> bool: return kind_of(b) == int(args.get("kind", "0")))
+	for b: Beast in some: mid += b.position / some.size()
+	print(">> в стаде ", some.size(), " середина ", mid)
+	var ang := float(args.get("from", "2.2"))
+	var from := mid + Vector3(sin(ang), 0, cos(ang)) * 13.0
+	var past := mid + Vector3(sin(ang + 1.1), 0, cos(ang + 1.1)) * 4.0
+	_behind(from, past, 0.25)
+	for i in 30: await _steer(past, 0.0, 1.5, 0.25)
+	for i in many:
+		await _steer(past, 0.0, 1.5, 0.25 + 0.004 * i)
+		await _snap("herd", i)
+
+
+## Срывает ягоды и угощает того, кто не убежал.
+func _reel_feed(many: int) -> void:
+	await visit(0)
+	await eat()
+	var b := nearest(func(o: Beast) -> bool: return kind_of(o) == 0 and not cub(o) and life.act_of(o) in [Life.STAND, Life.WALK, Life.GRAZE, Life.ALERT, Life.CURIOUS])
+	if b == null: return
+	_behind(b.position + Vector3(3.6, 0, 1.2), b.position, 0.5)
+	var gave := -1
+	var i := 0
+	while i < many * 4 and (gave < 0 or i < gave + many / 2):
+		await _steer(b.position, 0.0, 1.7, 0.75)
+		if gave < 0 and life.can_give() and life.before == b:
+			gave = i
+			key(KEY_E)
+		await _snap("feed", i)
+		i += 1
+	print(">> угостил на кадре ", gave)
+
+
+## Ждёт, пока хищники сорвутся на добычу, и ведёт камеру за погоней.
+func _reel_hunt(many: int) -> void:
+	main.mine.visible = false
+	var hunter := int(args.get("kind", "4"))
+	await visit(hunter)
+	var cam: Camera3D = main.camera
+	cam.set_process(false)
+	var chase_ := func() -> Array:
+		for h: Beast in life.beasts.values():
+			if kind_of(h) != hunter or life._tracks[life.id_of(h)].vel.length() < 3.0: continue
+			for p: Beast in life.beasts.values():
+				if kind_of(p) not in [4, 5] and life.act_of(p) == Life.FLEE and p.position.distance_to(h.position) < 14.0: return [h, p]
+		return []
+	var pair := []
+	var t := 0.0
+	while t < float(args.get("patience", "600")) and pair.is_empty():
+		# держимся поодаль от стаи, чтобы её не спугнуть
+		var h := nearest(func(o: Beast) -> bool: return kind_of(o) == hunter and not cub(o))
+		if h and (h.position.distance_to(w.position) > 70.0 or h.position.distance_to(w.position) < 30.0): stand(h.position, 45.0)
+		for i in 5:
+			await get_tree().process_frame
+			t += get_process_delta_time()
+		pair = chase_.call()
+	print(">> охота через ", t, " с: ", pair)
+	if pair.is_empty(): return
+	var mid: Vector3 = pair[0].position.lerp(pair[1].position, 0.6)
+	var ran: Vector3 = (pair[1].position - pair[0].position).normalized()
+	var eye := mid + ran.cross(Vector3.UP) * 7.0 + ran * 5.0
+	main.shore.arrive(mid)
+	cam.fov = 45
+	cam.attributes.dof_blur_far_enabled = false
+	for i in many * 2:
+		var goal := mid
+		if is_instance_valid(pair[0]) and is_instance_valid(pair[1]): goal = pair[0].position.lerp(pair[1].position, 0.6)
+		mid = mid.lerp(goal, 0.16)
+		var off := eye - mid
+		off.y = 0.0
+		eye = eye.lerp(mid + off.normalized() * clampf(off.length(), 5.5, 9.0), 0.10)
+		eye.y = lerpf(eye.y, maxf(Land.height(eye.x, eye.z), Land.water()) + 1.7, 1.0 if i == 0 else 0.15)
+		cam.look_at_from_position(eye, mid + Vector3.UP * 0.5)
+		await get_tree().process_frame
+		await _snap("hunt", i)
+	cam.set_process(true)
+	main.mine.visible = true
+
+
+## Друзья бегут следом по берегу.
+func _reel_friend(many: int) -> void:
+	var home: Vector3 = main.mine.home
+	_behind(home, Vector3(4, 0, 6))
+	await wait(1.0)
+	for k: String in args.get("pals", "0,3").split(","):
+		life._ask({plea = "old", kind = int(k)})
+		await wait(1.0)
+	await until(func() -> bool: return life.near(20, 20.0).filter(func(b: Beast) -> bool: return life.is_friend(b)).all(func(b: Beast) -> bool: return b.is_ready()), 20.0)
+	life.summon()
+	var s: PackedFloat64Array = args.get("way", "4,6,8,52").split_floats(",")
+	var from := Vector3(s[0], 0, s[1])
+	var to := Vector3(s[2], 0, s[3])
+	for i in 200:
+		if w.position.distance_to(from) < 2.0: break
+		await _steer(from, 0.0)
+	for i in 40: await _steer(to, 0.0, 1.5, 0.6)
+	for i in many * 2:
+		await _steer(to, 0.0 if i < many else 1.0, 1.5, 0.9 - 0.5 * smoothstep(0.0, many * 1.5, i))
+		await _snap("friend", i)
