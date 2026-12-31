@@ -48,6 +48,8 @@ func _ready() -> void:
 	elif args.fauna == "host" or "127." in args.fauna or "192." in args.fauna:
 		Engine.max_fps = 60
 		await _pair()
+	elif "scenes" in args:
+		await _scenes()
 	else:
 		await _film()
 	print("ИТОГ: ", "всё верно" if bad == 0 else "ошибок %d" % bad)
@@ -320,6 +322,7 @@ func _pair() -> void:
 	expect(await until(func() -> bool: return life.tally.get("cry", 0) + life.tally.get("swing", 0) + life.tally.get("sign", 0) > 0, 8.0), "гость: случаи доходят: %s" % str(life.tally))
 	await eat()
 	await give()
+	await visit(2)
 	await fight()
 	await _compare(file)
 	print(">> случаев у гостя: ", life.tally)
@@ -400,3 +403,63 @@ func _film() -> void:
 			get_viewport().get_texture().get_image().save_jpg("%s/%04d.jpg" % [args.fauna, shot], 0.9)
 			print("кадр ", shot)
 			shot += 1
+
+
+## Сцены со стороны: свой зверь в кадре не участвует. Мир между кадрами живёт без картинки, поэтому снимается быстро.
+##   tools/robot.sh fauna=папка scenes=0,6,5 [hour=9] [far=5] [high=1.1] [warm=20] [clip=48] [act=9]
+## `scenes`: виды зверей, `warm`: сколько секунд пожить до съёмки, `clip`: сколько кадров подряд, `act`: ждать такого занятия.
+func _scenes() -> void:
+	DirAccess.make_dir_recursive_absolute(args.fauna)
+	RenderingServer.render_loop_enabled = false
+	main.weather.set_now(float(args.get("hour", "9.5")), 0)
+	main.go(true)
+	w.puppet = Vector4.ZERO
+	main.hud.visible = false
+	main.mine.visible = "me" in args
+	var cam: Camera3D = main.camera
+	cam.set_process(false)
+	var n := 0
+	for k: String in args.scenes.split(","):
+		var kind := int(k)
+		var nests := Fauna.nests().filter(func(d: Dictionary) -> bool: return d.kind == kind)
+		if nests.is_empty(): continue
+		var nest: Dictionary = nests[int(args.get("nest", "0")) % nests.size()]
+		stand(nest.at, float(args.get("off", "24")))
+		await wait(float(args.get("warm", "15")))
+		var want := int(args.get("act", "-1"))
+		var b: Beast = null
+		var pick := func(o: Beast) -> bool: return kind_of(o) == kind and (not cub(o) or "cub" in args) and (want < 0 or life.act_of(o) == want)
+		await until(func() -> bool: return nearest(pick) != null, float(args.get("patience", "90")))
+		b = nearest(pick)
+		if b == null:
+			print(">> не дождался вида ", kind)
+			continue
+		# туда, откуда видно и соседей
+		var mid := b.position
+		var many := 1.0
+		for o in life.near(40, 80.0):
+			if o != b and o.position.distance_to(b.position) < 9.0:
+				mid += o.position
+				many += 1.0
+		mid /= many
+		var size: float = b.body.frame().z
+		var side := float(args.get("side", "0.9"))
+		var frames := int(args.get("clip", "1"))
+		var face_ := b.rotation.y
+		for i in frames:
+			var goal: Vector3 = b.position.lerp(mid, 0.35) if is_instance_valid(b) else mid
+			mid = mid.lerp(goal, 0.05)
+			var a := face_ + side + i * float(args.get("orbit", "0.004"))
+			var at := goal + Vector3(sin(a), 0, cos(a)) * float(args.get("far", "4.5")) * maxf(size, 0.6)
+			at.y = maxf(Land.height(at.x, at.z), Land.water()) + float(args.get("high", "0.8")) * maxf(size, 0.6)
+			cam.fov = 42
+			cam.look_at_from_position(at, goal + Vector3.UP * size * 0.6)
+			main.shore.arrive(at)
+			if i == 0:
+				for z in 12: await get_tree().process_frame
+			RenderingServer.render_loop_enabled = true
+			for z in (3 if i == 0 else 1): await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_jpg("%s/%s%04d.jpg" % [args.fauna, "v%d_" % kind if frames == 1 else "", n], 0.93)
+			RenderingServer.render_loop_enabled = false
+			print("кадр ", n, " вид ", kind, " занят ", life.act_of(b) if is_instance_valid(b) else -1, " рядом ", many)
+			n += 1
