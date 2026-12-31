@@ -133,7 +133,13 @@ impl Land {
         arrays(&l.pos, &l.normal, Some(l.uv.iter().map(|u| Vector2::new(u[0], u[1])).collect()), &l.index)
     }
 
-    /// Твёрдые приметы долины: [имя, вид вблизи, вид издалека, на что встают лапы, выпуклые глыбы, капсулы по 7 чисел].
+    /// Начать готовить приметы в своих потоках, чтобы потом не ждать.
+    #[func]
+    fn begin_marks() {
+        landmarks::begin();
+    }
+
+    /// Твёрдые приметы долины: [имя, вид вблизи, вид издалека, на что встают лапы, выпуклые глыбы, капсулы по 7 чисел, сетка для тени].
     #[func]
     fn marks() -> VarArray {
         let cloud = |v: &Vec<Vec3>| v.iter().map(|p| Vector3::new(p.x, p.y, p.z)).collect::<PackedVector3Array>().to_variant();
@@ -142,7 +148,7 @@ impl Land {
             .map(|m| {
                 let lumps: VarArray = m.lumps.iter().map(cloud).collect();
                 let pills: PackedFloat32Array = m.pills.iter().flat_map(|(a, b, r)| [a.x, a.y, a.z, b.x, b.y, b.z, *r]).collect();
-                varray![m.name, &form(&m.near), &form(&m.far), &form(&m.floor), &lumps, &pills].to_variant()
+                varray![m.name, &form(&m.near), &form(&m.far), &form(&m.floor), &lumps, &pills, &form(&m.shade)].to_variant()
             })
             .collect()
     }

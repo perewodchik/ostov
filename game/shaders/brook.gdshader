@@ -24,7 +24,7 @@ void fragment() {
 	float edge = smoothstep(0.10, 0.02, deep);
 	float foam = (1.0 - smoothstep(0.0, 0.10 + 0.25 * fast, web)) * clamp(edge * 0.5 + fast * 0.9 - 0.15, 0.0, 1.0) * smoothstep(0.35, 0.65, a.z + 0.25 * fast);
 	ALBEDO = mix(mix(vec3(0.10, 0.12, 0.08), vec3(0.020, 0.050, 0.048), smoothstep(0.05, 0.5, deep)), vec3(0.78, 0.82, 0.82), foam);
-	ALPHA = smoothstep(0.0, 0.04, deep) * max(mix(0.42, 0.86, smoothstep(0.0, 0.45, deep)), foam);
+	ALPHA = smoothstep(0.0, 0.04, deep) * smoothstep(0.0, 1.6, UV.y) * max(mix(0.42, 0.86, smoothstep(0.0, 0.45, deep)), foam);
 	NORMAL = normalize((VIEW_MATRIX * vec4(-tilt.x, 1.0, -tilt.y, 0.0)).xyz);
 	ROUGHNESS = mix(0.06, 0.7, foam);
 	SPECULAR = 0.55;

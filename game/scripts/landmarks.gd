@@ -43,7 +43,7 @@ func _show(mesh: Mesh, material: Material, shade := false) -> MeshInstance3D:
 
 
 func _solids() -> void:
-	var rock := {stone = Color(0.115, 0.112, 0.110), pale = Color(0.25, 0.235, 0.215)}
+	var rock := {rust = Color(0.27, 0.18, 0.12), stone = Color(0.115, 0.112, 0.110), pale = Color(0.25, 0.235, 0.215)}
 	var paints := {
 		"кости": _paint("bone"),
 		"арка": _paint("crag", rock.merged({birds = 0.6})),
@@ -55,7 +55,7 @@ func _solids() -> void:
 		var near := _show(Valley._mesh(s[1]), m)
 		var plain := Valley._mesh(s[2])
 		var far := _show(plain, m)
-		var shade := _show(plain, m)
+		var shade := _show(Valley._mesh(s[6]), m)
 		shade.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 		var box := near.get_aabb().merge(far.get_aabb()).grow(0.2)
 		for n: MeshInstance3D in [near, far, shade]: n.custom_aabb = box

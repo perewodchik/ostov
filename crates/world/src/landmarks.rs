@@ -35,9 +35,14 @@ pub fn taken(p: Vec2) -> bool {
         || (p.x > 156.0 && p.x < 207.0 && map::along(p, &map::STREAM).0 < 2.6)
 }
 
+/// Тут лежит череп: трава сквозь кость не растёт.
+fn skull_lies(p: Vec2) -> bool {
+    p.distance_squared(BONES + FACE * 10.5) < 1.9
+}
+
 /// Под водой ручья или горячей лужи: тут не растёт совсем ничего.
 pub fn wet(p: Vec2) -> bool {
-    p.x > 166.0 && p.x < 235.0 && p.y > 24.0 && p.y < 82.0
+    skull_lies(p) || p.x > 166.0 && p.x < 235.0 && p.y > 24.0 && p.y < 82.0
         && (map::along(p, &map::STREAM).0 < 1.7 || POOLS.iter().any(|q| p.distance_squared(Vec2::new(q.0, q.1)) < (q.2 + 0.6).powi(2)) || p.distance_squared(GEYSER) < 5.0)
 }
 
@@ -85,6 +90,8 @@ pub struct Mark {
     pub name: &'static str,
     pub near: Form,
     pub far: Form,
+    /// От неё только тень: чуть меньше самой скалы, иначе грубая сетка вылезает и пачкает подробную чёрными пятнами.
+    pub shade: Form,
     /// На это встают лапы и садятся летуны.
     pub floor: Form,
     pub lumps: Vec<Vec<Vec3>>,
@@ -343,7 +350,7 @@ fn skull(p: Vec3) -> f32 {
     // бугры вдоль носа
     d = blend(d, egg(m, v(0.13, 0.86, 1.05), v(0.10, 0.10, 0.22)), 0.10);
     // глазница, окно за ней, окно перед ней, ноздря
-    d = carve(d, -egg(m, v(0.60, 0.80, -0.40), v(0.34, 0.235, 0.27)), 0.05);
+    d = carve(d, -egg(m, v(0.58, 0.80, -0.40), v(0.36, 0.26, 0.31)), 0.05);
     d = carve(d, -egg(m, v(0.66, 0.68, -1.06), v(0.34, 0.24, 0.21)), 0.05);
     d = carve(d, -egg(m, v(0.44, 0.60, 0.28), v(0.17, 0.12, 0.25)), 0.04);
     d = carve(d, -egg(m, v(0.17, 0.66, 1.52), v(0.115, 0.085, 0.17)), 0.04);
@@ -560,7 +567,7 @@ pub fn bones() -> Mark {
     let k = 1.32;
     let p = place(Vec3::new(0.2, 0.0, 10.6));
     let ground = (0..8).map(|a| sand(Vec2::new(p.x, p.z) + Vec2::from_angle(a as f32 * 0.785) * 1.1)).sum::<f32>() / 8.0;
-    let head = Quat::from_rotation_y(-0.42) * turn * Quat::from_euler(glam::EulerRot::XYZ, 0.10, 0.0, 0.20);
+    let head = Quat::from_rotation_y(-0.42) * turn * Quat::from_euler(glam::EulerRot::XYZ, 0.07, 0.0, -0.13);
     let at = Vec3::new(p.x, ground - 0.30, p.z);
     let along = |_: Vec3, _: Vec3, open: f32| [0.5, 0.5, 1.0, open];
     let (lo, hi) = (Vec3::new(-0.95, -0.1, -2.35) * k, Vec3::new(0.95, 1.65, 1.95) * k);
@@ -581,7 +588,15 @@ pub fn bones() -> Mark {
     m.near = m.near.feet();
     m.far = m.far.feet();
     m.floor = m.floor.feet();
-    m
+    m.shaded(0.035)
+}
+
+impl Mark {
+    fn shaded(mut self, much: f32) -> Mark {
+        self.shade = self.far.clone();
+        self.shade.pos.iter_mut().zip(&self.far.normal).for_each(|(p, n)| *p -= *n * much);
+        self
+    }
 }
 
 /// Крайние точки облака в сорока направлениях: по ним движок строит выпуклую глыбу.
@@ -637,7 +652,7 @@ pub fn arch() -> Mark {
         d += post * (1.25 * (id - 0.70) + 0.30 * smooth(0.12, 0.0, edge));
         // над ними камень рваный: угловатые глыбы пластами
         let (crack, own) = cells(Vec2::new((p.x + p.z * 0.6) * 0.55, p.y * 0.85 + p.x * 0.05), 26);
-        d + (1.0 - post) * (0.95 * (own - 0.55) + 0.28 * smooth(0.12, 0.0, crack)) + 0.22 * fbm(p * 1.3, 27)
+        d + (1.0 - post) * (0.75 * (own - 0.55) + 0.28 * smooth(0.12, 0.0, crack)) + 0.22 * fbm(p * 1.3, 27)
     };
     let (lo, hi) = (Vec3::new(-16.0, -4.5, -7.5), Vec3::new(16.0, 17.0, 7.5));
     let tint = |p: Vec3, n: Vec3, open: f32| [open, cells(Vec2::new(p.x, p.z) * 0.70, 24).1, smooth(0.5, 0.9, n.y), 0.0];
@@ -662,7 +677,7 @@ pub fn arch() -> Mark {
         }).collect();
         (part.len() > 8).then(|| hull(&part))
     }).collect();
-    Mark { name: "арка", floor: far.clone(), near, far, lumps, ..Default::default() }
+    Mark { name: "арка", floor: far.clone(), near, far, lumps, ..Default::default() }.shaded(0.38)
 }
 
 /// Одна игла: слои разной твёрдости, поэтому край то выступает полкой, то подрезан.
@@ -760,7 +775,7 @@ pub fn needles() -> Mark {
         m.far.join(far);
         m.lumps.extend(lumps);
     }
-    m
+    m.shaded(0.32)
 }
 
 /// Докуда поднимаются столбы лестницы: со стороны тропы ступенями вверх, к морю вниз, под самую воду.
@@ -776,19 +791,19 @@ fn stair(p: Vec2) -> f32 {
 /// Шестигранные столбы вплотную друг к другу: середины сдвинуты с сетки, а границы проведены поровну между соседями.
 pub fn steps() -> Mark {
     let mut m = Mark { name: "столбы", ..Default::default() };
-    const S: f32 = 1.22;
+    const S: f32 = 1.0;
     let seat = |i: i32, j: i32| {
         let r = |k: i32| hash(i, j, k, 52);
         STEPS + Vec2::new(i as f32 + 0.5 * (j & 1) as f32 + 0.30 * (r(1) - 0.5), j as f32 * 0.866 + 0.30 * (r(2) - 0.5)) * S
     };
-    for j in -12..=12 {
-        for i in -11..=11 {
+    for j in -14..=14 {
+        for i in -13..=13 {
             let c = seat(i, j);
             let ground = land::height(c);
             let r = |k: i32| hash(i, j, k, 53);
             // край рваный, но без одиноких столбов
             let edge = 9.6 + 2.2 * (noise(Vec3::new(c.x * 0.4, 0.0, c.y * 0.4), 54) - 0.5) * 2.0;
-            let top = stair(c) + 0.42 * (r(3) - 0.5);
+            let top = stair(c) + 0.75 * (r(3) - 0.5);
             if c.distance(STEPS) > edge || top < ground.max(land::WATER) + 0.12 {
                 continue;
             }
@@ -817,14 +832,14 @@ pub fn steps() -> Mark {
                 // поперечные трещины: столб сложен из барабанов, каждый чуть сдвинут
                 let mut marks = vec![low];
                 if close {
-                    let mut y = top - 0.35 - 0.5 * r(9);
-                    while y > low + 0.3 { marks.insert(1, y); y -= 0.55 + 0.6 * hash(i, j, (y * 10.0) as i32, 55); }
+                    let mut y = top - 0.7 - 0.9 * r(9);
+                    while y > low + 0.3 { marks.insert(1, y); y -= 1.0 + 1.1 * hash(i, j, (y * 10.0) as i32, 55); }
                 }
                 marks.push(top);
                 let n = poly.len();
                 for (b, w) in marks.windows(2).enumerate() {
                     let last = b + 2 == marks.len();
-                    let slip = Vec2::new(hash(i, j, b as i32, 56) - 0.5, hash(i, j, b as i32, 57) - 0.5) * 0.045;
+                    let slip = Vec2::new(hash(i, j, b as i32, 56) - 0.5, hash(i, j, b as i32, 57) - 0.5) * 0.03;
                     let bevel = if close { 0.045 } else { 0.0 };
                     for k in 0..n {
                         let (a, e) = (poly[k], poly[(k + 1) % n]);
@@ -841,7 +856,7 @@ pub fn steps() -> Mark {
                         };
                         let y = |q: Vec2| if last { lid(q) } else { w[1] };
                         let v = |q: Vec2, y: f32, k: f32| { let q = c + slip + q * k; Vec3::new(q.x, y, q.y) };
-                        quad([v(a, w[0], 1.0), v(e, w[0], 1.0), v(a, y(a) - bevel, 1.0), v(e, y(e) - bevel, 1.0)], nn, [0.35, 1.0]);
+                        quad([v(a, w[0], 1.0), v(e, w[0], 1.0), v(a, y(a) - bevel, 1.0), v(e, y(e) - bevel, 1.0)], nn, [0.50, 1.0]);
                         if close {
                             quad([v(a, y(a) - bevel, 1.0), v(e, y(e) - bevel, 1.0), v(a, y(a), 0.93), v(e, y(e), 0.93)], (nn + Vec3::Y).normalize(), [1.0, 1.0]);
                         }
@@ -861,7 +876,7 @@ pub fn steps() -> Mark {
     m.near = std::mem::take(&mut m.near).feet();
     m.far = std::mem::take(&mut m.far).feet();
     m.floor = m.far.clone();
-    m
+    m.shaded(0.015)
 }
 
 /// Полотно воды: каждая струя падает сама, ударяется об уступ и прыгает дальше. uv: поперёк полотна и секунды от края.
@@ -958,12 +973,20 @@ pub fn brook() -> Form {
     let mut f = Form::default();
     let mut far = 0.0;
     const W: usize = 8;
+    let edge = |i: usize, s: f32| {
+        let d = (mids[(i + 1).min(n - 1)] - mids[i.saturating_sub(1)]).normalize().perp() * s;
+        (1..=14).map(|k| k as f32 * 0.22).find(|r| land::height(mids[i] + d * *r) > level[i] + 0.03)
+    };
+    // ложбина начинается не сразу: пока вода не держится в берегах, ручья ещё нет
+    let from = (0..n / 2).rev().find(|i| edge(*i, -1.0).is_none() || edge(*i, 1.0).is_none()).map_or(0, |i| i + 1);
+    let n = n - from;
+    let (mids, level) = (&mids[from..], &level[from..]);
+    let edge = |i: usize, s: f32| edge(i + from, s);
     for i in 0..n {
         let d = (mids[(i + 1).min(n - 1)] - mids[i.saturating_sub(1)]).normalize();
         let side = d.perp();
         if i > 0 { far += mids[i].distance(mids[i - 1]) }
-        let edge = |s: f32| (1..=14).map(|k| k as f32 * 0.22).find(|r| land::height(mids[i] + side * s * *r) > level[i] + 0.03).unwrap_or(1.6) + 0.12;
-        let (a, b) = (edge(-1.0), edge(1.0));
+        let (a, b) = (edge(i, -1.0).unwrap_or(1.6) + 0.12, edge(i, 1.0).unwrap_or(1.6) + 0.12);
         for k in 0..=W {
             let t = k as f32 / W as f32;
             let p = mids[i] + side * (-a + (a + b) * t);
@@ -1063,10 +1086,21 @@ pub fn pool(i: usize) -> (Form, Form, Vec3) {
     (rim, water, Vec3::new(x, level, z))
 }
 
-/// Всё твёрдое разом, каждое в своём потоке.
+type Work = std::thread::JoinHandle<Mark>;
+static BEGUN: std::sync::Mutex<Vec<Work>> = std::sync::Mutex::new(vec![]);
+
+/// Начать строить заранее, каждую примету в своём потоке: пока игра расставляет камни и землю, они поспеют.
+pub fn begin() {
+    let mut all = BEGUN.lock().unwrap();
+    if all.is_empty() {
+        all.extend([bones as fn() -> Mark, arch, needles, steps].map(|f| std::thread::spawn(f)));
+    }
+}
+
+/// Всё твёрдое разом.
 pub fn marks() -> Vec<Mark> {
-    land::height(Vec2::ZERO);
-    std::thread::scope(|s| [bones as fn() -> Mark, arch, needles, steps].map(|f| s.spawn(f)).map(|h| h.join().unwrap()).into())
+    begin();
+    std::mem::take(&mut *BEGUN.lock().unwrap()).into_iter().map(|h| h.join().unwrap()).collect()
 }
 
 #[cfg(test)]

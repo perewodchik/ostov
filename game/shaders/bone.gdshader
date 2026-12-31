@@ -44,7 +44,7 @@ void fragment() {
 	c = mix(c, c * vec3(1.0, 0.90, 0.74), smoothstep(0.35, 0.75, vnoise(q * 2.3 + 3.0)) * 0.75);
 	// снизу и в щелях кость не выгорает
 	c = mix(c, stain, (1.0 - smoothstep(-0.7, 0.35, n.y + 0.5 * (a.w - 0.5))) * 0.42);
-	c = mix(c, stain * 0.55, (1.0 - smoothstep(0.10, 0.75, open)) * 0.72);
+	c = mix(c, stain * 0.55, (1.0 - smoothstep(0.10, 0.80, open)) * 0.86);
 	c = mix(c, stain * 0.42, max(split * 0.85, hair));
 	c = mix(c, stain * 0.50, pores * 0.8);
 	// у песка бурая полоса: досюда её то заносит, то открывает

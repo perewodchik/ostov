@@ -24,6 +24,7 @@ static func place(slot: int) -> Vector3:
 
 
 func _ready() -> void:
+	Land.begin_marks()
 	_light()
 	_water()
 	_stones()
