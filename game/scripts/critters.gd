@@ -94,6 +94,12 @@ func tick(dt: float) -> void:
 	for e in life.said(): _tell(int(e.w), Vector3(e.x, e.y, e.z), fposmod(e.w, 1.0))
 
 
+## На простой картинке тени только у птиц покрупнее.
+func grade(level: int) -> void:
+	for i in [FINCH, CRAB, FROG]:
+		nodes[i].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if level > 0 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
 ## Можно ли там сесть: луч сверху знает и камни, и стволы, и всё твёрдое, что поставят в долине потом.
 func _look_down(asks: PackedVector4Array) -> void:
 	var space := get_world_3d().direct_space_state

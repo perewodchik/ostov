@@ -4,7 +4,9 @@ extends Node3D
 # над кем пролетел. Нажал ещё раз, выпустил. Сел с рыбой, съел её. Пойманный сосед вырывается пробелом.
 # Рыба у каждого игрока своя, а что у кого в лапах, говорит сеть.
 
+## Сколько рыбы и где она водится: лагуна, река, озеро под водопадом, мангры.
 const FISH := 16
+const WATERS := [[Rect2(-45, -45, 75, 75), FISH], [Rect2(40, 24, 84, 72), 7], [Rect2(138, 16, 20, 20), 3], [Rect2(-10, 84, 52, 44), 5]]
 enum { NONE, CATCH, PLAYER, FREE = 6 }
 
 var main: Node3D
@@ -271,11 +273,17 @@ func _carry(n: MeshInstance3D, by: CreatureView) -> void:
 func _fill() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 21
+	for w: Array in WATERS: _settle(rng, w[0], w[1])
+
+
+func _settle(rng: RandomNumberGenerator, where: Rect2, many: int) -> void:
+	var full := _fish.size() + many
 	for tries in 900:
-		if _fish.size() >= FISH:
+		if _fish.size() >= full:
 			break
-		var at := Vector2(rng.randf_range(-45.0, 30.0), rng.randf_range(-45.0, 30.0))
-		var round_ := rng.randf_range(1.6, 3.4)
+		var at := Vector2(rng.randf_range(where.position.x, where.end.x), rng.randf_range(where.position.y, where.end.y))
+		# в реке тесно: круги меньше
+		var round_ := rng.randf_range(1.6, 3.4) if many == FISH else rng.randf_range(0.8, 1.6)
 		var ok := true
 		for k in 8:
 			var p := at + Vector2.from_angle(TAU * k / 8.0) * round_

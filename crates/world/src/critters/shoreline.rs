@@ -356,6 +356,7 @@ impl Shoreline {
 
     pub fn census(&self) -> Vec<(Kind, Vec3, bool)> {
         let mut out: Vec<_> = self.crabs.iter().map(|c| (Kind::Crab, stand(c.at), c.out > 0.2)).collect();
+        out.extend(self.crabs.iter().map(|c| (Kind::Burrow, c.home, true)));
         out.extend(self.frogs.iter().filter(|f| f.left > 0.0).map(|f| (Kind::Frog, f.at, f.leap < 0.0)));
         out.extend(self.shoals.iter().filter(|q| q.live).flat_map(|q| q.all.iter().map(|f| (Kind::Fry, f.at, false))));
         out

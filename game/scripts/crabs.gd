@@ -10,7 +10,7 @@ static func crab() -> ArrayMesh:
 	var m := Maker.new()
 	var own := func(_p: Vector3, _w: float) -> Color: return Color(0, 0, 0, SHELL)
 	# панцирь шире, чем длинный, спереди срезан, сверху выпуклый
-	m.sheet(12, 18, func(u: float, v: float) -> Array:
+	m.sheet(10, 16, func(u: float, v: float) -> Array:
 		var a := TAU * v
 		var h := PI * (u - 0.5)
 		var d := Vector3(cos(a) * cos(h), sin(h), sin(a) * cos(h))
@@ -54,19 +54,19 @@ static func burrow() -> ArrayMesh:
 	var ridge := func(r: float, a: float) -> float:
 		# валик выше с той стороны, куда краб выбрасывает песок
 		return 0.021 * exp(-pow((r - 0.082) / 0.030, 2.0)) * (1.0 + 0.55 * cos(a - 0.8)) * (0.8 + 0.3 * sin(a * 5.0 + 1.0) + 0.15 * sin(a * 13.0)) - 0.010 * smoothstep(0.105, 0.17, r)
-	m.sheet(9, 22, func(u: float, v: float) -> Array:
+	m.sheet(8, 18, func(u: float, v: float) -> Array:
 		var a := TAU * v
 		var r := lerpf(0.0, 0.17, pow(u, 0.8))
 		# дно у дыры настоящее, но землю сквозь неё не прорезать: поэтому она плоская и чёрная
 		var y: float = ridge.call(r, a) + 0.003
 		var e: float = (ridge.call(r + 0.004, a) - ridge.call(r - 0.004, a)) / 0.008
 		return [Vector3(sin(a) * r, y, cos(a) * r), Vector3(-sin(a) * e, 1.0, -cos(a) * e).normalized(), Vector2(r, 0), Color(0, 0, 0, HOLE)])
-	for i in 58:
+	for i in 46:
 		var a := 0.8 + rng.randfn(0.0, 0.85)
 		var r := 0.12 + 0.34 * pow(rng.randf(), 1.25)
 		var s := rng.randf_range(0.0055, 0.0125)
 		var p := Vector3(sin(a) * r, s * 0.45, cos(a) * r)
-		m.sheet(3, 5, func(u: float, v: float) -> Array:
+		m.sheet(2, 5, func(u: float, v: float) -> Array:
 			var h := PI * (u * 0.62 - 0.12)
 			var d := Vector3(cos(TAU * v) * cos(h), sin(h), sin(TAU * v) * cos(h))
 			return [p + d * s * Vector3(1, 0.86, 1), d, Vector2(1, rng.seed), Color(0, 0, 0, PILE)])

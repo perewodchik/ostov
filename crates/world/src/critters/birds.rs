@@ -439,7 +439,7 @@ impl Birds {
         let lean = (-a.dot(side) / 7.0).clamp(-1.05, 1.05) * (level / spec.cruise).min(1.0);
         b.roll += (lean - b.roll) * ease(4.0, dt);
         let flare = if landing { (1.0 - b.aim.distance(b.at) / 4.5).clamp(0.0, 1.0) } else { 0.0 };
-        let nose = (b.v.y / speed).clamp(-1.0, 1.0).asin() * 0.55 * (level / 4.0).min(1.0) + flare * 0.75 + if speed < 4.5 && !landing { 0.35 } else { 0.0 };
+        let nose = (b.v.y / speed).clamp(-1.0, 1.0).asin() * 0.55 * (level / 4.0).min(1.0) + flare * 0.75 + if speed < 4.5 && !landing { 0.20 } else { 0.0 };
         b.pitch += (nose - b.pitch) * ease(5.0, dt);
         // машет, когда поднимается, тормозит или разгоняется, иначе парит и лишь изредка подмахивает
         b.rest -= dt;
@@ -451,7 +451,7 @@ impl Birds {
         if b.phase > 4000.0 * TAU { b.phase -= 4000.0 * TAU }
         let shut = if spec.kind == Kind::Finch && beat == 0.0 { 0.7 } else { 0.0 };
         b.fold += (shut - b.fold) * ease(12.0, dt);
-        let legs = if landing && b.aim.distance(b.at) < 5.0 || b.left > 0.6 { 0.12 } else { 1.0 };
+        let legs = if landing && b.aim.distance(b.at) < 5.0 || b.left > 0.9 { 0.12 } else { 1.0 };
         b.tuck += (legs - b.tuck) * ease(4.5, dt);
         b.go *= 1.0 - ease(8.0, dt);
         b.sit = 0.0;

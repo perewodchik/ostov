@@ -82,7 +82,9 @@ void vertex() {
 			q = vec2(knee, hip.y) + tilt(q - vec2(knee, hip.y), bend * (1.0 - p.w));
 			n = tilt(n, bend * (1.0 - p.w));
 		}
-		float a = mix(-swing, 1.50, p.w);
+		// тело клонится, а ноги на земле стоят прямо
+		vec3 nose = MODEL_MATRIX[2].xyz;
+		float a = mix(-swing + asin(clamp(nose.y / max(length(nose), 1e-4), -1.0, 1.0)), 1.50, p.w);
 		q = hip + tilt(q - hip, a);
 		VERTEX.yz = q;
 		NORMAL.yz = tilt(n, a);

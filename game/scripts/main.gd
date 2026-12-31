@@ -72,6 +72,7 @@ func _ready() -> void:
 	meter.still = not OS.get_cmdline_user_args().is_empty()
 	meter.picked.connect(func(level: int) -> void:
 		shore.grade(level)
+		critters.grade(level)
 		hud.quality(meter.title()))
 	hud.quality_wanted.connect(meter.next)
 	add_child(meter)

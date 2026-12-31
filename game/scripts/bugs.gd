@@ -62,7 +62,7 @@ static func fry() -> ArrayMesh:
 
 static func spark() -> Mesh:
 	var q := QuadMesh.new()
-	q.size = Vector2(0.16, 0.16)
+	q.size = Vector2(0.26, 0.26)
 	var m := ShaderMaterial.new()
 	m.shader = load("res://shaders/spark.gdshader")
 	m.render_priority = 3 # после воды, как брызги

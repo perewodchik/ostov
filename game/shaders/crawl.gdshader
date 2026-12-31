@@ -54,7 +54,7 @@ void fragment() {
 		ROUGHNESS = mix(0.95, 0.6, mud);
 		SPECULAR = 0.2 * (1.0 - hole);
 	} else if (part == 5.0) {
-		ALBEDO = sand * (0.78 + 0.35 * soft(at.xz * 300.0));
+		ALBEDO = sand * (0.62 + 0.32 * soft(at.xz * 300.0));
 		ROUGHNESS = 0.95;
 		SPECULAR = 0.15;
 	} else {
