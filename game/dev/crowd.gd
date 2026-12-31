@@ -66,6 +66,11 @@ func _wait() -> float:
 
 
 func _threads() -> int:
+	var n := {}
+	for t in DirAccess.get_directories_at("/proc/self/task"):
+		var who := FileAccess.open("/proc/self/task/%s/comm" % t, FileAccess.READ).get_line()
+		n[who] = n.get(who, 0) + 1
+	print("кадр потоки: ", n)
 	return DirAccess.get_directories_at("/proc/self/task").size()
 
 

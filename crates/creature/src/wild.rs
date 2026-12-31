@@ -8,11 +8,11 @@ use crate::zoo;
 use glam::{Vec2, Vec3};
 use std::sync::OnceLock;
 
-struct Clay(Genome);
+pub(crate) struct Clay(pub(crate) Genome);
 
 impl Clay {
     /// Позвонки от головы к хвосту: вперёд, вверх, полуширина, полувысота.
-    fn new(nodes: &[[f32; 4]], chest: u8, hip: u8, tone: f32, cover: Cover, colors: usize, pattern: Pattern) -> Clay {
+    pub(crate) fn new(nodes: &[[f32; 4]], chest: u8, hip: u8, tone: f32, cover: Cover, colors: usize, pattern: Pattern) -> Clay {
         let c = zoo::PALETTES[colors];
         let nodes = nodes.iter().map(|n| Node { at: Vec2::new(n[0], n[1]), half_w: n[2], half_h: n[3], sag: 0.0 }).collect();
         let hide = Hide {
@@ -23,11 +23,11 @@ impl Clay {
     }
 
     /// Деталь с полки на своё место. `k`: во сколько раз больше обычной. Возвращает, на что сажать следующие.
-    fn put(&mut self, look: u8, on: usize, u: f32, dir: Vec3, k: f32) -> usize {
+    pub(crate) fn put(&mut self, look: u8, on: usize, u: f32, dir: Vec3, k: f32) -> usize {
         self.with(look, on, u, dir, k, |_| {})
     }
 
-    fn with(&mut self, look: u8, on: usize, u: f32, dir: Vec3, k: f32, f: impl FnOnce(&mut Piece)) -> usize {
+    pub(crate) fn with(&mut self, look: u8, on: usize, u: f32, dir: Vec3, k: f32, f: impl FnOnce(&mut Piece)) -> usize {
         let dir = dir.normalize();
         let size = self.0.natural_size(look, on as u8, u) * k;
         let mut p = Piece { on: on as u8, u, dir, size, twin: dir.x.abs() > 1e-3, ..Piece::new(look) };
@@ -37,7 +37,7 @@ impl Clay {
     }
 
     /// Поворачивает последнюю деталь вдоль `axis`.
-    fn aim(&mut self, axis: Vec3) {
+    pub(crate) fn aim(&mut self, axis: Vec3) {
         let c = Creature::new(&self.0, 0.02);
         let i = self.0.pieces.len() - 1;
         self.0.pieces[i].lean = c.lean_for(&self.0.pieces[i], c.grown[i].seat.n, axis.normalize());
@@ -49,7 +49,7 @@ impl Clay {
         }
     }
 
-    fn done(mut self) -> Genome {
+    pub(crate) fn done(mut self) -> Genome {
         self.0.fix(self.0.nodes.len() / 2);
         self.0
     }

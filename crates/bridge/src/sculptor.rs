@@ -652,11 +652,11 @@ impl Sculptor {
         c
     }
 
-    /// Ставит готового зверя: 0 пушистый, 1 чешуйчатый, 2 голенастый, 3 голый комочек, 4..8 многоног, толстокожий, бегун, прыгун, змей, 9 птеродактиль, 10 жар-птица, 11 гривастый, 12 панцирник.
+    /// Ставит готового зверя: 0 пушистый, 1 чешуйчатый, 2 голенастый, 3 голый комочек, 4..8 многоног, толстокожий, бегун, прыгун, змей, 9 птеродактиль, 10 жар-птица, 11 гривастый, 12 панцирник, 20..27 дикие виды из `species`, 40..47 их детёныши.
     #[func]
     fn preset(&mut self, i: i64) -> bool {
         self.studio.release();
-        let c = self.studio.change(|_| match i { 3 => zoo::blob(), 4..=8 => creature::wild::more()[i as usize - 4].clone(), 9 => creature::wild::flyer().clone(), 10..=12 => creature::wild::dressed()[i as usize - 10].clone(), _ => zoo::all()[i.rem_euclid(3) as usize].clone() });
+        let c = self.studio.change(|_| match i { 3 => zoo::blob(), 4..=8 => creature::wild::more()[i as usize - 4].clone(), 9 => creature::wild::flyer().clone(), 10..=12 => creature::wild::dressed()[i as usize - 10].clone(), 20..=27 => creature::species::species(i as usize - 20).clone(), 40..=47 => creature::species::cub(i as usize - 40).clone(), _ => zoo::all()[i.rem_euclid(3) as usize].clone() });
         self.swapped();
         c
     }

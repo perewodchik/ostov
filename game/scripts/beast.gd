@@ -32,8 +32,11 @@ class Breed:
 	var furry := false
 	var ready := false ## можно показывать
 	var done := false ## приехало всё, и мех тоже
+	var _begun := false
 
-	func _init(preset: int) -> void:
+	## Краски и заказ сеток. Делается, когда до тела дошла очередь: все шестнадцать разом задержали бы кадр.
+	func _begin(preset: int) -> void:
+		_begun = true
 		proto.breed(preset)
 		var h := proto.hide()
 		furry = h.cover == 2
@@ -44,7 +47,10 @@ class Breed:
 			mats["skin" if part == "pelt" else part] = m
 
 	## Забирает один готовый кусок. Правда, если зверя с этого мига можно показать.
-	func take() -> bool:
+	func take(id: int) -> bool:
+		if not _begun:
+			_begin(Beast._preset(id))
+			return false
 		var d := proto.litter()
 		if not d: return false
 		box = d.box
@@ -139,7 +145,7 @@ static func _preset(id: int) -> int:
 
 static func _order(id: int) -> void:
 	if id in _breeds: return
-	_breeds[id] = Breed.new(_preset(id))
+	_breeds[id] = Breed.new()
 	_queue.append(id)
 
 
@@ -147,7 +153,7 @@ static func _order(id: int) -> void:
 static func tend() -> void:
 	if _queue:
 		var b: Breed = _breeds[_queue[0]]
-		if b.take():
+		if b.take(_queue[0]):
 			for w in _waiting.filter(func(w: Variant) -> bool: return is_instance_valid(w) and w.breed == b): w._wake_up()
 			_waiting = _waiting.filter(func(w: Variant) -> bool: return is_instance_valid(w) and w.breed != b)
 		if b.done: _queue.pop_front()

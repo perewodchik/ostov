@@ -18,6 +18,7 @@ pub mod plan;
 pub mod plume;
 pub mod rig;
 pub mod skull;
+pub mod species;
 pub mod stick;
 pub mod studio;
 pub mod surprise;
