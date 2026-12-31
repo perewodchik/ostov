@@ -19,13 +19,15 @@ func _ready() -> void:
 func _struck(by: CreatureView, at: Vector3, power: float) -> void:
 	var who: CreatureView
 	var best := 99.0
-	for v: CreatureView in main.views.values():
+	for v: CreatureView in main.views.values() + main.life.near(6, 20.0):
 		var far := v.box().get_center().distance_to(v.to_local(at)) / maxf(v.box().size.length(), 0.1)
 		if v != by and far < best:
 			best = far
 			who = v
 	if who == null: return
 	by.anger = 1.0
+	if who in main.life.beasts.values():
+		return # что у дикого зверя на душе, говорит хозяин мира
 	who.hurt = minf(who.hurt + 0.25 + 0.35 * power, 2.0)
 	if who.hurt * heft(by, who) > 1.1:
 		who.fear = 1.0
@@ -55,6 +57,6 @@ func _process(dt: float) -> void:
 		if main.walk.carrier.is_valid() if v == main.mine else main.far[slot].pin.is_finite():
 			v.fear = 1.0
 		# рядом кто-то злой и намного больше
-		for o: CreatureView in main.views.values():
+		for o: CreatureView in main.views.values() + main.life.near(3, NEAR * 2.0):
 			if o != v and o.anger > 0.5 and o.position.distance_to(v.position) < NEAR and heft(o, v) > 1.3:
 				v.fear = maxf(v.fear, 0.7)

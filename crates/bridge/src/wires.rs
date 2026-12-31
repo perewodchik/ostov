@@ -90,6 +90,12 @@ impl Wire {
         pack(Message::Hold { who: who as u8, what: what as u8 })
     }
 
+    /// Просьба хозяину о зверях: словарь с полем `plea`, см. `crate::life::unplea`. Непонятная даёт пустые байты.
+    #[func]
+    fn plea(who: i64, p: VarDictionary) -> PackedByteArray {
+        crate::life::unplea(&p).map_or_else(PackedByteArray::new, |plea| pack(Message::Plea { who: who as u8, plea }))
+    }
+
     /// Проверенное сообщение словарём. Мусор даёт пустой словарь.
     #[func]
     fn open(bytes: PackedByteArray) -> VarDictionary {
@@ -164,6 +170,25 @@ impl Wire {
                     d.set("kind", "hold");
                     d.set("who", who as i64);
                     d.set("what", what as i64);
+                }
+                Message::Herd { shot } => {
+                    d.set("kind", "herd");
+                    d.set("ms", shot.ms as i64);
+                    d.set("seen", &crate::life::flat(&shot));
+                }
+                Message::Larder { rev, foods } => {
+                    d.set("kind", "larder");
+                    d.set("rev", rev as i64);
+                    d.set("foods", &crate::life::larder(&foods));
+                }
+                Message::Deed { deed } => {
+                    d.set("kind", "deed");
+                    d.set("deed", &crate::life::deed(&deed));
+                }
+                Message::Plea { who, plea } => {
+                    d.set("kind", "plea");
+                    d.set("who", who as i64);
+                    d.set("plea", &crate::life::plea(&plea));
                 }
                 Message::Bye { who } => {
                     d.set("kind", "bye");

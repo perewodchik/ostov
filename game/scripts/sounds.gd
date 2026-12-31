@@ -34,6 +34,7 @@ var _clock := 0.0 # своё время: в записи ролика кадр �
 var _turn := 0
 var _turn_flat := 0
 var _beasts := {} # CreatureView -> что о нём помним
+var _kin := {} # вид и детёныш ли -> общий голос
 var _quiet := {} # вид звука -> миг, раньше которого он молчит
 var _rings := {}
 var _lap := AudioStreamPlayer3D.new()
@@ -265,7 +266,14 @@ func _beast(view: CreatureView) -> Dictionary:
 		}
 		for i in CRIES:
 			b.cries.append([])
-		if ClassDB.class_exists("Voice"):
+		if view.has_meta("kin"):
+			# у диких голос один на весь вид: детёныш того же вида пищит своим
+			var kin: Vector2i = view.get_meta("kin")
+			if kin not in _kin:
+				_kin[kin] = {cries = b.cries, voice = Voice.new(), asked = false, plume = false}
+			b.kin = _kin[kin]
+			b.cries = _kin[kin].cries
+		elif ClassDB.class_exists("Voice"):
 			b.voice = ClassDB.instantiate("Voice")
 		_beasts[view] = b
 		view.stepped.connect(func(at: Vector3, _yaw: float, _r: float, kind: int, force: float, _way: Vector3) -> void: _step(view, at, kind, force))
@@ -297,6 +305,8 @@ static func wetness() -> float:
 
 func _step(view: CreatureView, at: Vector3, kind: int, force: float) -> void:
 	var b := _beast(view)
+	if "kin" in b and (not _by_ear(at, 24.0) or not _may("herd", 0.045)):
+		return # от целого стада слышен топот, а не каждая лапа
 	var on := under(at)
 	var now := _clock
 	# шесть лап разом не должны греметь вшестеро
@@ -315,6 +325,11 @@ func _step(view: CreatureView, at: Vector3, kind: int, force: float) -> void:
 		_at(_pick("weight"), at, lerpf(-34.0, -1.0, h) + lerpf(-10.0, 1.0, force) + crowd, lerpf(1.5, 0.72, h) * randf_range(0.95, 1.05), lerpf(4.0, 8.0, h))
 
 
+func _by_ear(at: Vector3, far: float) -> bool:
+	var cam := get_viewport().get_camera_3d()
+	return cam != null and cam.global_position.distance_to(at) < far
+
+
 func _take_off(view: CreatureView) -> void:
 	var b := _beast(view)
 	var at := view.global_position
@@ -328,6 +343,8 @@ func _take_off(view: CreatureView) -> void:
 
 ## Лапа вырвалась из воды: за ней тянется шлейф капель.
 func _pull_out(view: CreatureView, at: Vector3, force: float) -> void:
+	if view.has_meta("kin") and not _by_ear(at, 18.0):
+		return
 	if force < 0.12 or Land.height(at.x, at.z) > Land.water() - 0.05 or at.y > Land.water() + 0.25:
 		return
 	var h: float = _beast(view).heavy
@@ -378,7 +395,7 @@ func _drag(view: CreatureView, b: Dictionary, pace: float, air: bool, dt: float)
 
 
 func _touch_down(view: CreatureView, at: Vector3, speed: float) -> void:
-	if speed < 1.6:
+	if speed < 1.6 or view.has_meta("kin") and not _by_ear(at, 30.0):
 		return
 	var b := _beast(view)
 	var k := clampf((speed - 1.6) / 8.0, 0.0, 1.0)
@@ -563,6 +580,30 @@ func _learn(view: CreatureView, b: Dictionary, dt: float) -> void:
 		b.kept.fill(false)
 		b.plume = Voice.feathered(bytes)
 		b.voice.tune(bytes, b.kilos)
+
+
+## То же для дикого: вес известен по виду, а голос подбирается один раз на всех.
+func _learn_kin(view: CreatureView, b: Dictionary, dt: float) -> void:
+	var d: Dictionary = b.kin.voice.next()
+	if d:
+		var s := AudioStreamWAV.new()
+		s.format = AudioStreamWAV.FORMAT_16_BITS
+		s.mix_rate = 44100
+		s.data = d.pcm
+		b.cries[d.what].append(s)
+	b.plume = b.kin.plume
+	b.tune = maxf(b.tune - dt, 0.0)
+	if b.get("known", false) or b.tune > 0.0:
+		return
+	var bytes := view.body.bytes()
+	b.known = true
+	b.kilos = main.life.kilos(view)
+	b.heavy = _heavy(b.kilos)
+	b.legs = maxi(view.body.soles().size() / 7, 1)
+	if not b.kin.asked:
+		b.kin.asked = true
+		b.kin.plume = Voice.feathered(bytes)
+		b.kin.voice.tune(bytes, b.kilos)
 
 
 func _live(view: CreatureView, b: Dictionary, air: bool, pace: float, dt: float) -> void:
@@ -850,6 +891,12 @@ func _process(dt: float) -> void:
 			_live(v, b, f.air, 0.0 if f.home else f.pace, dt)
 		else:
 			_live(v, b, false, 0.0, dt)
+	if main.life.visible:
+		# ближайшие дикие: шаги приходят сигналами, здесь голос, шорох брюха и плеск
+		for v in main.life.near(6, 26.0):
+			var b := _beast(v)
+			_learn_kin(v, b, dt)
+			_live(v, b, false, main.life.pace(v), dt)
 	# рвётся из чужих лап
 	var tugs: int = walk._tugs if walk.carrier.is_valid() else 0
 	if tugs > _tugs:
@@ -878,6 +925,7 @@ func _unhandled_key_input(e: InputEvent) -> void:
 	elif e.physical_keycode == KEY_R and main.walk.on:
 		if _may("roar", 1.1):
 			call_out(ROAR)
+			main.life.roar()
 	elif e.is_command_or_control_pressed() and not main.walk.on and e.physical_keycode in [KEY_Z, KEY_Y]:
 		var back: bool = e.physical_keycode == KEY_Z and not e.shift_pressed
 		if (main.mine.body.can_undo() if back else main.mine.body.can_redo()) and _may("undo" if back else "redo", 0.03):

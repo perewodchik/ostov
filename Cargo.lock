@@ -238,6 +238,7 @@ name = "life"
 version = "0.1.0"
 dependencies = [
  "glam 0.30.10",
+ "postcard",
  "serde",
  "world",
 ]
@@ -449,6 +450,7 @@ name = "wire"
 version = "0.1.0"
 dependencies = [
  "creature",
+ "glam 0.30.10",
  "life",
  "postcard",
  "serde",
