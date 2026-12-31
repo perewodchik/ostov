@@ -68,6 +68,12 @@ impl Land {
         land::height(creature::glam::Vec2::new(x, z))
     }
 
+    /// Сколько метров до края мира: внутри плюс.
+    #[func]
+    fn edge(x: f32, z: f32) -> f32 {
+        land::edge(creature::glam::Vec2::new(x, z))
+    }
+
     /// Густота травы: 0 голый песок, 1 луг.
     #[func]
     fn grass(x: f32, z: f32) -> f32 {

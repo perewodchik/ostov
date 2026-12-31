@@ -324,10 +324,9 @@ func _soar(dt: float, w: Vector4, wing: float, f: Vector3, pace: Vector4) -> voi
 	var fwd := Vector3(sin(yaw + turn), 0, cos(yaw + turn))
 	var v := fwd * speed + _push + Vector3(0, velocity.y, 0)
 	# край мира мягко заворачивает назад
-	var r := Vector3(position.x + 1.0, 0, position.z + 4.0)
-	var out := r.normalized()
+	var out := outward(position)
 	if v.dot(out) > 0.0:
-		v -= out * v.dot(out) * smoothstep(62.0, 72.0, r.length())
+		v -= out * v.dot(out) * smoothstep(-4.0, -14.0, Land.edge(position.x, position.z))
 	hull.at = position
 	hull.yaw = yaw
 	hull.vel = v
@@ -421,6 +420,11 @@ func _knock(dt: float) -> void:
 	bumped.emit(worst.at, worst.speed, worst.what)
 
 
+## Куда отсюда край мира.
+static func outward(p: Vector3) -> Vector3:
+	return Vector3(Land.edge(p.x - 0.5, p.z) - Land.edge(p.x + 0.5, p.z), 0, Land.edge(p.x, p.z - 0.5) - Land.edge(p.x, p.z + 0.5)).normalized()
+
+
 ## В глубину и за край мира не пускает: упирается мягко и скользит вдоль.
 func _stay_ashore(v: Vector3, f: Vector3) -> Vector3:
 	var p := position
@@ -431,8 +435,7 @@ func _stay_ashore(v: Vector3, f: Vector3) -> Vector3:
 	var press := smoothstep(deep + 0.25, deep, here)
 	if flat.dot(slope) < 0.0:
 		flat -= slope * flat.dot(slope) * press
-	var r := Vector3(p.x + 1.0, 0, p.z + 4.0)
-	var out := r.normalized()
+	var out := outward(p)
 	if flat.dot(out) > 0.0:
-		flat -= out * flat.dot(out) * smoothstep(52.0, 58.0, r.length())
+		flat -= out * flat.dot(out) * smoothstep(6.0, 0.0, Land.edge(p.x, p.z))
 	return Vector3(flat.x, v.y, flat.z)
