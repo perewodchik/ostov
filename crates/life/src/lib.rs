@@ -1,17 +1,29 @@
 //! Дикая жизнь берега: звери, их ум, здоровье, еда и гнёзда. Всё считается у хозяина игры, без Godot;
 //! остальные получают готовый снимок ([`Shot`]) и случаи ([`Deed`]), а сами шлют просьбы ([`Plea`]).
+mod act;
+mod folk;
+mod ground;
+mod herd;
 pub mod kinds;
+mod mind;
 pub mod props;
+mod spy;
+mod steer;
 pub mod wild;
 
-pub use kinds::{KINDS, Kind, kind};
+pub use kinds::{KINDS, Kind, kind, likes};
+pub use folk::feeds;
+pub use ground::nests;
 pub use wild::Wild;
 
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
-/// Сколько зверей бывает разом: номер занимает байт, и снимок должен влезать в одну посылку.
-pub const BEASTS: usize = 48;
+/// Сколько зверей бывает разом: номер вместе с десятью игроками занимает байт.
+pub const BEASTS: usize = 120;
+/// Сколько из них попадает в снимок для одного игрока, чтобы он влез в одну посылку, и на каком расстоянии.
+pub const NEAR: usize = 48;
+pub const FAR: f32 = 130.0;
 pub const FOODS: usize = 160;
 pub const PLAYERS: usize = 4;
 /// Номер, который значит «никто».
@@ -141,7 +153,7 @@ pub struct Nest {
 /// Случай, о котором всем надо узнать наверняка. `who` и `by`: игрок 0..3 или зверь 10 + id.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Deed {
-    /// Подал голос: номера те же, что в Sounds.
+    /// Подал голос: номера те же, что в Sounds, см. [`cry`].
     Cry { who: u8, what: u8 },
     /// Начал удар или укус. `aim`: вбок от носа, рад, и высота цели, м (NAN без цели).
     Swing { who: u8, n: u8, bite: bool, aim: [f32; 2] },
@@ -225,4 +237,21 @@ pub struct Folk {
     pub mouth: u8,
     /// Острота зубов и когтей 0..1: от неё сила укуса и мясоедство.
     pub sharp: f32,
+}
+
+/// Голоса, под теми же номерами, что в `game/scripts/sounds.gd`.
+pub mod cry {
+    pub const MURMUR: u8 = 0;
+    pub const GLAD: u8 = 1;
+    pub const ROAR: u8 = 2;
+    pub const PAIN: u8 = 5;
+    pub const CALL: u8 = 6;
+    pub const SNARL: u8 = 7;
+    pub const FEAR: u8 = 8;
+    pub const GROWL: u8 = 9;
+}
+
+/// Номер зверя в [`Deed`] и [`Seen::eye`].
+pub fn beast_code(id: u8) -> u8 {
+    id + 10
 }
