@@ -1,5 +1,5 @@
 //! Земля у лагуны: высота, где растёт трава и где что стоит.
-use crate::{fbm, hash, map, noise};
+use crate::{fbm, hash, landmarks, map, noise};
 use glam::{Vec2, Vec3};
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -256,6 +256,7 @@ fn lay(p: Vec2) -> f32 {
         let wave = p.x * 0.17 + p.y * 0.07 + 2.6 * flat(p, 0.06, 59);
         let k = wave - wave.floor();
         let ridge = if k < 0.72 { smooth(0.0, 0.72, k) } else { smooth(1.0, 0.72, k) };
+        let ridge = ridge + (0.45 - ridge) * landmarks::sheltered(p);
         h += (0.9 + 1.7 * ridge * (0.45 + 1.1 * noise(Vec3::new(p.x * 0.07, 3.0, p.y * 0.07), 58)) - h) * dune * 0.9;
     }
     // мыс: плита из тёмного камня, обрывается в море
@@ -664,7 +665,7 @@ pub fn plant_in(kind: Kind, cx: i32, cz: i32, side: f32) -> Vec<Plant> {
                 continue;
             }
             let (chance, size) = kind.fits(p, &r);
-            if r(3) < chance {
+            if r(3) < chance && !landmarks::wet(p) && !(matches!(kind, Kind::Tree | Kind::TreeFern | Kind::Fern) && landmarks::taken(p)) {
                 out.push(Plant { at: Vec3::new(p.x, y, p.y), turn: r(4) * std::f32::consts::TAU, size: size * (0.85 + 0.3 * r(6)), seed: r(7) });
             }
         }
@@ -745,7 +746,7 @@ pub fn stones() -> Vec<(Vec3, Vec3, f32, u32)> {
         for i in -cells..=cells {
             let r = |k: i32| hash(i, j, k, 88);
             let p = map::MIDDLE + Vec2::new(i as f32 + r(1) * 0.9, j as f32 + r(2) * 0.9) * 5.5;
-            if edge(p) < 1.0 || p.length() < 26.0 || inland(p) < -9.0 || trail(p) < 3.0 || p.distance(map::GIANT) < 9.0 || p.distance(map::FALL_FOOT) < 11.0 {
+            if edge(p) < 1.0 || p.length() < 26.0 || inland(p) < -9.0 || trail(p) < 3.0 || p.distance(map::GIANT) < 9.0 || p.distance(map::FALL_FOOT) < 11.0 || landmarks::taken(p) {
                 continue;
             }
             let (c, e, b) = (cover(p), brow(p), bank(p));

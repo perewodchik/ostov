@@ -8,6 +8,8 @@ var _sun := DirectionalLight3D.new()
 var traces := Traces.new()
 ## Земля и растения: рядом подробно, вдали просто.
 var valley: Valley
+## Кости, водопад, источники, арка и иглы.
+var landmarks: Landmarks
 var _motes := MultiMeshInstance3D.new()
 var _shafts := MeshInstance3D.new()
 ## Подробное вблизи и простое вдали: [узел вблизи, узел вдали, узел для тени, граница, докуда тень].
@@ -22,12 +24,15 @@ static func place(slot: int) -> Vector3:
 
 
 func _ready() -> void:
+	Land.begin_marks()
 	_light()
 	_water()
 	_stones()
 	valley = Valley.new(_material("land"))
 	add_child(valley)
 	_green = valley.green
+	landmarks = Landmarks.new()
+	add_child(landmarks)
 	_air()
 	add_child(traces)
 
@@ -175,6 +180,7 @@ func grade(level: int) -> void:
 		if p[2]:
 			p[2].visibility_range_end = p[4] * [0.4, 0.7, 1.0][level]
 	valley.grade(level)
+	landmarks.grade(level)
 	_sharpen()
 
 
@@ -232,6 +238,7 @@ func paint(s: Dictionary) -> void:
 	for p: Array in [["horizon", s.sea], ["zenith", s.top], ["hills", s.hills], ["light", s.deep]]:
 		sea.set_shader_parameter(p[0], p[1])
 	var to_sun: Vector3 = s.way.normalized()
+	landmarks.sun(to_sun)
 	var motes := _motes.multimesh.mesh.surface_get_material(0) as ShaderMaterial
 	motes.set_shader_parameter("sun", to_sun)
 	motes.set_shader_parameter("night", s.night)
