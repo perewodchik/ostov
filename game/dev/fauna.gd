@@ -1079,10 +1079,10 @@ func _look() -> void:
 				while row.any(func(b: Beast) -> bool: return not b.breed.ready):
 					Beast.tend()
 					await get_tree().process_frame
-				var mid := Vector3(-1, 0, 20)
+				var mid := Vector3(-2, 0, 15)
 				for i in 40:
 					for n in 4:
-						var p := mid + Vector3((n - 1.5) * 1.5, 0, 0.3 * (n % 2))
+						var p := mid + Vector3((n - 1.5) * 1.35, 0, 0.3 * (n % 2))
 						p.y = Land.height(p.x, p.z)
 						row[n].drive(0.04, p, 0.35, Vector3.ZERO)
 					await get_tree().process_frame
@@ -1090,7 +1090,7 @@ func _look() -> void:
 				var cam: Camera3D = main.camera
 				cam.set_process(false)
 				cam.fov = 36
-				cam.look_at_from_position(mid + Vector3(1.4, 1.3, 7.5), mid + Vector3.UP * 0.5)
+				cam.look_at_from_position(mid + Vector3(1.4, 1.2, 6.2), mid + Vector3.UP * 0.5)
 				main.shore.arrive(mid)
 				for i in 20:
 					for b in row: b.drive(0.04, b.position, 0.35, Vector3.ZERO)
