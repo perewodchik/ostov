@@ -15,6 +15,8 @@ const GONE_AT := 160.0
 const CLOSE := [5, 8, 12]
 const SHADE_TO := [28.0, 42.0, 60.0]
 const TUFTS := [0.45, 0.7, 1.0]
+const FLUFF := 0.38 # на сколько своей длины мех поднимает край зверя
+const EYES := 70.0 # дальше глаз не видно
 const FADE := 0.35 # за сколько секунд одна сетка сменяет другую
 const LAZY := 0.045 # вдали кости двигаются не чаще, чем раз в столько секунд
 
@@ -271,7 +273,7 @@ func drive(dt: float, at: Vector3, yaw: float, vel: Vector3, air := false) -> vo
 		stride(by, at, yaw, vel, air)
 	else:
 		body.stride_wild(by, at, yaw, vel, air, _skeletons)
-		if level == MID: _see()
+		if _eyes.visible: _see()
 	if seen: _show(by)
 
 
@@ -313,7 +315,7 @@ func _change(to: int) -> void:
 		for d in _shades: d.visible = false
 		_up.clear()
 		_calm_tufts()
-	_eyes.visible = to <= MID
+	_eyes.visible = to < GONE
 	if to == GONE:
 		_hang(_now, null)
 		_hang(_was, null)
@@ -325,7 +327,7 @@ func _change(to: int) -> void:
 	_hang(_now, breed.meshes[to])
 	if from == GONE: _hang(_was, null)
 	_t = 0.0 if from != GONE else 1.0
-	_now.set_instance_shader_parameter("mien", Vector4(0, 0.0 if to == NEAR else 0.26, 0, 0))
+	_now.set_instance_shader_parameter("mien", Vector4(0, 0.0 if to == NEAR else FLUFF, 0, 0))
 	_tint(_now, _t)
 
 
@@ -341,7 +343,8 @@ func _show(dt: float) -> void:
 		if _t >= 1.0: _hang(_was, null)
 		else: _tint(_was, -_t)
 	_dark.visible = _far * _size < SHADE_TO[grade] + 3.0
-	if level == FAR: return
+	_eyes.visible = _far * _size < EYES
+	if not _eyes.visible: return
 	var m := body.mood()
 	_blink_in -= dt
 	if _blink_in <= 0.0:
@@ -354,7 +357,7 @@ func _show(dt: float) -> void:
 	_eyes.set_instance_shader_parameter("lids", Vector4(maxf(sin(_blink * PI), _nap), m.x, m.y, 0))
 	if level == NEAR:
 		if _furry: _comb()
-		_now.set_instance_shader_parameter("mien", Vector4(m.x, 0.26 * (1.0 - _full), _full, 0))
+		_now.set_instance_shader_parameter("mien", Vector4(m.x, FLUFF * (1.0 - _full), _full, 0))
 
 
 ## Чем ближе, тем больше кусков меха: каждый кусок это пучки вразброс по всему телу, и растёт он пучок за пучком.

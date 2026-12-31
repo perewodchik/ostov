@@ -18,7 +18,8 @@ void vertex() {
 	tall = CUSTOM1.w;
 	bare_ = COLOR.a * (1.0 - CUSTOM2.w);
 	soft_ = smoothstep(0.12, 0.40, CUSTOM1.w / grain) * (1.0 - bare_);
-	VERTEX += NORMAL * CUSTOM1.w * mien.y;
+	// длинный мех лежит лохмами, и край у зверя неровный
+	VERTEX += NORMAL * CUSTOM1.w * mien.y * (0.55 + 0.9 * vnoise(CUSTOM0.xyz * 24.0));
 }
 
 void fragment() {
@@ -41,6 +42,9 @@ void fragment() {
 	along.x += jag.x * 1.3;
 	vec3 c = coat(vec4(p + jag * 1.3, rest.w), look, along, n);
 	c *= mix(1.0, mix(1.0, 0.50 + 1.00 * lock_, lod), hairy);
+	// лохмы: чем длиннее мех, тем глубже тень между ними
+	float shag = vnoise(p * mix(vec3(34.0, 34.0, 15.0), vec3(34.0, 13.0, 34.0), limb) + jag * 20.0);
+	c *= mix(1.0, 0.52 + 0.80 * shag, smoothstep(0.015, 0.07, tall) * (1.0 - mien.z));
 	// светлые кончики поверх тёмного
 	float tips = smoothstep(0.66, 0.90, vnoise(p * vec3(150.0, 150.0, 90.0) + 3.0)) * hairy * lod * (1.0 - mien.z);
 	c = mix(c, c * 1.35 + 0.045, tips * 0.6);
