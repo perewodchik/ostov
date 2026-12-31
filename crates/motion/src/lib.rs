@@ -1405,6 +1405,6 @@ impl Walker {
 
     /// Где сейчас подушечка стопы `i` и стоит ли она: для проверок и следов.
     pub fn sole(&self, i: usize) -> (Vec3, bool) {
-        (self.bones[LIMB + i * PER_LIMB + 3].transform_point3(self.rest.limbs[i].ball), self.feet[i].swing.is_none())
+        (self.bones[LIMB + i * PER_LIMB + 3].transform_point3(self.rest.limbs[i].ball), self.feet.get(i).is_none_or(|f| f.swing.is_none()))
     }
 }

@@ -7,9 +7,6 @@ extends CreatureView
 
 enum { NEAR, MID, FAR, GONE }
 
-## Кто стоит вместо вида, пока самих видов нет в сборке (см. `_preset`).
-const STAND_IN := [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 3, 0, 1, 2]
-
 ## До скольких метров зверь среднего размера виден подробно и до скольких средне: на простой, средней и полной картинке.
 const NEAR_TO := [9.0, 11.5, 14.0]
 const MID_TO := [26.0, 34.0, 42.0]
@@ -34,10 +31,8 @@ class Breed:
 	var done := false ## приехало всё, и мех тоже
 	var _begun := false
 
-	## Краски и заказ сеток. Делается, когда до тела дошла очередь: все шестнадцать разом задержали бы кадр.
-	func _begin(preset: int) -> void:
-		_begun = true
-		proto.breed(preset)
+	## Краски приходят вместе с телом.
+	func _paint() -> void:
 		var h := proto.hide()
 		furry = h.cover == 2
 		for part: String in ["pelt" if furry else "skin", "hard", "fur", "eye"]:
@@ -49,10 +44,11 @@ class Breed:
 	## Забирает один готовый кусок. Правда, если зверя с этого мига можно показать.
 	func take(id: int) -> bool:
 		if not _begun:
-			_begin(Beast._preset(id))
-			return false
+			_begun = true
+			proto.breed(Beast._preset(id))
 		var d := proto.litter()
 		if not d: return false
+		if mats.is_empty(): _paint()
 		box = d.box
 		done = d.last
 		var kind: int = d.kind
@@ -78,6 +74,7 @@ static var _dists := PackedFloat32Array()
 static var _close := 99.0 # дальше этого подробных уже хватает
 static var _shade_mat: ShaderMaterial
 static var _ball: SphereMesh
+static var _shaders: Array[Shader] = [] # чтобы не читать их с диска посреди бега
 
 var kind := 0
 var cub := false
@@ -114,6 +111,7 @@ static func make(what: int, small: bool) -> Beast:
 
 ## Построить тела заранее, пока идёт загрузка. Кусок за кадр, поэтому надо звать `tend`, пока зверей ещё нет.
 static func prepare() -> void:
+	for part: String in ["pelt", "skin", "hard", "fur", "eye", "shade"]: _shaders.append(load("res://shaders/%s.gdshader" % part))
 	for id in 16: _order(id)
 
 
@@ -129,18 +127,9 @@ static func forget() -> void:
 	_waiting.clear()
 
 
-static var _species := -1 # есть ли в этой сборке виды: -1 ещё не смотрели
-
 ## Виды лежат в `creature::species`: взрослые под номерами 20 + вид, детёныши 40 + вид.
-## Сборка без них на номер 20 отвечает вторым готовым зверем, и тогда вместо видов стоят обычные.
 static func _preset(id: int) -> int:
-	if _species < 0:
-		var a := Sculptor.new()
-		var b := Sculptor.new()
-		a.preset(20)
-		b.preset(2)
-		_species = int(a.measures() != b.measures())
-	return (40 if id % 2 else 20) + id / 2 if _species else STAND_IN[id / 2 + 8 * (id % 2)]
+	return (40 if id % 2 else 20) + id / 2
 
 
 static func _order(id: int) -> void:

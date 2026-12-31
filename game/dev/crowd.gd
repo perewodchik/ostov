@@ -31,7 +31,7 @@ func _spawn(n: int) -> void:
 		add_child(b)
 		herd.append(b)
 		var a := rng.randf_range(-0.6, 0.6) - 0.6
-		var far := rng.randf_range(4.0, 11.0) if i % 4 == 0 else rng.randf_range(16.0, 55.0)
+		var far := rng.randf_range(3.0, 6.5) if i % 4 == 0 else rng.randf_range(16.0, 55.0)
 		spots.append(Vector3(sin(a) * far, rng.randf_range(1.0, 3.0), cos(a) * far))
 
 
@@ -66,18 +66,12 @@ func _wait() -> float:
 
 
 func _threads() -> int:
-	var n := {}
-	for t in DirAccess.get_directories_at("/proc/self/task"):
-		var who := FileAccess.open("/proc/self/task/%s/comm" % t, FileAccess.READ).get_line()
-		n[who] = n.get(who, 0) + 1
-	print("кадр потоки: ", n)
 	return DirAccess.get_directories_at("/proc/self/task").size()
 
 
 func _cost() -> void:
 	_look()
-	var nodes := Performance.get_monitor(Performance.OBJECT_NODE_COUNT)
-	var threads := _threads()
+	var orphans := Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)
 	var t := Time.get_ticks_msec()
 	var once := Time.get_ticks_usec()
 	Beast.prepare()
@@ -94,6 +88,7 @@ func _cost() -> void:
 	var lap := Time.get_ticks_usec()
 	_spawn(int(args.crowd))
 	print("кадр посадить %d зверей: %.1f мс" % [herd.size(), (Time.get_ticks_usec() - lap) / 1000.0])
+	_same()
 	for turn in 2:
 		var took := PackedFloat32Array()
 		var until := time + float(args.get("secs", "6"))
@@ -111,15 +106,57 @@ func _cost() -> void:
 			b.stepped.connect(func(_a: Vector3, _b: float, _c: float, _d: int, _e: float, _f: Vector3) -> void: _steps += 1)
 	if "parts" in args: _parts()
 	print("верно   " if _steps > 20 else "НЕВЕРНО ", " шагов рядом слышно: ", _steps)
+	# стадо уходит и приходит ещё раз: ни потоков, ни узлов от этого больше не становится
+	var threads := _threads()
+	var nodes := get_child_count() - herd.size()
+	for turn in 3:
+		for b in herd: b.free()
+		herd.clear()
+		spots.clear()
+		_spawn(int(args.crowd))
+		for i in 5:
+			_move(1.0 / 60.0)
+			await get_tree().process_frame
 	for b in herd: b.free()
 	herd.clear()
-	for i in 5: await get_tree().process_frame
-	var left := Performance.get_monitor(Performance.OBJECT_NODE_COUNT) - nodes
-	var more := _threads() - threads
-	# один поток на все тела и его помощники остаются до конца игры
-	print("верно   " if left == 0 and more <= 1 + OS.get_processor_count() / 2 else "НЕВЕРНО ", " лишних узлов ", left, ", потоков прибавилось ", more)
+	var stray := Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT) - orphans
+	print("верно   " if stray <= 0 and get_child_count() == nodes and _threads() == threads else "НЕВЕРНО ", " после ухода стада лишних узлов ", stray, ", потоков ", _threads() - threads)
 
 var _steps := 0
+
+
+## Близнец отвечает на все вопросы о теле так же, как тело, с которого он взят.
+func _same() -> void:
+	for id in [0, 5, 14]:
+		var b := Beast.make(id / 2, id % 2 == 1)
+		var a: Sculptor = Beast._breeds[id].proto
+		b.body.rouse(Vector3.ZERO, 0.0, Vector3.ZERO)
+		a.rouse(Vector3.ZERO, 0.0, Vector3.ZERO)
+		var bad := []
+		for ask: String in ["frame", "paces", "sections", "measures", "clear", "has_arms", "mouth", "wings", "parts", "hide", "print"]:
+			if str(a.call(ask)) != str(b.body.call(ask)): bad.append([ask, a.call(ask), b.body.call(ask)])
+		# дышат не в такт, поэтому позвонки и твёрдое тело сходятся только почти
+		var x := a.nodes()
+		var y := b.body.nodes()
+		for k in x.size():
+			if k >= y.size() or x[k].distance_to(y[k]) > 0.08: bad.append(["nodes", k])
+		if a.hull().size() != b.body.hull().size(): bad.append("hull")
+		b.body.stride_wild(0.016, Vector3.ZERO, 0.0, Vector3.ZERO, false, b._skeletons)
+		if b.body.eyes(Vector3(0, 1, 5)).is_empty(): bad.append("eyes")
+		if b.body.soles().is_empty() and id != 14: bad.append("soles")
+		if b.body.touch(Vector3(0, 0.5, 9)).w < 5.0: bad.append("touch")
+		if b.body.hit_out(0, Vector2.ZERO) <= 0.0: bad.append("hit_out")
+		var cuts := 0
+		for k in 30:
+			b.body.stride_wild(0.02, Vector3.ZERO, 0.0, Vector3.ZERO, false, b._skeletons)
+			cuts += b.body.cuts().size()
+		if cuts == 0: bad.append("cuts")
+		if b.body.bite_out(0, Vector2.ZERO) <= 0.0: bad.append("bite_out")
+		if not b.body.settled(): bad.append("settled")
+		b.body.tick(0.1)
+		if b.body.next_piece(): bad.append("next_piece")
+		print("НЕВЕРНО " if bad else "верно   ", "близнец тела %d отвечает как сам зверь " % id, bad)
+		b.free()
 
 
 ## Сколько главный поток занимал ядро, мс: на загруженной машине часы врут, а это нет.

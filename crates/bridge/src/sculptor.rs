@@ -84,23 +84,40 @@ fn worker(jobs: Receiver<Job>, done: Sender<Done>, wanted: Arc<AtomicU64>) {
 
 /// Тело дикого зверя: сетки и то, что считается с формы, чтобы главному потоку не пришлось.
 struct Brood {
+    genome: Genome,
     layer: Layer,
     shape: Creature,
     frames: Frames,
 }
 
+/// Готовый зверь под номером, см. `Sculptor::preset`.
+fn ready_made(i: i64) -> Genome {
+    match i {
+        3 => zoo::blob(),
+        4..=8 => creature::wild::more()[i as usize - 4].clone(),
+        9 => creature::wild::flyer().clone(),
+        10..=12 => creature::wild::dressed()[i as usize - 10].clone(),
+        20..=27 => creature::species::species(i as usize - 20).clone(),
+        40..=47 => creature::species::cub(i as usize - 40).clone(),
+        _ => zoo::all()[i.rem_euclid(3) as usize].clone(),
+    }
+}
+
 /// Тела диких зверей строит один поток на всю игру, по одному: спешить некуда, а кадру нужны ядра.
-fn brood(g: Genome) -> Receiver<Brood> {
-    static QUEUE: OnceLock<Mutex<Sender<(Genome, Sender<Brood>)>>> = OnceLock::new();
+fn brood(preset: i64) -> Receiver<Brood> {
+    static QUEUE: OnceLock<Mutex<Sender<(i64, Sender<Brood>)>>> = OnceLock::new();
     let queue = QUEUE.get_or_init(|| {
-        let (jobs, inbox) = channel::<(Genome, Sender<Brood>)>();
+        let (jobs, inbox) = channel::<(i64, Sender<Brood>)>();
         std::thread::Builder::new().name("стадо".into()).spawn(move || {
             let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
             let pool = rayon::ThreadPoolBuilder::new().num_threads((cores / 2).max(1)).build().expect("потоки");
-            while let Ok((g, to)) = inbox.recv() {
+            while let Ok((i, to)) = inbox.recv() {
                 let made = pool.install(|| {
+                    // и сами описания считаются здесь: в первый раз это долго
+                    let mut g = ready_made(i);
+                    g.name();
                     let shape = Creature::like(&g, SHAPE, None);
-                    Brood { frames: shape.frames(), shape, layer: Layer::wild(&g) }
+                    Brood { frames: shape.frames(), shape, layer: Layer::wild(&g), genome: g }
                 });
                 // зверя могли убрать, пока он строился
                 let _ = to.send(made);
@@ -109,7 +126,7 @@ fn brood(g: Genome) -> Receiver<Brood> {
         Mutex::new(jobs)
     });
     let (to, from) = channel();
-    let _ = queue.lock().unwrap().send((g, to));
+    let _ = queue.lock().unwrap().send((preset, to));
     from
 }
 
@@ -188,8 +205,6 @@ struct Sculptor {
     brood: Option<Receiver<Brood>>,
     /// Живёт на чужой готовой сетке: свою строить не надо, пока его не начали лепить.
     twin: bool,
-    /// Ждёт сеток дикого зверя: до них и форму не считаем, её посчитает рабочий поток.
-    unborn: bool,
     /// Номер последнего заказа на всё тело: остальные брошены.
     wanted: Arc<AtomicU64>,
     /// Тело, которое сейчас строится целиком.
@@ -229,7 +244,7 @@ impl IRefCounted for Sculptor {
         // первое тело у всех одно, и считать его каждому заново незачем
         let now = FIRST.with(Shown::clone);
         Sculptor {
-            studio, crew: None, brood: None, twin: false, unborn: false, wanted: Arc::new(AtomicU64::new(0)), building: None, busy_some: false, layers: [None, None], coming: [None, None], holds: [vec![], vec![]], dirty: vec![], moved: vec![],
+            studio, crew: None, brood: None, twin: false, wanted: Arc::new(AtomicU64::new(0)), building: None, busy_some: false, layers: [None, None], coming: [None, None], holds: [vec![], vec![]], dirty: vec![], moved: vec![],
             now, frozen: true, quiet: 1.0, wet_paint: Cell::new(true), walker: Walker::new(Rest::default()), carry: None, held: 0, strain: 0.0, gaze: Vec2::ZERO, start: RefCell::new(None),
         }
     }
@@ -295,9 +310,6 @@ impl Sculptor {
 
     /// Приводит показ к нынешнему описанию.
     fn settle(&mut self) {
-        if self.unborn {
-            return;
-        }
         let g = self.studio.genome();
         if self.frozen && self.layers[0].is_some() {
             return;
@@ -656,7 +668,7 @@ impl Sculptor {
     #[func]
     fn preset(&mut self, i: i64) -> bool {
         self.studio.release();
-        let c = self.studio.change(|_| match i { 3 => zoo::blob(), 4..=8 => creature::wild::more()[i as usize - 4].clone(), 9 => creature::wild::flyer().clone(), 10..=12 => creature::wild::dressed()[i as usize - 10].clone(), 20..=27 => creature::species::species(i as usize - 20).clone(), 40..=47 => creature::species::cub(i as usize - 40).clone(), _ => zoo::all()[i.rem_euclid(3) as usize].clone() });
+        let c = self.studio.change(|_| ready_made(i));
         self.swapped();
         c
     }
@@ -1397,9 +1409,7 @@ impl Sculptor {
     /// Заказывает тело для диких зверей, номер как у `preset`: подробную сетку, среднюю и дальнюю разом. Куски отдаёт `litter`.
     #[func]
     fn breed(&mut self, preset: i64) {
-        self.unborn = true;
-        self.preset(preset);
-        self.brood = Some(brood(self.studio.genome().clone()));
+        self.brood = Some(brood(preset));
         self.twin = true;
     }
 
@@ -1409,9 +1419,11 @@ impl Sculptor {
     fn litter(&mut self) -> VarDictionary {
         let mut d = VarDictionary::new();
         if let Some(b) = self.brood.as_ref().and_then(|b| b.try_recv().ok()) {
-            (self.brood, self.unborn) = (None, false);
-            self.layers = [Some(Arc::new(b.layer)), None];
-            self.now = Shown { genome: self.studio.genome().clone(), shape: Rc::new(b.shape), frames: Rc::new(b.frames) };
+            self.brood = None;
+            // не `show`: тот переименовал бы части под прежнее тело, и сетка перестала бы их узнавать
+            self.studio.change(|_| b.genome.clone());
+            (self.layers, self.twin) = ([Some(Arc::new(b.layer)), None], true);
+            self.now = Shown { genome: b.genome, shape: Rc::new(b.shape), frames: Rc::new(b.frames) };
             self.frozen = false;
             self.settle();
         }
@@ -1439,7 +1451,8 @@ impl Sculptor {
         if o.frozen {
             return false;
         }
-        self.studio.show(l.genome.clone());
+        self.studio = Studio::default();
+        self.studio.change(|_| l.genome.clone());
         self.layers = [Some(l.clone()), None];
         (self.coming, self.dirty, self.moved, self.carry, self.building, self.held) = ([None, None], vec![], vec![], None, None, 0);
         self.now = o.now.clone();
