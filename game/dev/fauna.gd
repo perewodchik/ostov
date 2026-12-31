@@ -1009,7 +1009,7 @@ func _reel_ride(many: int) -> void:
 	var look := Vector3.ZERO
 	var side := float(args.get("side", "1"))
 	for i in many:
-		await _steer(to, float(args.get("run", "1")))
+		await _steer(to, float(args.get("dash", "1")))
 		var fore := Vector3(to.x - from.x, 0, to.z - from.z).normalized()
 		var see := w.position + fore * 0.9
 		var goal := see + fore * lerpf(3.6, 0.4, float(i) / many) + fore.cross(Vector3.UP) * 4.6 * side
@@ -1081,7 +1081,7 @@ func _saddle_up(kind: int) -> Beast:
 	await wait(0.8)
 	life._ask({plea = "old", kind = kind, own = 60, own2 = 200})
 	var mine_ := func(o: Beast) -> bool: return o.kind == kind and life.is_friend(o) and o.is_ready()
-	await until(func() -> bool: return nearest(mine_) != null, 25.0)
+	await until(func() -> bool: return nearest(mine_) != null, 25.0 if args.fauna == "check" else 200.0)
 	var b := nearest(mine_)
 	if b == null:
 		print(">> друг не пришёл: ", kind)
