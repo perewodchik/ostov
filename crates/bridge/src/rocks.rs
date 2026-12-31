@@ -2,7 +2,7 @@ use creature::glam::Vec3;
 use godot::classes::mesh::ArrayType;
 use godot::prelude::*;
 use world::land::{self, Kind};
-use world::plants;
+use world::{map, plants};
 
 fn arrays(pos: &[Vec3], normal: &[Vec3], uv: Option<Vec<Vector2>>, index: &[u32]) -> VarArray {
     let v = |p: &Vec3| Vector3::new(p.x, p.y, p.z);
@@ -78,6 +78,26 @@ impl Land {
     #[func]
     fn grass(x: f32, z: f32) -> f32 {
         land::grass(creature::glam::Vec2::new(x, z))
+    }
+
+    /// Места на карте: имя -> [середина на земле, радиус]. Кроме мест тут «дерево», «арка», «низ водопада» и «край водопада».
+    #[func]
+    fn sites() -> VarDictionary {
+        let at = |p: creature::glam::Vec2| Vector3::new(p.x, land::height(p), p.y);
+        let mut d = VarDictionary::new();
+        for s in &map::SITES {
+            d.set(s.name, &varray![at(s.at), s.round]);
+        }
+        for (name, p) in [("дерево", map::GIANT), ("арка", map::ARCH), ("низ водопада", map::FALL_FOOT), ("край водопада", map::FALL_LIP)] {
+            d.set(name, &varray![at(p), 0.0]);
+        }
+        d
+    }
+
+    /// Середина мира (x, z) и докуда по нему можно ходить (y).
+    #[func]
+    fn bounds() -> Vector3 {
+        Vector3::new(map::MIDDLE.x, map::REACH, map::MIDDLE.y)
     }
 
     #[func]

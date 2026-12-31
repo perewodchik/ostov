@@ -1,5 +1,6 @@
 //! Мир: земля, вода, трава и камни. Глыбы сколоты по случайным плоскостям.
 pub mod land;
+pub mod map;
 pub mod plants;
 
 use glam::Vec3;
