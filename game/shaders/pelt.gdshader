@@ -17,7 +17,7 @@ void vertex() {
 	obj_n = CUSTOM1.xyz;
 	tall = CUSTOM1.w;
 	bare_ = COLOR.a * (1.0 - CUSTOM2.w);
-	soft_ = smoothstep(0.002, 0.010, CUSTOM1.w) * (1.0 - bare_);
+	soft_ = smoothstep(0.12, 0.40, CUSTOM1.w / grain) * (1.0 - bare_);
 	VERTEX += NORMAL * CUSTOM1.w * mien.y;
 }
 
@@ -30,12 +30,20 @@ void fragment() {
 	// пряди вытянуты вдоль тела, на ногах вниз
 	float limb = clamp(-rest.w, 0.0, 1.0);
 	float lock_ = vnoise(p * mix(vec3(75.0, 75.0, 24.0), vec3(75.0, 24.0, 75.0), limb) + vnoise(p * 14.0) * 2.0);
-	float hairy = smoothstep(0.002, 0.010, tall);
+	float hairy = smoothstep(0.12, 0.40, tall / grain);
 	// край пушистый: там, где кожа отворачивается, видны только отдельные пряди
 	float facing = clamp(dot(normalize(NORMAL), VIEW), 0.0, 1.0);
 	if (facing < 0.34 * lock_ * hairy * step(0.05, mien.y) * lod) discard;
-	vec3 c = coat(vec4(p, rest.w), COLOR, more, n);
-	c *= mix(1.0, mix(1.0, 0.55 + 0.90 * lock_, lod), hairy);
+	// пучок красится целиком, поэтому край рисунка рваный на длину меха
+	vec3 jag = (vec3(vnoise(p * 62.0), vnoise(p * 62.0 + 9.0), lock_) - 0.5) * tall * hairy;
+	vec4 look = COLOR, along = more;
+	look.b += jag.y * 2.6;
+	along.x += jag.x * 1.3;
+	vec3 c = coat(vec4(p + jag * 1.3, rest.w), look, along, n);
+	c *= mix(1.0, mix(1.0, 0.50 + 1.00 * lock_, lod), hairy);
+	// светлые кончики поверх тёмного
+	float tips = smoothstep(0.66, 0.90, vnoise(p * vec3(150.0, 150.0, 90.0) + 3.0)) * hairy * lod * (1.0 - mien.z);
+	c = mix(c, c * 1.35 + 0.045, tips * 0.6);
 	c *= mix(0.6, 1.0, COLOR.r) * 0.98;
 	c *= mix(1.0, 0.62, mien.z * hairy);
 	c *= mix(0.54, 1.0, max(hairy, COLOR.a)); // голая лапа тёмная, как у зверей игроков

@@ -7,9 +7,7 @@ extends CreatureView
 
 enum { NEAR, MID, FAR, GONE }
 
-## Виды уже описаны в `creature::species` и ставятся через `Sculptor.preset(20 + вид)`, детёныши 40 + вид.
-## Пока их нет, вместо них обычные готовые звери.
-const SPECIES := false
+## Кто стоит вместо вида, пока самих видов нет в сборке (см. `_preset`).
 const STAND_IN := [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 3, 0, 1, 2]
 
 ## До скольких метров зверь среднего размера виден подробно и до скольких средне: на простой, средней и полной картинке.
@@ -125,8 +123,18 @@ static func forget() -> void:
 	_waiting.clear()
 
 
+static var _species := -1 # есть ли в этой сборке виды: -1 ещё не смотрели
+
+## Виды лежат в `creature::species`: взрослые под номерами 20 + вид, детёныши 40 + вид.
+## Сборка без них на номер 20 отвечает вторым готовым зверем, и тогда вместо видов стоят обычные.
 static func _preset(id: int) -> int:
-	return (40 if id % 2 else 20) + id / 2 if SPECIES else STAND_IN[id / 2 + 8 * (id % 2)]
+	if _species < 0:
+		var a := Sculptor.new()
+		var b := Sculptor.new()
+		a.preset(20)
+		b.preset(2)
+		_species = int(a.measures() != b.measures())
+	return (40 if id % 2 else 20) + id / 2 if _species else STAND_IN[id / 2 + 8 * (id % 2)]
 
 
 static func _order(id: int) -> void:

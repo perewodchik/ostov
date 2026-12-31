@@ -16,7 +16,7 @@ const TUFTS: usize = 150_000;
 const LOT: usize = MOST / POINTS;
 /// У диких зверей пучков меньше, зато они шире: зверей много, а под мехом у них не голая кожа, а нарисованная шерсть.
 const WILD_TUFTS: f32 = 40_000.0;
-const WILD_LOT: usize = 5_000;
+const WILD_LOT: usize = 3_500;
 const WILD_WIDE: f32 = 1.7;
 /// Во сколько раз крупнее клетка у средней и у дальней сетки дикого зверя.
 const COARSE: [f32; 2] = [3.4, 7.0];
