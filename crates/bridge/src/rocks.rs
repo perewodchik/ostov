@@ -235,7 +235,7 @@ fn capsules(v: Vec<(Vec3, Vec3, f32)>) -> PackedFloat32Array {
     v.into_iter().flat_map(|(a, b, r)| [a.x, a.y, a.z, b.x, b.y, b.z, r]).collect()
 }
 
-fn ground(t: &land::Terrain) -> VarArray {
+pub(crate) fn ground(t: &land::Terrain) -> VarArray {
     let two = |v: &[creature::glam::Vec2]| v.iter().map(|k| Vector2::new(k.x, k.y)).collect::<PackedVector2Array>();
     let mut a = arrays(&t.pos, &t.normal, Some(vec![]), &t.index);
     a.set(ArrayType::TEX_UV.ord() as usize, &two(&t.kind).to_variant());
@@ -298,6 +298,10 @@ fn work(job: Job) -> Done {
         Job::Bed(k, cx, cz, side, _) => {
             let k = kind(k as i64);
             let mut all = land::plant_in(k, cx, cz, side);
+            // в гнёздах трава вытоптана
+            if !matches!(k, Kind::Tree | Kind::TreeFern) {
+                all.retain(|p| !::life::props::bald(creature::glam::Vec2::new(p.at.x, p.at.z)));
+            }
             let rank = |p: &land::Plant| (p.seed * 7919.0).fract();
             all.sort_by(|a, b| rank(a).total_cmp(&rank(b)));
             let hard = land::trunks(k, &all).into_iter().flat_map(|(a, b, r)| [a.x, a.y, a.z, b.x, b.y, b.z, r]).collect();
