@@ -125,7 +125,7 @@ func go_in() -> void:
 		_bed = {at = Vector3(walk.position.x, y, walk.position.z), yaw = walk.yaw, cam = main.camera.yaw - PI, nest = near}
 		if main.life.faint > 0.0 or not _dry(_bed.at): _bed = {at = main.mine.home, yaw = 0.0, cam = 0.0, nest = true}
 		_was = main.mine.body.bytes()
-	_other = false
+		_other = false
 	_drop(main.net.slot)
 	_calm(main.mine)
 
@@ -200,8 +200,8 @@ func _begin(slot: int, kind: int) -> void:
 	var at: Vector3 = main.walk.position if mine else v.position
 	var yaw: float = main.walk.yaw if mine else v.rotation.y
 	if kind <= QUICK:
-		var e: Egg = _eggs.get(slot)
-		if e == null or not is_instance_valid(e) or e._age >= 0.0: e = _lay_egg(slot)
+		var e := _egg(slot)
+		if e == null or e._age >= 0.0: e = _lay_egg(slot)
 		e.kilos = kilos
 		v.visible = false
 		at = v.home
@@ -232,8 +232,14 @@ static func egg_size(v: CreatureView) -> float:
 	return clampf(maxf(0.40 * b.z + 0.20 * b.x, 1.15 * pow(maxf(v.body.measures().z, 1.0) / 257.0, 1.0 / 3.0)), 0.55, 2.2)
 
 
+## Яйцо или скорлупа на этом месте, если ещё не ушла в песок.
+func _egg(slot: int) -> Egg:
+	if slot in _eggs and not is_instance_valid(_eggs[slot]): _eggs.erase(slot)
+	return _eggs.get(slot)
+
+
 func _lay_egg(slot: int) -> Egg:
-	if slot in _eggs and is_instance_valid(_eggs[slot]): _eggs[slot].queue_free()
+	if _egg(slot): _egg(slot).queue_free()
 	var v: CreatureView = main.views[slot]
 	var e := Egg.make(egg_size(v), v.body.hide(), slot + hash(v.body.bytes().slice(0, 40)))
 	add_child(e)
@@ -257,8 +263,8 @@ func _process(dt: float) -> void:
 	visible = main.shore.visible
 	_neighbours()
 	# ушёл от гнезда: скорлупа тихо уходит в песок
-	var mine: Egg = _eggs.get(main.net.slot)
-	if is_instance_valid(mine) and mine.settled and mine._sweep < 0.0 and main.walk.on and main.walk.position.distance_to(mine.position) > 16.0: mine.sweep(5.0)
+	var mine := _egg(main.net.slot)
+	if mine and mine.settled and mine._sweep < 0.0 and main.walk.on and main.walk.position.distance_to(mine.position) > 16.0: mine.sweep(5.0)
 	for slot: int in _plays.keys(): _run(_plays[slot], minf(dt, 0.1))
 	if _swing > 0.0: _around(minf(dt, 0.05))
 
@@ -293,7 +299,7 @@ func _run(p: Play, dt: float) -> void:
 func _act(p: Play, what: String, much: float) -> void:
 	var v := p.view
 	var mine: bool = v == main.mine
-	var e: Egg = _eggs.get(p.slot) if p.kind <= QUICK else null
+	var e := _egg(p.slot) if p.kind <= QUICK else null
 	match what:
 		"stir":
 			if e:
@@ -323,7 +329,7 @@ func _act(p: Play, what: String, much: float) -> void:
 			var cover: Color = v.body.hide().back
 			for i in 8:
 				var a := i * TAU / 8.0
-				main.shore.traces.burst(v.position + Vector3(sin(a) * f.x * 0.8, f.z * 0.6, cos(a) * f.x * 0.8), Vector3(sin(a), 0.7, cos(a)), 2, 0.022, cover.lerp(Color(0.86, 0.80, 0.66), 0.7))
+				main.shore.traces.burst(v.position + Vector3(sin(a) * f.x * 0.8, f.z * 0.6, cos(a) * f.x * 0.8), Vector3(sin(a), 0.7, cos(a)), 2, 0.022, cover.lerp(Color(0.86, 0.80, 0.66, 0.5), 0.8))
 		"glad": if not mine or main.walk.speed < 0.4: Sounds.cry(v, Sounds.GLAD)
 		"free":
 			if mine: _free()
@@ -383,8 +389,7 @@ func _neighbours() -> void:
 			v.body.set_pose(0.0, 0.0, float(lies), 0.0, 0.0, 0.0)
 			v.body.set_sleep(float(lies))
 		if not outdoors: continue
-		var e: Egg = _eggs.get(slot)
-		if not is_instance_valid(e): e = null
+		var e := _egg(slot)
 		if egg:
 			if v.body.settled() and (e == null or e._age >= 0.0): e = _lay_egg(slot)
 			elif e and v.get_meta("rev", 0) != v.body.bytes().size() + hash(v.body.hide()):
@@ -398,6 +403,11 @@ func _neighbours() -> void:
 
 
 # --- камера
+
+## Игрок тронул мышь: дальше он смотрит сам.
+func look_away() -> void:
+	_swing = 0.0
+
 
 ## Пока он в яйце, смотрим на яйцо спереди и чуть снизу, а за спину заходим, когда встал.
 func _stage(t: float, kind: int) -> void:
@@ -422,9 +432,10 @@ func _stage(t: float, kind: int) -> void:
 ## Обходит зверя и встаёт за спиной. Тронул мышь, дальше ведёт сам.
 func _around(dt: float) -> void:
 	var c: Orbit = main.camera
-	if not main.walk.on or not busy and c._idle < 0.05 and c._idle > 0.0:
+	if not main.walk.on:
 		_swing = 0.0
 		return
+	c._rest = 0.0
 	var slow: float = _plays[main.net.slot].slow if main.net.slot in _plays else 1.0
 	var was := 1.0 - _swing
 	_swing = maxf(_swing - dt / (2.3 * slow), 0.0)
@@ -466,5 +477,5 @@ func _calm(v: CreatureView) -> void:
 
 func _forget(slot: int) -> void:
 	_drop(slot)
-	if slot in _eggs and is_instance_valid(_eggs[slot]): _eggs[slot].queue_free()
+	if _egg(slot): _egg(slot).queue_free()
 	_eggs.erase(slot)

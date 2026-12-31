@@ -276,6 +276,7 @@ func _input(e: InputEvent) -> void:
 	elif hud.paging():
 		return # над страницей мышь не крутит камеру и не бьёт
 	elif walk.on and e is InputEventMouseMotion:
+		birth.look_away()
 		camera.turn(e.relative)
 	elif walk.on and e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
 		strikes.press(e.pressed)

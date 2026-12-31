@@ -101,9 +101,9 @@ func _ready() -> void:
 	_dye = _word(ways, "dye", "Красить", func() -> void:
 		editor.select(-1)
 		tray.turn(true))
-	var run := _word(ways, "paw", "Побегать", func() -> void: walk_wanted.emit(true))
+	var run := _word(ways, "paw", "В мир", func() -> void: walk_wanted.emit(true))
 	run.solid = true
-	run.text = "Побегать"
+	run.text = "В мир"
 	root.add_child(ways)
 	ways.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, int(EDGE))
 	ways.grow_horizontal = Control.GROW_DIRECTION_BEGIN

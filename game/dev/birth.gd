@@ -67,6 +67,8 @@ func _check() -> void:
 			var small: float = b._plays[0].small
 			var egg: float = b._eggs[0]._size
 			var t := await freed()
+			while b._swing > 0.0: await get_tree().process_frame
+			var behind := absf(angle_difference(main.camera.yaw, walk.yaw + PI))
 			var low := INF
 			for s in 4: await frames(8)
 			var stood: bool = body.drowse() < 0.1
@@ -75,7 +77,7 @@ func _check() -> void:
 			for f in main.mine.footing().slice(9): low = minf(low, f.y + f.w - Land.height(f.x, f.z))
 			var off := Vector2(walk.position.x, walk.position.z).length()
 			worst = maxf(worst, off)
-			expect(hid and stood and off < 0.6 and is_equal_approx(main.mine.scale.x, 1.0) and main.mine.visible and walk.puppet == null and t < 9.0, "тело %d: яйцо %.2f м, внутри %.2f роста, слушается через %.1f с, сдвинулось на %.2f м" % [i, egg, small, t, off])
+			expect(behind < 0.1 and hid and stood and off < 0.6 and is_equal_approx(main.mine.scale.x, 1.0) and main.mine.visible and walk.puppet == null and t < 9.0, "тело %d: яйцо %.2f м, внутри %.2f роста, слушается через %.1f с, сдвинулось на %.2f м" % [i, egg, small, t, off])
 			main.go(false)
 			await frames(3)
 			expect(main.mine.position.distance_to(main.mine.home) < 0.01 and body.drowse() < 0.05 and main.mine.scale.x == 1.0, "снова на столе")
@@ -142,7 +144,7 @@ func _check() -> void:
 			await frames(150)
 			expect(main.mine.scale.x == 1.0 and body.drowse() < 0.05, "и встал в полный рост")
 			main.go(false)
-			await fresh(4 + n % 7)
+			await fresh(4 + n / 60)
 			b._shown = false
 			main.go(true)
 		await frames(30)
@@ -207,6 +209,7 @@ func _pair(runs: bool) -> void:
 func _film() -> void:
 	DirAccess.make_dir_recursive_absolute(args.birth)
 	main.first.dismiss()
+	RenderingServer.render_loop_enabled = false
 	main.weather.set_now(float(args.get("hour", "9.5")), 0)
 	main.shore.grade(int(args.get("grade", "2")))
 	if "who" in args: await fresh(int(args.who))
@@ -217,7 +220,7 @@ func _film() -> void:
 	main.go(true)
 	if "act" in args: # проснуться в гнезде, проснуться на лугу или отряхнуться после лепки
 		await freed()
-		var there := Vector3(40, Land.height(40, 4), 4) if args.act != "wake" else main.mine.home
+		var there: Vector3 = Vector3(40, Land.height(40, 4), 4) if args.act != "wake" else main.mine.home
 		main.shore.arrive(there)
 		main.walk.start(there, 1.0)
 		await frames(20)
