@@ -465,7 +465,8 @@ fn shade(p: Vec2) -> f32 {
 }
 
 impl Terrain {
-    fn dot(&mut self, p: Vec2, y: f32, n: Vec3) {
+    /// Точка земли со всем, что нужно её шейдеру.
+    pub fn dot(&mut self, p: Vec2, y: f32, n: Vec3) {
         let c = cover(p);
         self.pos.push(Vec3::new(p.x, y, p.y));
         self.normal.push(n);

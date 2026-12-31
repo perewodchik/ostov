@@ -287,7 +287,7 @@ func trample(who: Array[PackedVector4Array]) -> void:
 	pads.resize(32)
 	trunks.resize(40)
 	# стволы и листва пальм высоко, их зверь не гнёт
-	for i in [0, 1, 2, 3, 6]:
+	for i: int in [0, 1, 2, 3, 6] + range(7, _green.size()):
 		var m := _green[i]
 		m.set_shader_parameter("beasts", mini(who.size(), 4))
 		m.set_shader_parameter("beast", near)
@@ -301,6 +301,11 @@ func part_leaves(from: Vector3, to: Vector3, much: float) -> void:
 		var m := _green[i]
 		m.set_shader_parameter("eye", Vector4(from.x, from.y, from.z, much))
 		m.set_shader_parameter("prey", to)
+
+
+## Ещё что-то живое на берегу, что качается от удара и расступается перед зверем: кусты с ягодами.
+func bend_too(m: ShaderMaterial) -> void:
+	if m not in _green: _green.append(m)
 
 
 ## Растения рядом с местом удара качнулись.

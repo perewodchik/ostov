@@ -83,7 +83,10 @@ func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
 	quiet = not args.is_empty() and not Array(args).any(func(a: String) -> bool: return a.begins_with("fauna"))
 	_wild = Fauna.new()
-	if not quiet: Beast.prepare()
+	if not quiet:
+		Beast.prepare()
+		Things.prepare()
+		_nests()
 	main.net.herd_came.connect(_take)
 	main.net.larder_came.connect(func(rev: int, list: Array) -> void: _lay(rev, list))
 	main.net.deed_came.connect(_soon)
@@ -200,6 +203,7 @@ func _process(dt: float) -> void:
 	_time += dt
 	if main.net.rules(): _rule(dt)
 	if beasts.is_empty(): Beast.tend()
+	Things.tend()
 	_show(dt)
 	_rank()
 	_play(dt)
@@ -567,7 +571,9 @@ func _lay(rev: int, list: Array) -> void:
 				_portion(old)
 			continue
 		_pick_up(f.id)
-		f.node = _dish_mesh(f.dish, f.kind)
+		# по месту: у всех игроков здесь лежит одно и то же
+		f.node = _dish_mesh(f.dish, f.kind, absi(hash(Vector2i(roundi(f.at.x * 10.0), roundi(f.at.z * 10.0)))))
+		if f.dish == MEAT and _was_cub(f): f.node.scale = Vector3.ONE * 0.6
 		f.node.position = f.at
 		f.node.rotation.y = f.turn
 		add_child(f.node)
@@ -575,6 +581,11 @@ func _lay(rev: int, list: Array) -> void:
 		_portion(f)
 	for id: int in foods.keys():
 		if id not in left: _pick_up(id)
+
+
+## Туша детёныша: он только что лежал на этом месте.
+func _was_cub(f: Dictionary) -> bool:
+	return beasts.values().any(func(b: Beast) -> bool: return b.get_meta("kin") == Vector2i(f.kind, 1) and b.position.distance_to(f.at) < 1.0)
 
 
 func _pick_up(id: int) -> void:
@@ -590,34 +601,18 @@ func _portion(f: Dictionary) -> void:
 		if n.has_meta("portion"): n.visible = n.get_meta("portion") < f.left
 
 
-## ЗАГЛУШКА: простые тела вместо настоящих кустов и плодов. Дети с меткой `portion` это порции: видны, пока не съедены.
-func _dish_mesh(dish: int, _kind: int) -> Node3D:
-	var root := Node3D.new()
-	var put := func(size: Vector3, at: Vector3, c: Color, portion: int) -> void:
-		var m := SphereMesh.new()
-		m.radius = 0.5
-		m.height = 1.0
-		m.radial_segments = 16
-		m.rings = 8
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = c
-		mat.roughness = 0.6
-		m.material = mat
-		var n := MeshInstance3D.new()
-		n.mesh = m
-		n.position = at
-		n.scale = size
-		if portion >= 0: n.set_meta("portion", portion)
-		root.add_child(n)
-	match dish:
-		BERRY:
-			put.call(Vector3(0.9, 0.7, 0.9), Vector3(0, 0.3, 0), Color(0.13, 0.22, 0.08), -1)
-			for i in 6: put.call(Vector3.ONE * 0.10, Vector3(sin(i * 1.05) * 0.40, 0.42 + 0.06 * (i % 2), cos(i * 1.05) * 0.40), Color(0.62, 0.05, 0.12), i)
-		FRUIT: put.call(Vector3(0.24, 0.22, 0.24), Vector3(0, 0.10, 0), Color(0.80, 0.42, 0.10), 0)
-		SHELL: put.call(Vector3(0.22, 0.10, 0.18), Vector3(0, 0.04, 0), Color(0.82, 0.74, 0.66), 0)
-		MEAT: put.call(Vector3(0.9, 0.45, 0.5), Vector3(0, 0.18, 0), Color(0.38, 0.10, 0.08), 0)
-		_: put.call(Vector3(0.7, 0.10, 0.14), Vector3(0, 0.05, 0), Color(0.80, 0.77, 0.68), 0)
-	return root
+## Что лежит на берегу: куст, плод, ракушка, туша, кость. Дети с меткой `portion` это порции: видны, пока не съедены.
+func _dish_mesh(dish: int, kind: int, seed_ := 0) -> Node3D:
+	return Things.make(dish, kind, seed_)
+
+
+## Гнёзда всех стай и свои места игроков. Стоят всегда, а вдали не рисуются.
+func _nests() -> void:
+	main.shore.bend_too(Things.leafy())
+	Things.soil = main.shore.valley._land
+	var all: Array = Fauna.nests()
+	for i in all.size(): add_child(Things.nest("nest%d" % i, all[i].at, all[i].r))
+	for slot in 4: add_child(Things.nest("home%d" % slot, Shore.place(slot), 1.05))
 
 
 ## Ноша у рта каждого, кто её несёт.
@@ -630,7 +625,7 @@ func _carry() -> void:
 			if h[1]: h[1].queue_free()
 			var n: Node3D = null
 			if what >= 0:
-				n = _dish_mesh(FRUIT if what == BERRY else what, 255)
+				n = Things.held(what)
 				n.scale = Vector3.ONE * (0.8 if what in [BERRY, FRUIT, SHELL] else 0.4)
 				add_child(n)
 			h = [what, n]

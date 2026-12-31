@@ -2,6 +2,7 @@
 mod layer;
 mod life;
 mod pack;
+mod props;
 mod sculptor;
 mod voices;
 mod rocks;
