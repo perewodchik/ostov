@@ -4,6 +4,8 @@ extends Control
 # Пока всё хорошо и рядом никого, экран пустой.
 
 const WIDE := 190.0
+## Имена и короткие слова над зверями: на телефоне они втрое меньше.
+const BOLD := 32
 const RED := Color(0.80, 0.24, 0.17)
 
 ## Знак и клавиша, которой на него отвечают.
@@ -33,6 +35,7 @@ func _ready() -> void:
 	add_child(_veil)
 	_veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_keys.modulate.a = 0.0
+	_keys.plate = true
 	add_child(_keys)
 	_night.color = Color(0.015, 0.02, 0.03, 0.0)
 	_night.mouse_filter = MOUSE_FILTER_IGNORE
@@ -75,7 +78,8 @@ func _process(dt: float) -> void:
 
 func _draw() -> void:
 	if _bars > 0.0:
-		var y := size.y - 92.0
+		var y := size.y - 104.0
+		Look.plate(self, Rect2(26, y - 22, WIDE + 66, 74), 0.75 * _bars)
 		for i in 2:
 			var part: float = clampf(_show[i] / 100.0, 0.0, 1.0)
 			var c := Look.PAPER if part > 0.3 else Look.OCHRE
@@ -99,7 +103,7 @@ func _draw() -> void:
 		if id in _sore: _wound(at, b, _sore[id])
 		if life.act_of(b) == Life.THREAT and life.eye_of(b) == life.main.net.slot: _warn(at)
 		elif id in life.asks: _ask(at, life.asks[id])
-		elif life.act_of(b) == Life.LOST and (b != _whom or _mark <= 0.0): _text(at, "потерялся", 21, Color(Look.PAPER, 0.80 + 0.20 * sin(Time.get_ticks_msec() * 0.004)))
+		elif life.act_of(b) == Life.LOST and (b != _whom or _mark <= 0.0): _text(at, "потерялся", BOLD, Color(Look.PAPER, 0.88 + 0.12 * sin(Time.get_ticks_msec() * 0.004)))
 
 
 ## Кого ранили, у того какое-то время видно, сколько в нём осталось сил.
@@ -124,14 +128,15 @@ func _over(b: Beast) -> Variant:
 	if cam == null or cam.is_position_behind(at) or cam.global_position.distance_to(at) > 26.0: return null
 	var p := cam.unproject_position(at) * (size / get_viewport().get_visible_rect().size)
 	# над именем ещё встанет знак, а под верхней строкой, пока она видна, всё чуть ниже
-	var top := 184.0 if life.main.hud._said_left > 0.0 else 98.0
+	var top := 282.0 if life.led >= 0 else 184.0 if life.main.hud._said_left > 0.0 else 98.0
 	return Vector2(clampf(p.x, 90.0, size.x - 90.0), maxf(p.y, top))
 
 
-func _text(p: Vector2, text: String, s: int, c: Color) -> void:
+func _text(p: Vector2, text: String, s: int, c: Color, plate := 1.0) -> void:
 	var f := Look.font(true)
-	var at := p - Vector2(f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, s).x * 0.5, 0)
-	draw_string_outline(f, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, s, 7, Color(Look.NIGHT, 0.60 * c.a))
+	var wide := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, s).x
+	var at := p - Vector2(wide * 0.5, 0)
+	if plate > 0.0: Look.plate(self, Rect2(at + Vector2(-14, -s * 0.72 - 11), Vector2(wide + 28, s * 0.72 + 22)), plate * c.a)
 	draw_string(f, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, s, c)
 
 
@@ -139,8 +144,8 @@ func _text(p: Vector2, text: String, s: int, c: Color) -> void:
 func _wound(p: Vector2, b: Beast, s: Array) -> void:
 	var a := clampf(s[1], 0.0, 1.0)
 	var wide := 64.0
-	var r := Rect2(p + Vector2(-wide * 0.5, 13), Vector2(wide, 4))
-	Look.bar(self, r.grow(1.5), Color(Look.NIGHT, 0.55 * a))
+	var r := Rect2(p + Vector2(-wide * 0.5, 26), Vector2(wide, 5))
+	Look.bar(self, r.grow(3.0), Color(Look.NIGHT, Look.PLATE * a))
 	if s[0] > 2.0: Look.bar(self, Rect2(r.position, Vector2(maxf(wide * s[0] / 100.0, 4.0), 4)), Color(RED if s[0] < 40.0 else Look.OCHRE, 0.95 * a))
 
 
@@ -152,18 +157,18 @@ func _guide() -> void:
 	to.y = 0.0
 	var ahead := -cam.global_basis.z
 	var turn := Vector2(ahead.x, ahead.z).angle_to(Vector2(to.x, to.z))
-	var c := Vector2(size.x * 0.5, 150.0)
+	var c := Vector2(size.x * 0.5, 162.0)
 	var fore := Vector2(sin(turn), -cos(turn))
 	var side := fore.orthogonal()
-	draw_circle(c, 34.0, Color(Look.NIGHT, 0.45), true, -1.0, true)
-	draw_arc(c, 34.0, 0.0, TAU, 48, Color(Look.PAPER, 0.25), 1.5, true)
+	draw_circle(c, 36.0, Color(Look.NIGHT, Look.PLATE), true, -1.0, true)
+	draw_arc(c, 35.0, 0.0, TAU, 48, Color(Look.PAPER, 0.35), 2.0, true)
 	draw_colored_polygon(PackedVector2Array([c + fore * 22.0, c - fore * 13.0 + side * 13.0, c - fore * 6.0, c - fore * 13.0 - side * 13.0]), Look.OCHRE)
-	_text(c + Vector2(0, 62), "домой %d м" % roundi(to.length()), 21, Look.PAPER)
+	_text(c + Vector2(0, 80), "домой %d м" % roundi(to.length()), BOLD, Look.PAPER)
 
 
 ## Рычит на меня: ещё можно отойти.
 func _warn(p: Vector2) -> void:
-	_text(p - Vector2(0, 40), "не подходи", 24, Color(1.0, 0.58, 0.44, 0.88 + 0.12 * sin(Time.get_ticks_msec() * 0.009)))
+	_text(p - Vector2(0, 74), "не подходи", BOLD, Color(1.0, 0.58, 0.44, 0.88 + 0.12 * sin(Time.get_ticks_msec() * 0.009)))
 
 
 ## Показал знак и ждёт такого же: клавиша, слово и сколько ещё ждёт.
@@ -171,18 +176,18 @@ func _ask(p: Vector2, ask: Dictionary) -> void:
 	var a := minf(minf(ask.left * 2.0, (5.0 - ask.left) * 5.0), 1.0)
 	var s: Array = SIGNS[ask.sign]
 	var f := Look.font(true)
-	var word: float = f.get_string_size(s[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x
-	var all := 34.0 + 10.0 + word
-	var o := p + Vector2(-all * 0.5, -72)
-	Look.bar(self, Rect2(o - Vector2(9, 7), Vector2(all + 24, 48)), Color(Look.NIGHT, 0.55 * a))
+	var word: float = f.get_string_size(s[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 28).x
+	var all := 40.0 + 12.0 + word
+	var o := p + Vector2(-all * 0.5, -124)
+	Look.bar(self, Rect2(o - Vector2(9, 7), Vector2(all + 24, 56)), Color(Look.NIGHT, Look.PLATE * a))
 	var cap := StyleBoxFlat.new()
 	cap.bg_color = Color(Look.PAPER, 0.95 * a)
 	cap.set_corner_radius_all(9)
-	draw_style_box(cap, Rect2(o, Vector2(34, 34)))
-	var w := f.get_string_size(s[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x
-	draw_string(f, o + Vector2(17.0 - w * 0.5, 25), s[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(Look.NIGHT, a))
-	draw_string(f, o + Vector2(44, 25), s[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(Look.PAPER, a))
-	Look.bar(self, Rect2(o + Vector2(4, 38), Vector2(maxf((all - 2.0) * ask.left / 5.0, 3.0), 2.5)), Color(Look.OCHRE, 0.9 * a))
+	draw_style_box(cap, Rect2(o, Vector2(40, 40)))
+	var w := f.get_string_size(s[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 28).x
+	draw_string(f, o + Vector2(20.0 - w * 0.5, 30), s[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(Look.NIGHT, a))
+	draw_string(f, o + Vector2(52, 30), s[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(Look.PAPER, a))
+	Look.bar(self, Rect2(o + Vector2(4, 44), Vector2(maxf((all - 2.0) * ask.left / 5.0, 3.0), 2.5)), Color(Look.OCHRE, 0.9 * a))
 
 
 ## Имя и доверие над зверем: пять точек, а у друга сердце.
@@ -196,10 +201,9 @@ func _name(b: Beast, a: float) -> void:
 	elif life.is_friend(b): text = life.name_of(b)
 	var rare := Beast.rare(b.get_meta("own", Vector2i(0, 99)).y)
 	if rare and not life.is_friend(b): text = "%s %s" % [Life.COATS[rare], text]
-	var f := Look.font(true)
-	var wide := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 21).x
-	draw_string_outline(f, p - Vector2(wide * 0.5, 14), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 21, 7, Color(Look.NIGHT, 0.55 * a))
-	draw_string(f, p - Vector2(wide * 0.5, 14), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 21, Color(Look.PAPER, a))
+	var wide := maxf(Look.font(true).get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, BOLD).x, 72.0)
+	Look.plate(self, Rect2(p + Vector2(-wide * 0.5 - 16, -54), Vector2(wide + 32, 74)), a)
+	_text(p - Vector2(0, 19), text, BOLD, Color(Look.PAPER, a), 0.0)
 	var trust := life.trust(b)
 	# доверие изменилось: точки на миг вырастают
 	var beat: float = life.pulses.get(life.id_of(b), 0.0)
@@ -208,8 +212,7 @@ func _name(b: Beast, a: float) -> void:
 		Look.icon(self, "heart", p, 22 * big, Color(Look.OCHRE, a))
 		return
 	for i in 5:
-		var c := p + Vector2((i - 2) * 13.0 * (0.6 + 0.4 * big), 0)
+		var c := p + Vector2((i - 2) * 14.0 * (0.6 + 0.4 * big), 0)
 		var full := clampf(trust / 3.0 - i, 0.0, 1.0)
-		draw_circle(c, 4.6 * big, Color(Look.NIGHT, 0.45 * a), true, -1.0, true)
-		draw_circle(c, 3.2 * big, Color(Look.PAPER, 0.28 * a), true, -1.0, true)
-		if full > 0.0: draw_circle(c, (1.4 + 1.8 * full) * big, Color(Look.OCHRE, a), true, -1.0, true)
+		draw_circle(c, 4.2 * big, Color(Look.PAPER, 0.34 * a), true, -1.0, true)
+		if full > 0.0: draw_circle(c, (1.8 + 2.4 * full) * big, Color(Look.OCHRE, a), true, -1.0, true)

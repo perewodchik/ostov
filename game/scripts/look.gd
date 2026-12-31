@@ -12,6 +12,7 @@ const INK := Color(0.09, 0.075, 0.06)
 const OCHRE := Color(1.0, 0.60, 0.27)
 const NIGHT := Color(0.058, 0.082, 0.100)
 const FONT := preload("res://fonts/onest-Onest.ttf")
+const PLATE := 0.78
 const BIG := 44
 const MID := 28
 const SMALL := 23
@@ -183,6 +184,14 @@ static func _stroke(on: CanvasItem, which: String, c: Vector2, size: float, colo
 static func dot(on: CanvasItem, c: Vector2, r: float, color: Color) -> void:
 	on.draw_circle(c, r + 1.5, Color(PAPER, 0.34), true, -1.0, true)
 	on.draw_circle(c, r, color, true, -1.0, true)
+
+
+## Тёмная плашка под словом поверх мира: одной обводки мало, песок и небо светлее букв.
+static func plate(on: CanvasItem, r: Rect2, much := 1.0) -> void:
+	var s := StyleBoxFlat.new()
+	s.bg_color = Color(NIGHT, PLATE * much)
+	s.set_corner_radius_all(int(minf(minf(r.size.x, r.size.y) * 0.5, 16.0)))
+	on.draw_style_box(s, r)
 
 
 static func bar(on: CanvasItem, r: Rect2, color: Color) -> void:

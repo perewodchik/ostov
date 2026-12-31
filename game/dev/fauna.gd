@@ -1092,9 +1092,62 @@ func _saddle_up(kind: int) -> Beast:
 	life._ask({plea = "ride", beast = life.id_of(b)})
 	await until(func() -> bool: return w.steed == b, 3.0)
 	await until(func() -> bool: return w._up >= 1.0, 5.0)
-	print(">> верх спины над позвоночником %.2f, наклон %.2f" % [b._crest, b._lean])
+	print(">> верх спины над позвоночником %.2f, полуширина %.2f, наклон %.2f" % [b._crest, b._wide, b._lean])
 	await wait(1.0)
 	return b if w.steed == b else null
+
+
+## Надписи над зверем на разном: labels. Снизу на небо, сверху на песок, над водой и ночью.
+func _labels(b: Beast) -> void:
+	life.set_process(false)
+	var cam: Camera3D = main.camera
+	cam.set_process(false)
+	cam.fov = 40
+	life.before = b
+	for n in 4:
+		main.weather.set_now([13.0, 13.0, 7.0, 0.5][n], 0)
+		var at := b.position
+		if n == 2: at = Vector3(-9, 0, 8)
+		at.y = Land.height(at.x, at.z)
+		var eye: Vector3 = at + [Vector3(1.6, 0.25, 2.4), Vector3(1.0, 5.0, 2.2), Vector3(5.0, 1.8, 2.0), Vector3(2.2, 1.1, 3.0)][n]
+		eye.y = maxf(eye.y, Land.height(eye.x, eye.z) + 0.25)
+		main.shore.arrive(eye)
+		b.position = at
+		main.hud.tell("Новый зверь: Хохлач", 9.0)
+		life.asks[life.id_of(b)] = {sign = n % 3, left = 3.0}
+		life.pulses[life.id_of(b)] = 0.6
+		life._panel._sore[life.id_of(b)] = [60.0, 4.0]
+		for k in 10:
+			cam.look_at_from_position(eye, at + Vector3.UP * (0.9 if n == 0 else 0.4))
+			await get_tree().process_frame
+		await _snap("label%d" % n, 0)
+	cam.set_process(true)
+	life.set_process(true)
+
+
+## Один зверь и разные седоки на нём: riders=0,3,5 это номера готовых тел.
+func _riders(b: Beast, kind: String) -> void:
+	w.puppet = Vector4.ZERO
+	for who: String in args.riders.split(","):
+		main.mine.body.preset(int(who))
+		await bot.settle(main.mine)
+		main.mine.remove_meta("sits")
+		await wait(0.8)
+		var cam: Camera3D = main.camera
+		var a: float = w.yaw + float(args.get("turn", "1.25"))
+		var eye := w.position + Vector3(sin(a), 0, cos(a)) * (2.4 + b.box().size.length() * 0.55)
+		eye.y = maxf(Land.height(eye.x, eye.z), Land.water()) + 1.2
+		cam.set_process(false)
+		cam.fov = 40
+		main.shore.arrive(eye)
+		for k in 10: await get_tree().process_frame
+		cam.look_at_from_position(eye, w.position + Vector3.UP * b.body.frame().z * 0.85)
+		await _snap("r%s_%s" % [kind, who], 0)
+		cam.set_process(true)
+	life.get_off()
+	main.mine.body.preset(0)
+	await bot.settle(main.mine)
+	await wait(1.0)
 
 
 ## Верхом: сел, проехал, зверь ударил по слову, слез.
@@ -1193,10 +1246,14 @@ func _look() -> void:
 				await lost_cub()
 				var b: Beast = life.beasts.get(life.led)
 				if b: await _pic("cub", b.position.lerp(w.position, 0.5), 4.6)
+				if b and "labels" in args: await _labels(b)
 			"ride":
 				for kind: String in args.get("pal", "2,5,1").split(","):
 					var b := await _saddle_up(int(kind))
 					if b == null: continue
+					if "riders" in args:
+						await _riders(b, kind)
+						continue
 					w.puppet = Vector4(0, 1, 0, 0)
 					await wait(1.6)
 					main.weather.set_now(float(args.get("hour", "9.5")), 0)

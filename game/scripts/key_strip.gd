@@ -11,6 +11,8 @@ var pairs: Array[Array] = []
 ## 0: строкой, иначе столько столбиков.
 var columns := 0
 var text_size := Look.SMALL
+## Своя тёмная плашка: когда строка лежит прямо на берегу.
+var plate := false
 
 
 static func shore(wings: bool) -> Array[Array]:
@@ -53,6 +55,7 @@ func _cap(key: String) -> float:
 
 func _draw() -> void:
 	var line := CAP + 14.0
+	if plate and pairs: Look.plate(self, Rect2(Vector2.ZERO, size).grow_individual(18, 4, 18, 4))
 	var x := 0.0
 	for i in pairs.size():
 		var at := Vector2(x, 7.0)

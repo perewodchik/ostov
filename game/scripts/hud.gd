@@ -26,7 +26,7 @@ var _net_box := VBoxContainer.new()
 var updates: Updates
 var weather: Weather
 var diary: Diary
-var _said := Look.over(Look.word("", 27)) # короткий ответ на клавишу на берегу
+var _said := Look.word("", 32) # короткий ответ на клавишу на берегу
 var _said_left := 0.0
 var _sky_acts: Array[Button] = []
 var _renew: RoundButton # видна, когда новая версия уже скачана
@@ -132,11 +132,18 @@ func _ready() -> void:
 	_fps.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 22)
 	_fps.grow_vertical = Control.GROW_DIRECTION_BEGIN
 
+	var plate := StyleBoxFlat.new()
+	plate.bg_color = Color(Look.NIGHT, Look.PLATE)
+	plate.set_corner_radius_all(16)
+	plate.set_content_margin_all(12)
+	plate.content_margin_left = 22
+	plate.content_margin_right = 22
+	_said.add_theme_stylebox_override("normal", plate)
 	root.add_child(_said)
 	_said.modulate.a = 0.0
 	root.add_child(_tip)
 	_tip.modulate.a = 0.0
-	_keys_shade = _shade(root, 150.0, 0.55)
+	_keys_shade = _shade(root, 150.0, 0.80)
 	_keys_shade.modulate.a = 0.0
 	_keys_shade.add_child(_keys)
 	_keys.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
@@ -342,7 +349,7 @@ func remind() -> void:
 func tell(text: String, secs := 2.2) -> void:
 	_said.text = text
 	_said.reset_size()
-	_said.position = Vector2((_said.get_viewport_rect().size.x - _said.size.x) * 0.5, 62)
+	_said.position = Vector2((_said.get_viewport_rect().size.x - _said.size.x) * 0.5, 52)
 	_said_left = secs
 
 
