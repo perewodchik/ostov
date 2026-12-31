@@ -5,6 +5,7 @@ extends Node
 #   -- hands                                   мышь: делает ли жест то, что должен
 #   -- clip=папка build=0                      кадры сборки одного зверя подряд
 #   -- seams=папка [seeds=p0,7] [held=1]      стыки кожи крупно: суставы, корни частей, глаза, рога (dev/seams.gd)
+#   -- poses=папка [who=p0] [pose=lie,limp]   долгие позы и жесты (dev/poses.gd)
 #   -- host | seek | join=адрес                два экземпляра: одно и то же ли у них тело
 ## Пустое место справа от полки и слева от зверя.
 const EMPTY := Vector2(700, 300)
@@ -26,7 +27,7 @@ func _ready() -> void:
 	tray = main.hud.tray
 	b = main.mine.body
 	# эти проверки снимают на берегу, а не в студии редактора
-	if ["effects", "bumps", "flight", "exit", "mood", "fists", "looks", "shots", "prey", "seams", "chase", "pan", "cost", "world", "round", "ears", "group"].any(func(k: String) -> bool: return k in args):
+	if ["effects", "bumps", "flight", "exit", "mood", "poses", "fists", "looks", "shots", "prey", "seams", "chase", "pan", "cost", "world", "round", "ears", "group"].any(func(k: String) -> bool: return k in args):
 		main._studio(false)
 	if "count" in args:
 		# подбор качества: дорого, дёшево, не туда-сюда
@@ -81,6 +82,11 @@ func _ready() -> void:
 		add_child(f)
 	elif "mood" in args:
 		var f: Node = load("res://dev/mood.gd").new()
+		f.main = main
+		f.args = args
+		add_child(f)
+	elif "poses" in args:
+		var f: Node = load("res://dev/poses.gd").new()
 		f.main = main
 		f.args = args
 		add_child(f)

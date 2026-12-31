@@ -106,7 +106,7 @@ fn arms(r: &Rest) -> Vec<(Vec3, Vec3, f32)> {
 impl Walker {
     /// Какой высоты камень проходит под брюхом сейчас, м.
     pub fn clear(&self) -> f32 {
-        if self.stance.fall > 0.35 { 0.0 } else { clear(&self.rest, self.hip_height(), self.stance.drop) }
+        if self.stance.fall > 0.35 || self.mien.down() > 0.5 { 0.0 } else { clear(&self.rest, self.hip_height(), self.stance.drop) }
     }
 
     /// Капсулы в осях зверя с нынешним наклоном тела: начало, конец, радиус. Поворот головы не в счёт: взглядом дерево не толкают.
@@ -127,7 +127,7 @@ impl Walker {
         if c.len() == 1 {
             out.push((pose(c[0].0, c[0].1), pose(c[0].0, c[0].1), c[0].1));
         }
-        if self.now.fall < 0.5 {
+        if self.now.fall < 0.5 && self.mien.down() < 0.5 {
             out.extend(columns(r, self.hip_height()));
         }
         out.extend(arms(r).into_iter().map(|(a, b, w)| (pose(a, w), pose(b, w), w)));
