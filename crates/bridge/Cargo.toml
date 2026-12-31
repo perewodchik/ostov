@@ -12,6 +12,7 @@ creature = { path = "../creature" }
 motion = { path = "../motion" }
 sound = { path = "../sound" }
 wire = { path = "../wire" }
+life = { path = "../life" }
 world = { path = "../world" }
 godot = { version = "0.5.6", features = ["api-4-7"] }
 rayon = "1"

@@ -6,5 +6,6 @@ publish.workspace = true
 
 [dependencies]
 creature = { path = "../creature" }
+life = { path = "../life" }
 serde.workspace = true
 postcard.workspace = true

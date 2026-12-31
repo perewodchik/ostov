@@ -1,0 +1,10 @@
+[package]
+name = "life"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+world = { path = "../world" }
+glam.workspace = true
+serde.workspace = true

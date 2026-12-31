@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/creature", "crates/motion", "crates/sound", "crates/wire", "crates/world", "crates/bridge", "crates/launcher"]
+members = ["crates/creature", "crates/motion", "crates/sound", "crates/wire", "crates/world", "crates/bridge", "crates/launcher", "crates/life"]
 exclude = ["spikes"]
 
 [workspace.package]
@@ -19,3 +19,10 @@ opt-level = 2
 
 [profile.release]
 lto = "thin"
+
+# Для быстрой пробы: собирается в разы скорее, работает почти так же. tools/build.sh quick
+[profile.quick]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = true
