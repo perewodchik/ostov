@@ -127,3 +127,9 @@ pub fn pose(l: &RestLimb, hinge: Vec3, hip: Vec3, ankle: Vec3, pin: Vec3) -> ([A
     }
     (out, at)
 }
+
+/// Самое тесное расстояние от бедра до щиколотки.
+pub fn tight(l: &RestLimb, hinge: Vec3) -> f32 {
+    let c = Links::new(l, hinge);
+    c.end(&c.turns(c.bend(0.0))).length()
+}

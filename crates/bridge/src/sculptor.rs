@@ -1547,6 +1547,41 @@ impl Sculptor {
         self.walker.feel(anger, fear);
     }
 
+    /// Долгая поза, всё от 0 до 1 и приходит плавно: рот на высоте `stoop_y` над землёй, лежит, без сознания, крадётся, пугает.
+    #[func]
+    fn set_pose(&mut self, stoop: f32, stoop_y: f32, lie: f32, limp: f32, crouch: f32, bristle: f32) {
+        self.walker.ask = motion::Ask { stoop, stoop_y, lie, limp, crouch, bristle, ..self.walker.ask };
+    }
+
+    /// Жуёт, а нагнувшись, ещё и рвёт траву.
+    #[func]
+    fn set_chew(&mut self, much: f32) {
+        self.walker.ask.chew = much;
+    }
+
+    /// Спит: глаза закрыты, дышит глубоко, у лежачего голова на земле. Лечь просят отдельно, в `set_pose`.
+    #[func]
+    fn set_sleep(&mut self, much: f32) {
+        self.walker.ask.sleep = much;
+    }
+
+    /// Жест: 0 песня, 1 поклон, 2 прыжок от радости, 3 отряхнуться, 4 голову набок, 5 топнуть.
+    #[func]
+    fn gesture(&mut self, kind: i64) {
+        self.walker.gesture(u8::try_from(kind).unwrap_or(u8::MAX));
+    }
+
+    #[func]
+    fn gesturing(&self) -> bool {
+        self.walker.gesturing()
+    }
+
+    /// Насколько закрыты глаза: спит или без сознания.
+    #[func]
+    fn drowse(&self) -> f32 {
+        self.walker.drowse()
+    }
+
     #[func]
     fn mood(&self) -> Vector2 {
         let m = self.walker.mood();

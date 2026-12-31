@@ -180,7 +180,7 @@ func _live(dt: float) -> void:
 		_blink_in = randf_range(2.0, 6.0)
 		_blink = 1.0
 	_blink = move_toward(_blink, 0.0, dt * 5.5)
-	_mats.eye.set_shader_parameter("blink", sin(_blink * PI))
+	_mats.eye.set_shader_parameter("blink", maxf(sin(_blink * PI), body.drowse()))
 	if not _walks:
 		_see()
 
