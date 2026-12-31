@@ -22,6 +22,7 @@ var updraft := Updraft.new()
 var mood := Mood.new()
 var life := Life.new()
 var critters := Critters.new()
+var diary := Diary.new()
 
 
 func _ready() -> void:
@@ -38,6 +39,8 @@ func _ready() -> void:
 	hud = Hud.new(net)
 	hud.updates = updates
 	hud.weather = weather
+	diary.main = self
+	hud.diary = diary
 	mine = _view(0)
 	hud.body = mine.body
 	add_child(hud)
@@ -78,6 +81,7 @@ func _ready() -> void:
 			all.append(Vector3(b.body.frame().z if b.body else 0.6, 1.0, 0))
 		return all
 	add_child(critters)
+	add_child(diary)
 	hud.walk_wanted.connect(go)
 	meter.still = not OS.get_cmdline_user_args().is_empty()
 	meter.picked.connect(func(level: int) -> void:
@@ -247,6 +251,8 @@ func _input(e: InputEvent) -> void:
 	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_TAB and not get_viewport().gui_get_focus_owner() is LineEdit:
 		go(not walk.on)
 		get_viewport().set_input_as_handled()
+	elif hud.paging():
+		return # над страницей мышь не крутит камеру и не бьёт
 	elif walk.on and e is InputEventMouseMotion:
 		camera.turn(e.relative)
 	elif walk.on and e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
@@ -264,7 +270,10 @@ func _unhandled_key_input(e: InputEvent) -> void:
 	var key: int = e.physical_keycode
 	if walk.on and key != KEY_F11:
 		if key == KEY_ESCAPE:
-			go(false)
+			if not hud.shut(): go(false)
+		elif key == KEY_J and not e.echo:
+			for bite: bool in [false, true]: strikes.press(false, bite)
+			hud.turn_page("diary")
 		elif key in [KEY_T, KEY_Y] and not e.echo:
 			hud.tell(weather.turn(key == KEY_T))
 		return
@@ -277,6 +286,8 @@ func _unhandled_key_input(e: InputEvent) -> void:
 			hud.save()
 	elif key in [KEY_DELETE, KEY_BACKSPACE]:
 		hud.editor.throw_away()
+	elif key == KEY_J and not e.echo:
+		hud.turn_page("diary")
 	elif key == KEY_ESCAPE:
 		if not hud.shut():
 			hud.editor.let_go()

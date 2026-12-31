@@ -9,6 +9,8 @@ use std::f32::consts::{PI, TAU};
 
 /// Виды твёрдых деталей: щиток панциря, пояс брони, перо и прядь волос.
 pub const SHELL: f32 = 2.25;
+/// Шип на панцире: красится как обычный, но полый, иначе панцирь весил бы в полтора раза больше.
+pub const SPINE: f32 = 2.06;
 pub const BAND: f32 = 2.40;
 pub const FEATHER: f32 = 3.25;
 pub const HAIR: f32 = 3.40;
@@ -127,7 +129,8 @@ impl Lump {
     }
 
     /// Панцирь: купол повторяет спину под собой. `bands`: из поясов, как у броненосца, иначе из щитков.
-    pub(crate) fn shell(&mut self, high: f32, bands: bool, u: f32, t: [f32; 4], hug: &Hug, span: (f32, f32)) {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn shell(&mut self, high: f32, bands: bool, spikes: bool, u: f32, t: [f32; 4], hug: &Hug, span: (f32, f32)) {
         const A: usize = 14;
         const B: usize = 12;
         let half = (span.1 - span.0) * (0.10 + 0.34 * t[0]);
@@ -185,13 +188,30 @@ impl Lump {
         let inside = normal[na / 2 * (nb + 1) + nb / 2].dot(get(A as i32 / 2, B as i32 / 2).1) < 0.0;
         if !inside { self.hard.index[from..].chunks_mut(3).for_each(|t| t.swap(1, 2)) }
         self.hard.normal = normal.into_iter().map(|n| (if inside { -n } else { n }).normalize_or(Vec3::Y)).collect();
+        if spikes {
+            // шипы рядами: по хребту самые высокие, к краям мельче и ложатся наружу
+            for (row, y) in [0.0f32, 0.42, -0.42, 0.76, -0.76].into_iter().enumerate() {
+                let n = [5, 4, 4, 3, 3][row];
+                for i in 0..n {
+                    let x = (i as f32 - (n - 1) as f32 * 0.5) * [0.36, 0.40, 0.40, 0.46, 0.46][row];
+                    let (a2, b2) = (x * 0.5 + 0.5, y * 0.5 + 0.5);
+                    let (p, n0, back) = (smoothed(a2, b2, &|q| q.0), smoothed(a2, b2, &|q| q.1).normalize_or(Vec3::Y), smoothed(a2, b2, &|q| q.2).normalize_or(Vec3::NEG_Z));
+                    let dome = ((1.0 - x.powi(4)) * (1.0 - y.powi(4))).max(0.0).sqrt();
+                    let p = p + n0 * high * (0.30 + 0.70 * dome);
+                    let h = high * 3.2 * (1.0 - 0.35 * y.abs()) * (1.0 - 0.30 * x.abs());
+                    let w = h * 0.24;
+                    self.hard.tube(&[p - n0 * w * 0.7, p + n0 * h * 0.40 + back * h * 0.06, p + n0 * h * 0.78 + back * h * 0.18, p + n0 * h + back * h * 0.32], &[w, w * 0.66, w * 0.30, 0.001], back.cross(n0), 0.92, SPINE);
+                    self.roots.resize(self.hard.pos.len(), p);
+                }
+            }
+        }
         // под панцирем шерсть не растёт: она торчала бы сквозь него
         self.under = base.iter().map(|q| q.0).collect();
         self.under_r = 0.75 * (0..A).map(|i| get(i as i32, B as i32 / 2).0.distance(get(i as i32 + 1, B as i32 / 2).0)).fold(0.0, f32::max)
             .max((0..B).map(|j| get(A as i32 / 2, j as i32).0.distance(get(A as i32 / 2, j as i32 + 1).0)).fold(0.0, f32::max));
     }
 
-    /// Пучок из одного места: 0 веер, 1 длинные ленты, 2 кисточка, 3 хохолок.
+    /// Пучок из одного места: 0 веер, 1 длинные ленты, 2 кисточка, 3 хохолок, 4 корона.
     pub(crate) fn fan(&mut self, z: f32, kind: u8, s: Seat, t: [f32; 4]) {
         let mut dice = Dice::new(41 + kind as u64);
         let (a, up, side) = (s.axis, s.up, s.side);
@@ -236,6 +256,22 @@ impl Lump {
                     let q = root + (a + o * k * 0.75 * open).normalize() * l * 0.38;
                     let r = q + (a + o * k * 0.20 * open - Vec3::Y * 0.25).normalize() * l * 0.32;
                     self.hard.plume(&[root, q, r, r + (a - o * k * 0.35 - Vec3::Y * 0.5).normalize() * l * 0.32], z * 0.050, o, HAIR, dice.range(0.0, 1.0));
+                }
+            }
+            4 => {
+                // корона: голые стебли веером поперёк головы, на каждом круглое перо с глазком
+                let n = ((8.0 * more).round().max(3.0) as usize) | 1;
+                for i in 0..n {
+                    let f = i as f32 / (n - 1) as f32 * 2.0 - 1.0;
+                    let turn = f * (0.92 * open).min(1.5);
+                    let d = (a * turn.cos() + side * turn.sin()).normalize();
+                    let l = z * (1.0 - 0.14 * f * f) * if i % 2 == 0 { 1.0 } else { 0.82 };
+                    let root = s.p - a * z * 0.05 + side * f * z * 0.045;
+                    let top = root + d * l * 0.74 - s.fwd * l * 0.05;
+                    self.hard.plume(&[root, root + d * l * 0.38, top + d * l * 0.03], z * 0.016, s.fwd, FEATHER, 0.2);
+                    // перо лицом вперёд и чуть назад кончиком
+                    let low = top - d * l * 0.05;
+                    self.hard.plume(&[low, low + d * l * 0.15, low + d * l * 0.29 - s.fwd * l * 0.03], z * 0.105, s.fwd, FEATHER, 0.98);
                 }
             }
             _ => {

@@ -267,9 +267,9 @@ impl Genome {
         self.tweak(i, |p| {
             let Some(l) = &mut p.limb else { return };
             l.end = e;
-            l.toes = match e { End::Bird => 3, _ => 4 };
-            l.foot = k * match e { End::Hoof => 0.10, End::Pad => 0.15, End::Hand => 0.14, End::Claw => 0.18, End::Point => 0.07, _ => 0.19 };
-            l.claw = match e { End::Bird => 0.35, End::Hand => 0.16, End::Pad => 0.10, _ => 0.25 };
+            l.toes = match e { End::Bird => 3, End::Web => 5, _ => 4 };
+            l.foot = k * match e { End::Hoof => 0.10, End::Pad => 0.15, End::Hand => 0.14, End::Claw => 0.18, End::Point => 0.07, End::Web => 0.24, _ => 0.19 };
+            l.claw = match e { End::Bird => 0.35, End::Hand => 0.16, End::Pad => 0.10, End::Web => 0.05, _ => 0.25 };
             if l.stand {
                 // копыто и подошва требуют своей постановки пятки
                 match e {

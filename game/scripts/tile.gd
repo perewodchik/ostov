@@ -4,9 +4,14 @@ extends Control
 
 signal taken(at: Vector2)
 signal hovered(on: bool)
+## Нажали на закрытую.
+signal refused
 
 var title := ""
 var off := false
+## Ещё не открыта: стоит тенью, а под рукой только вздрагивает.
+var locked := false
+var _shake := 0.0
 ## Деталь сейчас в руке: на её месте остаётся точка.
 var gone := false
 var on := false
@@ -29,11 +34,21 @@ func _init(name_: String, side := 168.0) -> void:
 
 func _gui_input(e: InputEvent) -> void:
 	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and e.pressed and not off:
-		taken.emit(e.global_position)
+		if locked:
+			_shake = 1.0
+			refused.emit()
+		else:
+			taken.emit(e.global_position)
 		accept_event()
 
 
-func _process(_dt: float) -> void:
+## Насколько деталь сейчас в стороне от своего места.
+func sway() -> float:
+	return sin(_shake * 26.0) * 9.0 * _shake
+
+
+func _process(dt: float) -> void:
+	_shake = maxf(_shake - dt * 2.6, 0.0)
 	queue_redraw()
 
 

@@ -17,19 +17,21 @@ pub enum Family {
     Eye { pupil: Pupil, top: f32, low: f32, out: f32, stalk: f32, brow: f32 },
     /// Череп с челюстью: ширина, кончик морды, где глаз кончал бы морду, челюсть, пасть, зубы.
     Jaws { wide: f32, muzzle: f32, snout: f32, jaw: f32, gape: f32, teeth: f32, sink: f32 },
-    Beak { long: f32, hook: f32, deep: f32 },
+    /// `spoon`: во сколько раз кончик шире корня, 0 острый.
+    Beak { long: f32, hook: f32, deep: f32, spoon: f32 },
     /// Хобот или щупальце: изгиб и сужение.
     Trunk { curl: f32, taper: f32 },
-    Ear { wide: f32, tip: f32, bowl: f32, limp: f32 },
+    /// `tuft`: на кончике кисть из волос.
+    Ear { wide: f32, tip: f32, bowl: f32, limp: f32, tuft: bool },
     Horn { curl: f32, thick: f32, flat: f32, prongs: u8 },
     /// Ряд вдоль тела: 0 шипы, 1 пластины, 2 бугры.
     /// 3 перья, 4 конская грива.
     Row { kind: u8 },
     /// Кольцо вокруг шеи: грива льва или воротник из перьев.
     Ruff { hair: bool },
-    /// Панцирь из щитков или из поясов.
-    Shell { bands: bool },
-    /// Пучок из одного места: 0 веер, 1 ленты, 2 кисточка, 3 хохолок.
+    /// Панцирь из щитков или из поясов, гладкий или с шипами.
+    Shell { bands: bool, spikes: bool },
+    /// Пучок из одного места: 0 веер, 1 ленты, 2 кисточка, 3 хохолок, 4 корона.
     Fan { kind: u8 },
     Fluke,
     Fin { long: f32, rays: u8 },
@@ -88,7 +90,7 @@ const fn jaws(wide: f32, muzzle: f32, snout: f32, jaw: f32, gape: f32, teeth: f3
     Design { group: Group::Mouths, family: Family::Jaws { wide, muzzle, snout, jaw, gape, teeth, sink }, size, min: 0.12, max: 1.1, axis: v(1.0, 0.0, 0.0), tint: [0; 3] }
 }
 const fn ear(wide: f32, tip: f32, bowl: f32, limp: f32, size: f32) -> Design {
-    Design { group: Group::Ears, family: Family::Ear { wide, tip, bowl, limp }, size, min: 0.04, max: 0.7, axis: v(0.55, 0.95 - limp, -0.22), tint: [0; 3] }
+    Design { group: Group::Ears, family: Family::Ear { wide, tip, bowl, limp, tuft: false }, size, min: 0.04, max: 0.7, axis: v(0.55, 0.95 - limp, -0.22), tint: [0; 3] }
 }
 const fn horn(curl: f32, thick: f32, flat: f32, prongs: u8, size: f32) -> Design {
     Design { group: Group::Horns, family: Family::Horn { curl, thick, flat, prongs }, size, min: 0.03, max: 0.9, axis: v(0.55, 0.85, -0.30), tint: [0; 3] }
@@ -118,8 +120,8 @@ pub const DESIGNS: [Design; 44] = [
     jaws(0.82, 0.148, 0.36, 0.20, 0.0, 0.0, 0.20, 3.2),
     jaws(1.60, 0.235, 0.54, 0.10, 0.16, 0.25, 0.42, 2.0),
     jaws(1.10, 0.170, 0.46, 0.95, 0.26, 1.9, 0.26, 2.3),
-    Design { group: Group::Mouths, family: Family::Beak { long: 1.0, hook: 0.8, deep: 0.62 }, size: 1.5, min: 0.06, max: 0.7, axis: v(1.0, 0.0, 0.0), tint: [0; 3] },
-    Design { group: Group::Mouths, family: Family::Beak { long: 1.7, hook: 0.15, deep: 0.36 }, size: 1.7, min: 0.06, max: 0.9, axis: v(1.0, 0.0, 0.0), tint: [0; 3] },
+    Design { group: Group::Mouths, family: Family::Beak { long: 1.0, hook: 0.8, deep: 0.62, spoon: 0.0 }, size: 1.5, min: 0.06, max: 0.7, axis: v(1.0, 0.0, 0.0), tint: [0; 3] },
+    Design { group: Group::Mouths, family: Family::Beak { long: 1.7, hook: 0.15, deep: 0.36, spoon: 0.0 }, size: 1.7, min: 0.06, max: 0.9, axis: v(1.0, 0.0, 0.0), tint: [0; 3] },
     Design { group: Group::Mouths, family: Family::Trunk { curl: 1.0, taper: 0.55 }, size: 3.6, min: 0.12, max: 1.4, axis: v(1.0, -0.15, 0.1), tint: [0; 3] },
     // уши
     ear(0.50, 0.09, 1.0, 0.0, 1.5),
@@ -160,7 +162,7 @@ pub const DESIGNS: [Design; 44] = [
 ];
 
 /// Тех, кого нет в сплошном списке выше, проще дописать здесь.
-pub const MORE: [Design; 17] = [
+pub const MORE: [Design; 25] = [
     Design { group: Group::Fins, family: Family::Club, size: 1.5, min: 0.04, max: 0.5, axis: v(1.0, 0.0, 0.0), tint: [0; 3] },
     Design { group: Group::Fins, family: Family::Sting, size: 1.7, min: 0.04, max: 0.5, axis: v(1.0, 0.2, 0.0), tint: [0; 3] },
     Design { group: Group::Horns, family: Family::Horn { curl: 0.0, thick: 1.5, flat: 0.95, prongs: 0 }, size: 0.7, min: 0.02, max: 0.5, axis: v(1.0, 0.0, 0.0), tint: [0; 3] },
@@ -173,8 +175,8 @@ pub const MORE: [Design; 17] = [
     Design { group: Group::Plumes, family: Family::Ruff { hair: false }, size: 1.9, min: 0.05, max: 0.6, axis: v(1.0, 0.0, 0.0), tint: [0; 3] },
     Design { group: Group::Plumes, family: Family::Fan { kind: 3 }, size: 2.2, min: 0.05, max: 0.7, axis: v(1.0, 0.35, -0.25), tint: [0; 3] },
     // панцири
-    Design { group: Group::Spikes, family: Family::Shell { bands: false }, size: 0.62, min: 0.02, max: 0.35, axis: v(1.0, 0.0, 0.0), tint: [0; 3] },
-    Design { group: Group::Spikes, family: Family::Shell { bands: true }, size: 0.42, min: 0.02, max: 0.25, axis: v(1.0, 0.0, 0.0), tint: [0; 3] },
+    Design { group: Group::Spikes, family: Family::Shell { bands: false, spikes: false }, size: 0.62, min: 0.02, max: 0.35, axis: v(1.0, 0.0, 0.0), tint: [0; 3] },
+    Design { group: Group::Spikes, family: Family::Shell { bands: true, spikes: false }, size: 0.42, min: 0.02, max: 0.25, axis: v(1.0, 0.0, 0.0), tint: [0; 3] },
     // хвосты
     Design { group: Group::Fins, family: Family::Fan { kind: 0 }, size: 7.0, min: 0.10, max: 1.5, axis: v(1.0, 0.15, 0.0), tint: [0; 3] },
     Design { group: Group::Fins, family: Family::Fan { kind: 1 }, size: 6.5, min: 0.12, max: 1.8, axis: v(1.0, 0.10, 0.0), tint: [0; 3] },
@@ -183,7 +185,19 @@ pub const MORE: [Design; 17] = [
     // крыло из перьев и крыло дракона
     limb(Limb { end: End::Plume, thick: 0.080, thin: 0.024, reach: v(1.05, 0.30, 0.10), upper: 0.42, straight: 0.88, toes: 1, foot: 0.40, claw: 0.0, ..ARM }),
     limb(Limb { end: End::Dragon, thick: 0.090, thin: 0.027, reach: v(1.00, 0.42, 0.22), upper: 0.46, straight: 0.84, toes: 2, foot: 0.70, claw: 0.22, ..ARM }),
+    // подарки диких видов, по порядку `species`: пока вид не покорён, на полке стоит тень
+    Design { family: Family::Ear { wide: 0.78, tip: 0.14, bowl: 0.70, limp: 1.45, tuft: true }, max: 0.8, ..ear(0.78, 0.14, 0.70, 1.45, 2.3) },
+    Design { group: Group::Mouths, family: Family::Beak { long: 1.9, hook: 0.10, deep: 0.36, spoon: 1.7 }, size: 1.7, min: 0.06, max: 0.9, axis: v(1.0, 0.0, 0.0), tint: [0; 3] },
+    Design { group: Group::Spikes, family: Family::Shell { bands: false, spikes: true }, size: 0.62, min: 0.02, max: 0.35, axis: v(1.0, 0.0, 0.0), tint: [0; 3] },
+    limb(Limb { thick: 0.135, thin: 0.028, upper: 0.46, straight: 0.76, meta: 0.42, heel: 0.62, toes: 4, foot: 0.24, claw: 0.12, ..LEG }),
+    jaws(0.60, 0.078, 0.28, 0.42, 0.26, 1.15, 0.20, 3.3),
+    Design { axis: v(1.0, -0.90, 0.30), ..horn(-1.10, 1.25, 0.42, 0, 1.6) },
+    Design { group: Group::Plumes, family: Family::Fan { kind: 4 }, size: 2.6, min: 0.05, max: 0.7, axis: v(1.0, 0.35, -0.25), tint: [0; 3] },
+    end(End::Web),
 ];
+
+/// Первая деталь, которую дарят дикие виды: дальше они идут по порядку видов.
+pub const GIFTS: usize = 61;
 
 pub fn design(i: u8) -> Option<&'static Design> {
     let i = i as usize;

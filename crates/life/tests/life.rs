@@ -353,3 +353,28 @@ fn a_newcomer_is_welcome() {
         assert!(met.is_some_and(|t| t < 120.0) && me.hp == 100 && me.food > 45);
     }
 }
+
+/// Старые друзья приходят к своему гнезду, не больше трёх, и только когда игрок дома.
+#[test]
+fn old_friends_come_home() {
+    let mut w = Wild::new(8);
+    let home = world::land::PLACES[1];
+    let mine = |w: &Wild| w.shot(None).beasts.iter().filter(|b| b.trust[1] == 15).count();
+    let step = |w: &mut Wild, at: glam::Vec2, secs: f32| for _ in 0..(secs / DT) as usize {
+        w.step(DT, &[Folk::default(), man(Vec3::new(at.x, 0.0, at.y), Vec3::ZERO), Folk::default(), Folk::default()], 10.0, 0.0);
+    };
+    step(&mut w, home + glam::Vec2::X * 40.0, 0.2);
+    w.plea(1, &Plea::Old { kind: 0 });
+    assert_eq!(mine(&w), 0, "вдали от гнезда друзей не встречают");
+    step(&mut w, home, 0.2);
+    w.plea(1, &Plea::Old { kind: 200 });
+    for kind in [0, 5, 7, 3] {
+        w.plea(1, &Plea::Old { kind });
+    }
+    assert_eq!(mine(&w), 3, "друзей не больше трёх");
+    assert!(w.deeds().iter().all(|d| !matches!(d, Deed::Gift { .. })), "за старого друга подарка второй раз нет");
+    step(&mut w, home, 40.0);
+    assert_eq!(mine(&w), 3, "друзья разбежались");
+    w.left(1);
+    assert_eq!(mine(&w), 0);
+}

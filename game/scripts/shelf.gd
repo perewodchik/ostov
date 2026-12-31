@@ -6,13 +6,35 @@ extends Control
 const UNIT := 100.0 # столько точек экрана в метре полки
 ## Как сидит каждая группа, чтобы все смотрели на три четверти, к зверю.
 ## Где ровно отрезать деталь от тела, в долях её длины: стебель, клювы, хобот, висячее ухо.
-const HEAD := {4: 0.26, 12: 0.05, 13: 0.05, 14: 0.12, 18: 0.44, 45: 0.32}
+const HEAD := {4: 0.26, 12: 0.05, 13: 0.05, 14: 0.12, 18: 0.44, 45: 0.32, 61: 0.40, 62: 0.17}
 const WAY := {0: Vector3(0.95, 0.10, 0.42), 1: Vector3(0.80, 0.12, 0.62), 2: Vector3(0.70, 0.35, 0.75), 3: Vector3(0.75, 0.30, 0.75),
 	4: Vector3(1.0, 0.12, 0.45), 5: Vector3(0.8, 0.2, 0.8), 6: Vector3(0.9, 0.35, 0.75), 7: Vector3(1.0, 0.30, 0.35), 8: Vector3(1.0, 0.3, -0.35), 9: Vector3(1.0, 0.30, 0.35)}
 ## Образцы красок лежат на той же полке: 100 + узор, 110 + покров, 120 + набор красок.
 const PATTERN := 100
 const COVER := 110
 const SET := 120
+
+## Закрытые детали стоят тенью: та же живая деталь, залитая ночью, с тонким светлым краем.
+const VEIL := "shader_type canvas_item;
+render_mode blend_premul_alpha;
+uniform vec4 shut[4];
+uniform int many = 0;
+varying vec2 at;
+void vertex() { at = VERTEX; }
+void fragment() {
+	for (int i = 0; i < many; i++) {
+		vec2 d = abs(at - shut[i].xy) - shut[i].zw;
+		if (max(d.x, d.y) < 0.0) {
+			float a = COLOR.a;
+			float least = a;
+			for (int k = 0; k < 8; k++) {
+				float w = float(k) * 0.7854;
+				least = min(least, texture(TEXTURE, UV + vec2(cos(w), sin(w)) * TEXTURE_PIXEL_SIZE * 2.2).a);
+			}
+			COLOR.rgb = mix(vec3(0.030, 0.042, 0.050), vec3(0.42, 0.44, 0.44), clamp(a - least, 0.0, 1.0)) * a;
+		}
+	}
+}"
 
 class Item:
 	var id := 0
@@ -41,6 +63,7 @@ var _held_px := 100.0
 var _hide := {}
 var _dirty := 3
 var _dim := 0.0
+var _shut: Array[Vector4] = []
 var _hot: Item
 
 
@@ -78,8 +101,10 @@ func _ready() -> void:
 	_eye.current = true
 	_hand_eye.current = true
 	_hand.size = Vector2i(8, 8)
-	material = CanvasItemMaterial.new()
-	material.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA
+	var veil := Shader.new()
+	veil.code = VEIL
+	material = ShaderMaterial.new()
+	material.shader = veil
 	resized.connect(_fit)
 	_fit()
 
@@ -192,7 +217,7 @@ func _pose(it: Item) -> void:
 		m.set_shader_parameter("whole", g in [0, 3] and look != 4)
 		m.set_shader_parameter("light", 0.55)
 		m.set_shader_parameter("root", 0.13 if g == 3 else 0.0)
-		m.set_shader_parameter("crop", Vector4(h.at.x, h.at.y, h.at.z, {0: h.wide * 0.50 if look != 4 else 0.0, 1: h.reach * (0.36 if look > 11 else 0.0)}.get(g, 0.0)))
+		m.set_shader_parameter("crop", Vector4(h.at.x, h.at.y, h.at.z, {0: h.wide * 0.50 if look != 4 else 0.0, 1: h.reach * (0.36 if look in [12, 13, 14, 62] else 0.0)}.get(g, 0.0)))
 	# у лап, хвостов и стебля обрез ровный: плоскость сразу за тем местом, где они выходят из тела
 	var j: PackedVector3Array = h.joints
 	var trim := Vector4(0, 0, 0, -1)
@@ -204,8 +229,8 @@ func _pose(it: Item) -> void:
 		# режем поперёк самой лапы: кисть и большой палец заходят за плоскость плеча
 		var along := (j[1] - j[0]).normalized()
 		if g == 5: along = (along + (j[3] - j[0]).normalized()).normalized()
-		trim = Vector4(along.x, along.y, along.z, (j[0] + along * h.wide * (1.0 if g == 5 else 1.6)).dot(along))
-	elif look in [52, 55, 56, 57]:
+		trim = Vector4(along.x, along.y, along.z, (j[0] + along * h.wide * (1.0 if g == 5 else 0.8 if look == 64 else 1.6)).dot(along))
+	elif look in [52, 55, 56, 57, 67]:
 		pass # перья и волосы шейдер рисует сами, без комочка под ними
 	elif g in [1, 2, 8] or look == 4:
 		var root: Vector3 = h.at + h.axis * h.reach * (HEAD.get(look, {1: 0.16, 2: 0.30, 8: 0.24}.get(g, 0.2)) as float)
@@ -225,6 +250,8 @@ func _pose(it: Item) -> void:
 	way = (WAY[g] as Vector3).normalized()
 	if look == 4: way = Vector3(0.62, 0.10, 0.80).normalized()
 	if look in [55, 56, 58, 59, 60]: way = Vector3(0.45, 1.0, 0.25).normalized()
+	if look == 67: way = Vector3(0.35, 0.20, 0.95).normalized()
+	if look in [62, 68]: way = Vector3(0.75, 0.85, 0.55).normalized()
 	if look == 43: way = Vector3(0.25, 1.0, 0.45).normalized()
 	var side := Vector3.UP.cross(way).normalized()
 	var up := way.cross(side)
@@ -324,9 +351,15 @@ func _process(dt: float) -> void:
 	if waits == 0 and _queue and not busy:
 		_start(_queue.pop_front())
 	_hot = null
+	var shut: Array[Vector4] = []
 	for it in _shown:
 		if it == _held:
 			continue
+		if it.tile and it.tile.locked and shut.size() < 4:
+			var mid := it.tile.position + it.tile.size * 0.5 + (it.tile.get_parent() as Control).position - position
+			# деталь бывает шире своей клетки: наружу тени просторно, а к соседке только до середины между ними
+			shut.append(Vector4(mid.x + (17.0 if mid.x > size.x * 0.5 else -17.0), mid.y, 108.0, it.tile.size.y * 0.60))
+			if it.tile._shake > 0.0: _dirty = maxi(_dirty, 2)
 		var over: bool = it.tile and it.tile.over and not busy and not it.tile.off
 		if over:
 			_hot = it
@@ -335,6 +368,10 @@ func _process(dt: float) -> void:
 		it.come = move_toward(it.come, 1.0 if it.ready else 0.0, dt * 6.0)
 		if was != Vector2(it.lift, it.come):
 			_dirty = maxi(_dirty, 1)
+	if shut != _shut:
+		_shut = shut
+		material.set_shader_parameter("many", shut.size())
+		if shut: material.set_shader_parameter("shut", shut + ([Vector4(), Vector4(), Vector4()] as Array[Vector4]).slice(0, 4 - shut.size()))
 	var dim := 1.0 if _hot else 0.0
 	if not is_equal_approx(_dim, dim):
 		_dim = move_toward(_dim, dim, dt * 6.0)
@@ -348,7 +385,7 @@ func _process(dt: float) -> void:
 			if it.view.visible:
 				var c := it.tile.position + it.tile.size * 0.5 + (it.tile.get_parent() as Control).position - position
 				var e := ease(it.lift, 0.4)
-				_place(it, Vector3(c.x - size.x * 0.5, size.y * 0.5 - c.y, 0) / UNIT, it.box * ease(it.come, 0.35) * (1.0 + 0.18 * e), -0.30 * e)
+				_place(it, Vector3(c.x + it.tile.sway() - size.x * 0.5, size.y * 0.5 - c.y, 0) / UNIT, it.box * ease(it.come, 0.35) * (1.0 + 0.18 * e), -0.30 * e)
 		_port.render_target_update_mode = SubViewport.UPDATE_ONCE
 		queue_redraw()
 

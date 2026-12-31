@@ -1218,7 +1218,7 @@ impl Sculptor {
             b.nodes.iter_mut().for_each(|n| (n.half_w, n.half_h) = (n.half_w * 0.30, n.half_h * 0.30));
         }
         let (u, dir) = match Self::design_group(look) {
-            9 if look == 52 => (1.0, Vec3::new(0.0, 1.0, 0.0)),
+            9 if look == 52 || look == 67 => (1.0, Vec3::new(0.0, 1.0, 0.0)),
             9 => (1.5, Vec3::Y),
             0 => (1.2, Vec3::new(1.0, 0.25, 0.0)),
             1 => (0.0, Vec3::Z),
@@ -1260,7 +1260,14 @@ impl Sculptor {
             let mut g = match what.as_str() {
                 "cover" => return g.with_cover([Cover::Skin, Cover::Scales, Cover::Fur][i.clamp(0, 2) as usize]),
                 "pattern" => return g.with_pattern([Pattern::Plain, Pattern::Stripes, Pattern::Spots, Pattern::Net][i.clamp(0, 3) as usize]),
-                "palette" => return g.with_palette(i.max(0) as usize),
+                "palette" => {
+                    let i = i.max(0) as usize;
+                    // после готовых наборов идут окрасы диких видов
+                    let Some(k) = i.checked_sub(zoo::PALETTES.len()).filter(|k| *k < creature::species::SPECIES) else { return g.with_palette(i) };
+                    let (mut g, h) = (g.clone(), creature::species::species(k).hide);
+                    (g.hide.back, g.hide.belly, g.hide.accent, g.hide.mark) = (h.back, h.belly, h.accent, h.mark);
+                    return g;
+                }
                 _ => g.clone(),
             };
             match what.as_str() {
@@ -1292,10 +1299,11 @@ impl Sculptor {
         })
     }
 
-    /// Готовые сочетания красок: спина, живот, яркое, рисунок на каждое.
+    /// Готовые сочетания красок: спина, живот, яркое, рисунок на каждое. Последние восемь сняты с диких видов.
     #[func]
     fn palettes() -> PackedColorArray {
-        zoo::PALETTES.iter().flatten().map(|v| Color::from_rgba8(v[0], v[1], v[2], 255)).collect()
+        let wild = (0..creature::species::SPECIES).map(|i| creature::species::species(i).hide).map(|h| [h.back, h.belly, h.accent, h.mark]);
+        zoo::PALETTES.iter().copied().chain(wild).flatten().map(|v| Color::from_rgba8(v[0], v[1], v[2], 255)).collect()
     }
 
     /// Окрас и покров для шейдеров.
@@ -1676,7 +1684,7 @@ impl Sculptor {
         r.limbs.iter().enumerate().filter(|(_, l)| l.stand).flat_map(|(i, l)| {
             let (p, lift, yaw) = self.walker.step_mark(i);
             let mark = match l.end {
-                End::Paw | End::Hand | End::Wing | End::Plume | End::Dragon => 0.0,
+                End::Paw | End::Hand | End::Wing | End::Plume | End::Dragon | End::Web => 0.0,
                 End::Hoof => 1.0,
                 End::Bird | End::Claw => 2.0,
                 End::Pad | End::Point => 3.0,

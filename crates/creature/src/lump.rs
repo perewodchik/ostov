@@ -3,7 +3,7 @@
 use crate::design::{Family, Pupil};
 use crate::form::{Form, Hard, Part, smax, smin, smooth};
 use crate::plan::Piece;
-use crate::plume::Hug;
+use crate::plume::{HAIR, Hug};
 use crate::surprise::Dice;
 use rayon::prelude::*;
 use glam::{Mat3, Quat, Vec3};
@@ -96,14 +96,14 @@ impl Lump {
         let vary = |t: f32, by: f32| by.powf(2.0 * t - 1.0);
         match piece.design().family {
             Family::Eye { pupil, top, low, out, stalk, brow } => l.eye(z, s, pupil, top * vary(t[0], 1.9), low * vary(t[0], 1.5), out, stalk * vary(t[1], 1.8), brow * vary(t[2], 2.2), piece.tint),
-            Family::Ear { wide, tip, bowl, .. } => l.ear(z, s, (wide * vary(t[0], 1.6)).min(1.4), tip, bowl),
+            Family::Ear { wide, tip, bowl, tuft, .. } => l.ear(z, s, (wide * vary(t[0], 1.6)).min(1.4), tip, bowl, tuft),
             Family::Horn { curl, thick, flat, prongs } => l.horn(z, s, curl + (t[0] - 0.5) * 4.0, thick * vary(t[1], 1.7), flat, prongs),
             Family::Trunk { curl, taper } => l.trunk(z, s, curl + (t[0] - 0.5) * 3.0, taper, vary(t[1], 1.6)),
-            Family::Beak { long, hook, deep } => l.beak(z, s, long * vary(t[0], 1.5), hook, deep * vary(t[1], 1.4)),
+            Family::Beak { long, hook, deep, spoon } => l.beak(z, s, long * vary(t[0], 1.5), hook, deep * vary(t[1], 1.4), spoon),
             Family::Row { kind } => l.row(z, kind, piece.u, t, surf, span),
             Family::Fin { long, rays } => l.fin(z, s, long * vary(t[0], 1.6), rays),
             Family::Ruff { hair } => l.ruff(z, hair, piece.u, t, surf, span),
-            Family::Shell { bands } => l.shell(z, bands, piece.u, t, surf, span),
+            Family::Shell { bands, spikes } => l.shell(z, bands, spikes, piece.u, t, surf, span),
             Family::Fan { kind } => l.fan(z, kind, s, t),
             Family::Fluke => l.fluke(z, s, t),
             Family::Club => l.club(z, s),
@@ -158,7 +158,7 @@ impl Lump {
         self.eye = Some(Eye { c, r, look, along, up, pupil, tint, top, low });
     }
 
-    fn ear(&mut self, len: f32, s: Seat, wide: f32, tip: f32, bowl: f32) {
+    fn ear(&mut self, len: f32, s: Seat, wide: f32, tip: f32, bowl: f32, tuft: bool) {
         let dir = s.axis;
         // раковина смотрит вперёд и вбок
         let face = (Vec3::Z * 0.85 + Vec3::X * 0.75 - Vec3::Y * 0.1).normalize();
@@ -179,6 +179,21 @@ impl Lump {
             let b = Part::cone(base + dir * len * 0.16 + face * wide * (0.12 + 0.25 * thin), base + dir * len * 0.70 + face * wide * (0.10 + 0.25 * thin) + bend, wide * 0.36 * bowl, wide * (0.20 + 0.3 * tip) * bowl, 0.0).flat(face, 0.36);
             self.cut.push(b);
             self.cut_k = 0.03 * len;
+        }
+        if tuft {
+            // кисть на кончике, как у рыси, только свисает вместе с ухом
+            let root = base + dir * len * 0.93 + bend;
+            let across = dir.cross(face);
+            let mut dice = Dice::new(61);
+            for _ in 0..30 {
+                let (x, y) = (dice.range(-1.0, 1.0), dice.range(-1.0, 1.0));
+                let o = across * x + face * y * 0.6;
+                let l = len * 0.46 * dice.range(0.7, 1.15);
+                let a = root + o * len * 0.030 - dir * len * 0.03;
+                let b = a + (dir + o * 0.45).normalize() * l * 0.5;
+                self.hard.plume(&[a, b, b + (dir - o * 0.10 - Vec3::Y * 0.25).normalize() * l * 0.5], len * 0.026, face, HAIR, dice.range(0.0, 1.0));
+            }
+            self.roots.resize(self.hard.pos.len(), root);
         }
         (self.k, self.thin, self.fine) = ((0.16 * len).min(wide * 0.5), true, (0.17 * thin * wide).clamp(0.0052, 0.011));
     }
@@ -241,11 +256,23 @@ impl Lump {
         (self.k, self.fine) = (r0 * 0.9, 0.55);
     }
 
-    fn beak(&mut self, len: f32, s: Seat, long: f32, hook: f32, deep: f32) {
+    fn beak(&mut self, len: f32, s: Seat, long: f32, hook: f32, deep: f32, spoon: f32) {
         let (a, u, x) = (s.axis, s.up, s.side);
         let l = len * long;
         let r = len * deep * 0.42;
         let b = s.p - a * r * 0.7;
+        if spoon > 0.0 {
+            // клюв-ложка: узкий стебель и плоская лопатка на конце, как у колпицы
+            let w = r * spoon;
+            self.spoon(&[b + u * r * 0.18, b + a * l * 0.34 + u * r * 0.20, b + a * l * 0.62 + u * r * 0.10, b + a * l * 0.82 + u * r * 0.06, b + a * l * 0.95 + u * r * 0.04, b + a * l * 1.02],
+                &[(r * 0.72, r * 0.95), (r * 0.46, r * 0.50), (r * 0.48, r * 0.26), (w, r * 0.20), (w * 0.86, r * 0.16), (w * 0.18, r * 0.05)], x);
+            self.jaw = Some((self.hard.pos.len(), b - u * r * 0.10, u.cross(a)));
+            self.spoon(&[b - u * r * 0.30, b + a * l * 0.34 - u * r * 0.30, b + a * l * 0.62 - u * r * 0.24, b + a * l * 0.82 - u * r * 0.22, b + a * l * 0.94 - u * r * 0.20, b + a * l * 1.0 - u * r * 0.14],
+                &[(r * 0.60, r * 0.62), (r * 0.38, r * 0.34), (r * 0.42, r * 0.18), (w * 0.90, r * 0.13), (w * 0.76, r * 0.11), (w * 0.14, r * 0.04)], x);
+            self.parts.push(Part::ball(b + a * r * 0.05, Mat3::from_cols(x, u, a), Vec3::new(r * 0.86, r * 1.14, r * 0.9), r));
+            (self.k, self.fine) = (r * 1.1, 0.6);
+            return;
+        }
         self.hard.tube(
             &[b + u * r * 0.18, b + a * l * 0.38 + u * r * 0.26, b + a * l * 0.78 + u * r * 0.02, b + a * l * 1.02 - u * r * hook * 1.1],
             &[r, r * 0.84, r * 0.46, 0.0015],
@@ -255,6 +282,24 @@ impl Lump {
         self.hard.tube(&[b - u * r * 0.34, b + a * l * 0.40 - u * r * 0.44, b + a * l * 0.80 - u * r * 0.36], &[r * 0.72, r * 0.52, 0.0015], x, 0.78, 3.0);
         self.parts.push(Part::ball(b + a * r * 0.05, Mat3::from_cols(x, u, a), Vec3::new(r * 0.86, r * 1.14, r * 0.9), r));
         (self.k, self.fine) = (r * 1.1, 0.6);
+    }
+
+    /// Роговая трубка, у которой ширина и толщина меняются порознь.
+    fn spoon(&mut self, path: &[Vec3], size: &[(f32, f32)], side: Vec3) {
+        let from = self.hard.pos.len();
+        self.hard.tube(path, &vec![1.0; path.len()], side, 1.0, 3.0);
+        let n = path.len() - 1;
+        for i in from..self.hard.pos.len() {
+            // точка лежала на единичной окружности вокруг оси: растягиваем её по своим полуосям
+            let x = (self.hard.uv[i][0] * n as f32).min(n as f32 - 1e-4);
+            let (k, f) = (x as usize, smooth(0.0, 1.0, x.fract()));
+            let (w, h) = (size[k].0 + (size[k + 1].0 - size[k].0) * f, size[k].1 + (size[k + 1].1 - size[k].1) * f);
+            let o = self.hard.normal[i];
+            let on = side * o.dot(side);
+            let up = o - on;
+            self.hard.pos[i] += on * (w - 1.0) + up * (h - 1.0);
+            self.hard.normal[i] = (on / w.max(1e-4) + up / h.max(1e-4)).normalize_or(o);
+        }
     }
 
     fn row(&mut self, high: f32, kind: u8, u: f32, t: [f32; 4], surf: &Hug, span: (f32, f32)) {

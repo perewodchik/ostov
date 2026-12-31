@@ -61,6 +61,7 @@ fn sole(l: &Limb) -> f32 {
         End::Pad => r * 0.42,
         End::Point => r * 0.35,
         End::Bird => r * 0.16,
+        End::Web => r * 0.13,
         _ => r * 0.22,
     })
     .max(0.010)
@@ -215,6 +216,7 @@ impl Rig {
             End::Hoof => e.hoof(),
             End::Pad => e.pad(),
             End::Bird => e.bird(),
+            End::Web => e.web(),
             End::Point => e.point(),
             End::Wing | End::Plume | End::Dragon if !limb.stand => end = e.finger(),
             _ => e.paw(),
@@ -615,6 +617,41 @@ impl Tip<'_> {
             let c = limb.claw * r * if rear { 0.7 } else { 1.0 };
             if c > 0.004 {
                 self.hard.tube(&[tip, tip + d * c * 0.5 + up * c * 0.16, tip + d * c - up * tr * 0.7], &[tr * 0.8, tr * 0.6, 0.0008], up.cross(d), 0.8, 0.0);
+            }
+        }
+    }
+
+    /// Ласта: длинные пальцы веером и перепонка между ними.
+    fn web(self) {
+        let (r, s, limb) = (self.limb.foot, self.s, self.limb);
+        let up = self.f.y_axis;
+        self.parts.push(Part::cone(self.ankle, self.at(0.0, r * 0.08, 0.0), s * 0.95, (r * 0.20).max(s * 0.8), s * 0.6).flat(up, 0.80));
+        let n = limb.toes.clamp(3, 5);
+        let tr = (r * 0.070).max(0.007);
+        let thin = (r * 0.030).max(0.0062);
+        let toes: Vec<_> = (0..n).map(|i| {
+            let t = i as f32 / (n - 1) as f32 * 2.0 - 1.0;
+            let d = Quat::from_axis_angle(up, t * 0.72) * self.f.z_axis;
+            let long = r * (1.12 - 0.20 * t * t);
+            let root = self.at(t * r * 0.10, r * 0.05, 0.0);
+            (root, d, long, root + d * long + up * (tr - r * 0.17))
+        }).collect();
+        for i in 0..n {
+            let (root, d, long, tip) = toes[i as usize];
+            let mid = root.lerp(tip, 0.5) + up * r * 0.05;
+            self.parts.push(Part::cone(root, mid, tr * 1.35, tr * 1.10, tr));
+            self.parts.push(Part::cone(mid, tip, tr * 1.10, tr * 0.80, tr * 0.6));
+            let c = limb.claw * r;
+            if c > 0.004 {
+                self.hard.tube(&[tip, tip + d * c * 0.5 + up * c * 0.12, tip + d * c - up * tr * 0.5], &[tr * 0.7, tr * 0.5, 0.0008], up.cross(d), 0.8, 0.0);
+            }
+            if i > 0 {
+                // перепонка чуть короче пальцев: край вырезан
+                let (r0, d0, l0, t0) = toes[i as usize - 1];
+                let a = root.lerp(r0, 0.5);
+                let b = (root + (tip - root) * 0.84).lerp(r0 + (t0 - r0) * 0.84, 0.5);
+                let w = (d * long).distance(d0 * l0) * 0.84 * 0.52 + thin;
+                self.parts.push(Part::cone(a, b, tr * 1.5, w, thin * 2.0).flat(up, (thin / w).clamp(0.10, 1.0)));
             }
         }
     }

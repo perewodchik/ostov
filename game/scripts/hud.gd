@@ -25,6 +25,7 @@ var _heading := Look.word("", Look.BIG, Look.PAPER, true)
 var _net_box := VBoxContainer.new()
 var updates: Updates
 var weather: Weather
+var diary: Diary
 var _said := Look.over(Look.word("", 27)) # короткий ответ на клавишу на берегу
 var _said_left := 0.0
 var _sky_acts: Array[Button] = []
@@ -67,6 +68,8 @@ func _ready() -> void:
 	editor.over = over
 	editor.tray = tray
 	tray.body = body
+	tray.diary = diary
+	herd.diary = diary
 	card.body = body
 	card.tray = tray
 	root.add_child(editor)
@@ -115,6 +118,7 @@ func _ready() -> void:
 	_undo = _round(right, "undo", "undo", "Отменить", back)
 	_redo = _round(right, "redo", "redo", "Вернуть", forth)
 	_round(right, "beasts", "beasts", "Звери", func() -> void: turn_page("beasts"))
+	_round(right, "diary", "diary", "Дневник", func() -> void: turn_page("diary"))
 	_round(right, "house", "people", "Играть вместе", func() -> void: turn_page("house"))
 	_round(right, "gear", "menu", "Настройки", func() -> void: turn_page("gear"))
 	root.add_child(right)
@@ -139,6 +143,9 @@ func _ready() -> void:
 	_keys.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_keys.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_keys.offset_bottom = -34
+	# слева внизу здоровье и сытость: строка стоит правее
+	_keys.offset_left = 140
+	_keys.offset_right = 140
 	root.add_child(over)
 	_dusk.color = Color(Look.NIGHT, 0.0)
 	_dusk.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -250,7 +257,19 @@ func _column(root: Control) -> void:
 	_list.columns = 2
 	_list.text_size = 21
 	more.add_child(_list)
-	_pages = {beasts = ["Звери", herd], house = ["Играть вместе", _net_box], gear = ["Настройки", more]}
+	# клавиш стало больше, чем влезает: страница листается колесом
+	var roll := ScrollContainer.new()
+	roll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	roll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	more.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	roll.add_child(more)
+	var page := DiaryPage.new()
+	page.diary = diary
+	diary.changed.connect(func(_kind: int, what: String) -> void:
+		if what == "bone":
+			herd.fill()
+			tray.refresh())
+	_pages = {diary = ["Дневник", page], beasts = ["Звери", herd], house = ["Играть вместе", _net_box], gear = ["Настройки", roll]}
 	for p: Array in _pages.values():
 		p[1].visible = false
 		box.add_child(p[1])
@@ -262,8 +281,13 @@ func turn_page(which: String, stay := false) -> void:
 	_page = "" if _page == which and not stay else which
 	_side.visible = _page != ""
 	get_viewport().gui_release_focus() # иначе поле ввода и дальше забирало бы Tab
-	_ways.visible = _page == ""
-	card.visible = _page == ""
+	_ways.visible = _page == "" and tray.visible
+	card.visible = _page == "" and tray.visible
+	# на берегу мышь крутит камеру, а над страницей снова нужна стрелка
+	if not tray.visible and DisplayServer.get_name() != "headless":
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if _page else Input.MOUSE_MODE_CAPTURED
+	if _page and not tray.visible:
+		_keys_left = 0.0 # низ страницы не спорит со строкой клавиш
 	for k: String in _pages:
 		_pages[k][1].visible = k == _page
 		if k in _icons: _icons[k].on = k == _page
@@ -277,6 +301,10 @@ func turn_page(which: String, stay := false) -> void:
 		editor.look_whole(true)
 	elif was == "beasts" and editor.view.visible:
 		editor.look_for(tray.drawer)
+
+
+func paging() -> bool:
+	return _page != ""
 
 
 ## Закрывает колонку. Правда, если было что закрывать.
@@ -306,7 +334,7 @@ func remind() -> void:
 	if _keys_left > 0.0:
 		_keys_left = 0.0
 		return
-	_keys.lay(KeyStrip.shore(_winged()) + ([["H", "подсказка"]] as Array[Array]))
+	_keys.lay(KeyStrip.brief(_winged()) + ([["H", "убрать"]] as Array[Array]))
 	_keys_left = 9.0
 
 

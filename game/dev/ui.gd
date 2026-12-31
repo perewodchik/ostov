@@ -20,7 +20,7 @@ func _ready() -> void:
 	for i in 5: await get_tree().process_frame
 	while not b.settled(): await get_tree().process_frame
 	ed.look_whole()
-	for pose: String in args.get("poses", "eyes,part,tips,carry,cover,pattern,dyes,sets,beasts,net,gear").split(","):
+	for pose: String in args.get("which", "eyes,part,tips,carry,cover,pattern,dyes,sets,beasts,net,gear").split(","):
 		await _pose(pose)
 		await _snap(pose)
 		await _clear()
@@ -138,6 +138,8 @@ func _pose(pose: String) -> void:
 				while not b.settled(): await get_tree().process_frame
 				for k in 12: await get_tree().process_frame
 				var pic := await Herd.portrait(main.mine, Vector2i(760, 520) if "big" in args else Vector2i(380, 260))
+				# дневнику нужен зверь во всю картинку, без пустых полей
+				if i >= 20 and i < 100: pic = pic.get_region(pic.get_used_rect())
 				pic.save_png("%s/beast%d.png" % [args.ui, i])
 			RenderingServer.render_loop_enabled = false
 		"two":

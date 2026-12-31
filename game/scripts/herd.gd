@@ -10,6 +10,7 @@ const READY := {3: "С нуля", 0: "Пушистый", 1: "Чешуйчаты�
 
 var body: Sculptor
 var view: CreatureView
+var diary: Diary
 var _name := LineEdit.new()
 var _list := GridContainer.new()
 var _note := Look.note("", 21)
@@ -100,8 +101,12 @@ func fill() -> void:
 			DirAccess.remove_absolute(path(n) + ".zver")
 			if FileAccess.file_exists(path(n) + ".png"): DirAccess.remove_absolute(path(n) + ".png")
 			fill())
-	for i: int in READY:
-		var p := _add(READY[i], Look.thumb("beast%d" % i), func() -> void: chosen.emit(func() -> void: body.preset(i)))
+	var ready := READY.duplicate()
+	# дикие виды, чьи кости изучены
+	for k in Diary.KINDS:
+		if diary.studied(k) and not diary.open: ready[20 + k] = diary.name_of(k)
+	for i: int in ready:
+		var p := _add(ready[i], Look.thumb("beast%d" % i), func() -> void: chosen.emit(func() -> void: body.preset(i)))
 		p.name = "beast%d" % i
 		p.mine = false
 	# сверху то, с чего начинают: случайный и комок глины

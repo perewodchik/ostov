@@ -23,11 +23,15 @@ var _cursor := Vector2.ZERO
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		args[a.get_slice("=", 0)] = a.get_slice("=", 1) if "=" in a else "1"
+	if args.get("ui", "1") != "1" and "poses" in args:
+		# у кадров редактора свои позы, звериные тут ни при чём
+		args.which = args.poses
+		args.erase("poses")
 	ed = main.hud.editor
 	tray = main.hud.tray
 	b = main.mine.body
 	# эти проверки снимают на берегу, а не в студии редактора
-	if ["effects", "bumps", "flight", "exit", "mood", "poses", "fists", "looks", "shots", "prey", "fauna", "seams", "chase", "pan", "cost", "world", "round", "ears", "group", "crowd", "flora", "critters"].any(func(k: String) -> bool: return k in args):
+	if ["effects", "bumps", "flight", "exit", "mood", "poses", "fists", "looks", "shots", "prey", "fauna", "diary", "seams", "chase", "pan", "cost", "world", "round", "ears", "group", "crowd", "flora", "critters"].any(func(k: String) -> bool: return k in args):
 		main._studio(false)
 	if "count" in args:
 		# подбор качества: дорого, дёшево, не туда-сюда
@@ -103,6 +107,11 @@ func _ready() -> void:
 		add_child(f)
 	elif "fauna" in args:
 		var f: Node = load("res://dev/fauna.gd").new()
+		f.main = main
+		f.args = args
+		add_child(f)
+	elif "diary" in args:
+		var f: Node = load("res://dev/diary.gd").new()
 		f.main = main
 		f.args = args
 		add_child(f)

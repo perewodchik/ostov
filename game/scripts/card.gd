@@ -29,6 +29,7 @@ func _ready() -> void:
 
 
 static func kind(look: int) -> String:
+	if look >= 61: return ["ear", "beak", "shell", "limb", "jaws", "horn", "fan", ""][look - 61]
 	if look in range(0, 7): return "eye"
 	if look in range(7, 12): return "jaws"
 	if look in [12, 13]: return "beak"

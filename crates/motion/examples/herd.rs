@@ -329,6 +329,9 @@ fn main() {
                 "back" => (Vec3::new(0.7, 0.3, -0.9), None),
                 "top" => (Vec3::new(0.2, 1.0, 0.1), None),
                 "face" => (Vec3::new(0.75, 0.10, 0.85), Some((eye, near))),
+                // стопа, макушка и всё прочее вблизи: смотрим сверху
+                "crown" => (Vec3::new(0.35, 1.0, 0.75), Some((eye, near * 1.3))),
+                "foot" => (Vec3::new(0.6, 1.2, 0.8), Some((Vec3::new(b.w.rest.nodes[0].x + 0.12, 0.05, b.w.rest.nodes[b.w.rest.chest as usize].z), near * 0.7))),
                 "nose" => (Vec3::new(0.15, 0.05, 1.0), Some((eye, near))),
                 "quarter" => (Vec3::new(0.9, 0.14, 0.75), None),
                 _ => (Vec3::new(1.0, 0.08, 0.15), None),

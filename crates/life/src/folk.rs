@@ -1,4 +1,5 @@
 //! Игроки глазами хозяина: здоровье, сытость, что несут, и их просьбы.
+use crate::herd::Herd;
 use crate::kinds::*;
 use crate::wild::*;
 use crate::*;
@@ -15,6 +16,9 @@ const GREEN: f32 = 200.0;
 /// Сколько доверия стоит удар: самому зверю и его стае.
 const HURT: f32 = 8.0;
 const HURT_KIN: f32 = 4.0;
+/// Сколько друзей ходит следом, и как далеко от своего гнезда игрок ещё встречает старых, м.
+const PALS: usize = 3;
+const PORCH: f32 = 12.0;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Person {
@@ -37,6 +41,8 @@ pub(crate) struct Person {
     pub hit_at: f32,
     /// Когда впервые вышел на берег.
     since: Option<f32>,
+    /// Сколько старых друзей уже привёл.
+    olds: usize,
     ate_at: f32,
     sign_at: f32,
     roar_at: f32,
@@ -47,7 +53,7 @@ impl Default for Person {
     fn default() -> Person {
         Person {
             f: Folk::default(), at: PLACES[0], vel: Vec2::ZERO, hp: 100.0, food: 80.0, down: 0.0, shield: 0.0, holds: None, calm: 0.5, still: 0.0, foe: None, call: -1.0,
-            hit_at: -9.0, since: None, ate_at: -9.0, sign_at: -9.0, roar_at: -9.0, was_on: false,
+            hit_at: -9.0, since: None, olds: 0, ate_at: -9.0, sign_at: -9.0, roar_at: -9.0, was_on: false,
         }
     }
 }
@@ -198,7 +204,7 @@ impl Wild {
 
     fn befriend(&mut self, i: usize, s: usize) {
         let many = self.beasts.iter().filter(|b| b.friend == Some(s as u8)).count();
-        if many < 3 && self.beasts[i].friend.is_none() && !self.beasts[i].cub {
+        if many < PALS && self.beasts[i].friend.is_none() && !self.beasts[i].cub {
             let b = &mut self.beasts[i];
             b.friend = Some(s as u8);
             b.task = Task::Free;
@@ -333,6 +339,7 @@ impl Wild {
             }
             Plea::Sign { sign } => self.answer(s, sign),
             Plea::Roar => self.roar(s),
+            Plea::Old { kind } => self.old_friend(s, kind),
             Plea::Call => {
                 self.folk[s].call = now + 9.0;
                 // кто дружен, но жил дома, теперь пойдёт следом
@@ -343,6 +350,24 @@ impl Wild {
                 }
             }
         }
+    }
+
+    /// Старый друг ждёт у гнезда игрока: доверяет сразу, подарка за него второй раз не дают.
+    fn old_friend(&mut self, s: usize, kind: u8) {
+        let me = self.folk[s];
+        let many = self.beasts.iter().filter(|b| b.friend == Some(s as u8)).count();
+        if me.olds >= PALS || many >= PALS || kind as usize >= KINDS.len() || me.at.distance(PLACES[s]) > PORCH {
+            return;
+        }
+        let near = |h: &Herd| h.home.distance(PLACES[s]);
+        let Some(h) = (0..self.herds.len()).filter(|h| self.herds[*h].kind == kind).min_by(|a, b| near(&self.herds[*a]).total_cmp(&near(&self.herds[*b]))) else { return };
+        let k = crate::kinds::kind(kind);
+        let at = self.clear_near(PLACES[s], 5.0 + k.reach, k.wade * 0.3, k.reach + 0.6);
+        let Some(i) = self.join(h, at, false).and_then(|id| self.index(id)) else { return };
+        self.folk[s].olds += 1;
+        let b = &mut self.beasts[i];
+        (b.trust[s], b.friend, b.shy, b.hunger, b.yaw) = (15.0, Some(s as u8), 0.0, 0.2, yaw_to(me.at - at));
+        self.cry(i, cry::GLAD, 1.0);
     }
 
     fn food_near(&self, s: usize, id: u8, arm: f32) -> Option<Food> {

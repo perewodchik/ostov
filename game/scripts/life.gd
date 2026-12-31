@@ -91,7 +91,7 @@ class Track:
 
 func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
-	quiet = not args.is_empty() and not Array(args).any(func(a: String) -> bool: return a.begins_with("fauna"))
+	quiet = not args.is_empty() and not Array(args).any(func(a: String) -> bool: return a.begins_with("fauna") or a.begins_with("diary"))
 	_wild = Fauna.new()
 	if not quiet: Beast.prepare()
 	main.net.herd_came.connect(_take)
@@ -286,8 +286,8 @@ func _sharp(v: CreatureView) -> float:
 		var claws := 0.0
 		for i in v.body.parts():
 			var look := v.body.part_look(i)
-			teeth = maxf(teeth, {8: 0.75, 11: 0.9, 10: 0.25, 12: 0.6, 13: 0.25, 7: 0.1, 9: 0.1}.get(look, 0.0))
-			claws = maxf(claws, {32: 0.7, 33: 0.8, 29: 0.4, 26: 0.35, 31: 0.15, 25: 0.2}.get(look, 0.0))
+			teeth = maxf(teeth, {8: 0.75, 11: 0.9, 10: 0.25, 12: 0.6, 13: 0.25, 7: 0.1, 9: 0.1, 65: 0.85, 66: 0.8}.get(look, 0.0))
+			claws = maxf(claws, {32: 0.7, 33: 0.8, 29: 0.4, 26: 0.35, 31: 0.15, 25: 0.2, 64: 0.2}.get(look, 0.0))
 		_bodies[v] = clampf(teeth * 0.75 + claws * 0.25, 0.0, 1.0)
 	return _bodies[v]
 

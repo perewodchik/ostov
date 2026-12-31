@@ -16,7 +16,7 @@ pub const WEB: f32 = 4.0;
 impl Hard {
     /// Треугольники всего, у чего есть объём: лист перепонки, перо и панцирь без дна в счёт не идут.
     pub fn solid(&self) -> Vec<u32> {
-        self.index.chunks(3).filter(|t| { let k = self.kind[t[0] as usize]; k != crate::skull::BARE && k < 2.1 || (2.6..3.1).contains(&k) }).flatten().copied().collect()
+        self.index.chunks(3).filter(|t| { let k = self.kind[t[0] as usize]; k != crate::skull::BARE && k != crate::plume::SPINE && k < 2.1 || (2.6..3.1).contains(&k) }).flatten().copied().collect()
     }
 }
 

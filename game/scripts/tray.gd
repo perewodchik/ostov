@@ -22,6 +22,7 @@ const BOX := {4: 200.0, 5: 176.0, 7: 184.0, 8: 160.0, 9: 176.0}
 const X := [250.0, 434.0]
 
 var body: Sculptor
+var diary: Diary
 var drawer := -1
 var shelf := Shelf.new()
 var _tabs: Array[RoundButton] = []
@@ -87,6 +88,13 @@ func turn(paint: bool) -> void:
 		open(_last[1 if paint else 0])
 
 
+## В дневнике новое: набор красок мог прибавиться.
+func refresh() -> void:
+	if drawer == SETS:
+		drawer = -1
+		open(SETS)
+
+
 ## Имя того, на что навели: строкой под заголовком.
 func tag(text: String) -> void:
 	_tag.text = text
@@ -139,8 +147,12 @@ func _part(look: int, at: Vector2) -> Tile:
 	# почему деталь не берётся, видно сразу, а не после десятой попытки
 	t.hovered.connect(func(on: bool) -> void:
 		var full := "Больше шести пар лап не поместится" if Sculptor.design_group(look) in [4, 5] and body.parts() < 48 else "Больше 48 деталей не поместится"
-		tag("" if not on else full if t.off else t.title))
-	_sync.append(func() -> void: t.off = not body.room_for(look))
+		tag("" if not on else diary.hint(look) if t.locked else full if t.off else t.title))
+	t.refused.connect(func() -> void: tag(diary.hint(look)))
+	_sync.append(func() -> void:
+		t.locked = diary.locked(look)
+		t.off = not t.locked and not body.room_for(look))
+	t.locked = diary.locked(look)
 	_row.add_child(t)
 	return t
 
@@ -201,12 +213,16 @@ func _patterns() -> void:
 
 
 func _sets() -> void:
-	var many := Sculptor.palettes().size() / 4
+	# последние восемь это окрасы диких видов: открыты тем, кто изучил кость
+	var list := range(Sculptor.palettes().size() / 4 - Diary.KINDS)
+	for k in Diary.KINDS:
+		if diary.studied(k): list.append(Sculptor.palettes().size() / 4 - Diary.KINDS + k)
+	var many := list.size()
 	var tiles := {}
 	var rows := ceili(many / 2.0)
 	var step := minf(168.0, (size.y - 250.0) / rows)
 	for i in many:
-		tiles[Shelf.SET + i] = _blob("palette", i, "", Vector2(X[i % 2], size.y * 0.5 + 26.0 + step * (i / 2 - (rows - 1) * 0.5)), func(_k: int) -> bool: return false)
+		tiles[Shelf.SET + list[i]] = _blob("palette", list[i], "", Vector2(X[i % 2], size.y * 0.5 + 26.0 + step * (i / 2 - (rows - 1) * 0.5)), func(_k: int) -> bool: return false)
 	shelf.lay(tiles, minf(170.0, step * 1.08))
 
 

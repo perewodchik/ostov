@@ -1,6 +1,6 @@
 use creature::glam::{Vec2, Vec3};
 use creature::creature::Body;
-use creature::design::{Group, count, design};
+use creature::design::{Family, GIFTS, Group, count, design};
 use creature::plan::Piece;
 use creature::stick::{Joint, Spot};
 use creature::{Creature, Genome, Mesh, mesh::cell_for, surprise::Dice, zoo};
@@ -37,7 +37,8 @@ fn messy_part(g: &Genome, d: &mut Dice) -> Genome {
         Spot { on, u: d.range(0.0, if on == 0 { g.nodes.len() as f32 - 1.0 } else { 3.5 }), dir, out: 0.0, centred: false }
     };
     if n == 0 || d.pick(3) == 0 {
-        let look = d.pick(count()) as u8;
+        // подарки диких видов проверяются отдельно: с ними под каждым номером вышло бы другое тело
+        let look = d.pick(GIFTS) as u8;
         if design(look).unwrap().group == Group::Ends {
             return if n > 0 { g.with_end(d.pick(n), look) } else { g.clone() };
         }
@@ -508,6 +509,10 @@ fn plumes_are_light_and_hold_on() {
     let was = light(&bare);
     for look in 48..count() as u8 {
         let d = design(look).unwrap();
+        // среди подарков диких видов есть и уши с рогами: им весить положено
+        if look >= GIFTS as u8 && !matches!(d.family, Family::Fan { .. } | Family::Shell { .. }) {
+            continue;
+        }
         for tune in [0.0f32, 0.5, 1.0] {
             for (on, u, dir) in [(0u8, 2.0, Vec3::Y), (0, 5.0, Vec3::new(0.9, 0.3, 0.0)), (0, base.nodes.len() as f32 - 1.0, Vec3::NEG_Z)] {
                 let g = base.with_piece(Piece { on, u, dir: dir.normalize(), size: base.natural_size(look, on, u), tune: [tune; 4], ..Piece::new(look) }, 5);
@@ -520,8 +525,34 @@ fn plumes_are_light_and_hold_on() {
                 assert!(h.pos.len() > bare.hard.pos.len() || d.family == creature::design::Family::Fluke, "{look}: детали не видно");
                 if tune == 0.5 && g.limb_pairs() == base.limb_pairs() && d.family != creature::design::Family::Fluke {
                     // у веера и лент мясистый корешок, на грубой сетке он кажется толще
-                    let most = if matches!(d.family, creature::design::Family::Fan { .. }) { 0.07 } else { 0.01 };
+                    let most = if matches!(d.family, Family::Fan { .. }) { 0.07 } else { 0.01 };
                     assert!((light(&c) / was - 1.0).abs() < most, "{look}: весит {} против {was}", light(&c));
+                }
+            }
+        }
+    }
+}
+
+/// Подарки диких видов сидят где угодно, не рвут кожу и не теряются при сохранении.
+#[test]
+fn gifts_fit_everyone() {
+    for (n, base) in [zoo::fluff(), creature::wild::more()[0].clone(), creature::wild::dressed()[2].clone()].iter().enumerate() {
+        for look in GIFTS as u8..count() as u8 {
+            let d = design(look).unwrap();
+            for tune in [0.0f32, 0.5, 1.0] {
+                for (u, dir) in [(0.0, Vec3::Z), (1.0, Vec3::new(0.6, 0.8, 0.0)), (3.0, Vec3::Y), (3.0, Vec3::new(0.95, -0.3, 0.0)), (base.nodes.len() as f32 - 1.0, Vec3::NEG_Z)] {
+                    let g = if d.group == Group::Ends {
+                        let leg = base.pieces.iter().position(|p| p.is_leg()).unwrap();
+                        base.with_end(leg, look)
+                    } else {
+                        base.with_piece(Piece { u, dir: dir.normalize(), twin: dir.x > 0.0, size: base.natural_size(look, 0, u), tune: [tune; 4], ..Piece::new(look) }, 5)
+                    };
+                    assert_eq!(Genome::from_bytes(&g.to_bytes()).as_ref(), Some(&g), "{look} на {n}: из байтов вышел другой");
+                    let cell = cell_for(g.length(), true);
+                    let c = Creature::new(&g, cell);
+                    let m = Mesh::surface(&c, cell, None, &[], None, creature::mesh::NEVER);
+                    assert!(m.open_edges() == 0 && m.pos.iter().chain(&m.normal).all(|v| v.is_finite()), "{look} на {n}, место {u} {dir}, тонкость {tune}: дыры, рёбер {}", m.open_edges());
+                    assert!(c.hard.pos.iter().all(|p| p.is_finite()), "{look} на {n}: не числа");
                 }
             }
         }

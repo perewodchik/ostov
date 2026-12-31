@@ -158,6 +158,10 @@ pub fn plea(p: &Plea) -> VarDictionary {
         }
         Plea::Roar => name("roar"),
         Plea::Call => name("call"),
+        Plea::Old { kind } => {
+            name("old");
+            d.set("kind", kind as i64);
+        }
     }
     d
 }
@@ -176,6 +180,7 @@ pub fn unplea(d: &VarDictionary) -> Option<Plea> {
         "sign" => Plea::Sign { sign: [Sign::Song, Sign::Bow, Sign::Hop][n("sign")?.min(2) as usize] },
         "roar" => Plea::Roar,
         "call" => Plea::Call,
+        "old" => Plea::Old { kind: n("kind")? },
         _ => return None,
     })
 }
