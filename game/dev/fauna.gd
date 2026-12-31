@@ -1000,7 +1000,34 @@ func lost_cub() -> void:
 	life.happened.disconnect(hear)
 
 
-## Кадры новых встреч: tools/robot.sh fauna=папка look=corpse,cub,coats,dig [kind=0]
+## Кадр со стороны: камера в `far` метрах от места, туда, где её не заслоняют стволы.
+func _pic(name_: String, look: Vector3, far: float, tall := 1.3, up := 0.35, fov := 40.0) -> void:
+	var cam: Camera3D = main.camera
+	cam.set_process(false)
+	cam.fov = fov
+	cam.attributes.dof_blur_far_enabled = false
+	var space := main.get_world_3d().direct_space_state as PhysicsDirectSpaceState3D
+	var best := -INF
+	var eye := Vector3.ZERO
+	for k in 32:
+		var at := look + Vector3(sin(k * TAU / 32), 0, cos(k * TAU / 32)) * far
+		at.y = maxf(Land.height(at.x, at.z), Land.water()) + tall
+		var score := -4.0 * Land.grass(at.lerp(look, 0.5).x, at.lerp(look, 0.5).z) + clampf(at.y - look.y, -1.0, 2.0)
+		for a in 7:
+			var ray := (look - at).rotated(Vector3.UP, (a - 3) * 0.10)
+			if not space.intersect_ray(PhysicsRayQueryParameters3D.create(at, at + ray * 1.1 + Vector3.UP * 0.5)).is_empty(): score -= 2.0
+		if score > best:
+			best = score
+			eye = at
+	cam.look_at_from_position(eye, look + Vector3.UP * up)
+	main.shore.arrive(eye)
+	for i in 20: await get_tree().process_frame
+	cam.look_at_from_position(eye, look + Vector3.UP * up)
+	await _snap(name_, 0)
+	cam.set_process(true)
+
+
+## Кадры новых встреч: tools/robot.sh fauna=папка look=corpse,cub,coats,dig [kind=4]
 func _look() -> void:
 	DirAccess.make_dir_recursive_absolute(args.fauna)
 	get_viewport().disable_3d = true
@@ -1011,45 +1038,76 @@ func _look() -> void:
 	for what: String in args.look.split(","):
 		get_viewport().disable_3d = true
 		main.weather.set_now(float(args.get("hour", "9.5")), 0)
+		main.mine.visible = true
 		match what:
 			"corpse":
-				var kind := int(args.get("kind", "0"))
+				var kind := int(args.get("kind", "4"))
+				main.mine.visible = false
+				main.hud.visible = false
 				await visit(kind)
 				var b := nearest(func(o: Beast) -> bool: return kind_of(o) == kind and not cub(o))
 				life._wild.urge(false, false, life.id_of(b))
 				await until(func() -> bool: return life._dead.size() > 0, 6.0)
-				await wait(1.0)
-				stand(b.position, 3.2)
-				await wait(0.7)
-				await _snap("corpse", kind)
+				await wait(1.5)
+				await _pic("corpse", b.position, 3.4)
+				var at := b.position
+				var id: int = life._dead.keys()[0]
 				for i in 20:
 					if life._dead.is_empty(): break
-					life._ask({plea = "eat", food = life._dead.keys()[0]})
-					stand(b.position, 1.2)
+					stand(at, 1.2)
+					life._ask({plea = "eat", food = id})
 					await wait(0.5)
-				stand(life.foods.values().filter(func(f: Dictionary) -> bool: return f.dish == Life.MEAT and f.kind == kind)[0].at, 3.2)
 				await wait(1.5)
-				await _snap("ribs", kind)
+				await _pic("ribs", at, 3.4)
+				main.hud.visible = true
 			"cub":
 				await lost_cub()
-				await _snap("cub", 0)
+				var b: Beast = life.beasts.get(life.led)
+				if b: await _pic("cub", b.position.lerp(w.position, 0.5), 4.6)
 			"coats":
-				await visit(0)
-				var n := 0
-				for b in life.near(8, 40.0):
-					if kind_of(b) == 0:
-						b.own(100, [1, 4, 6, 100][n % 4])
-						n += 1
-				await wait(0.5)
+				# четверо одного вида в ряд, у каждого свой окрас
+				main.mine.visible = false
+				main.hud.visible = false
+				life.set_process(false)
+				for b: Beast in life.beasts.values(): b.visible = false
+				var row: Array[Beast] = []
+				for n in 4:
+					var b := Beast.make(int(args.get("kind", "0")), false)
+					life.add_child(b)
+					b.own(100, [100, 1, 4, 6][n])
+					row.append(b)
+				while row.any(func(b: Beast) -> bool: return not b.breed.ready):
+					Beast.tend()
+					await get_tree().process_frame
+				var mid := Vector3(-1, 0, 20)
+				for i in 40:
+					for n in 4:
+						var p := mid + Vector3((n - 1.5) * 1.5, 0, 0.3 * (n % 2))
+						p.y = Land.height(p.x, p.z)
+						row[n].drive(0.04, p, 0.35, Vector3.ZERO)
+					await get_tree().process_frame
+				mid.y = Land.height(mid.x, mid.z)
+				var cam: Camera3D = main.camera
+				cam.set_process(false)
+				cam.fov = 36
+				cam.look_at_from_position(mid + Vector3(1.4, 1.3, 7.5), mid + Vector3.UP * 0.5)
+				main.shore.arrive(mid)
+				for i in 20:
+					for b in row: b.drive(0.04, b.position, 0.35, Vector3.ZERO)
+					await get_tree().process_frame
 				await _snap("coats", 0)
+				for b in row: b.queue_free()
+				main.hud.visible = true
+				life.set_process(true)
+				cam.set_process(true)
 			"dig":
 				_behind(main.mine.home, Vector3(4, 0, 6))
 				await wait(1.0)
-				life._ask({plea = "old", kind = 0, own = 90, own2 = 200})
-				await wait(4.0)
+				life._ask({plea = "old", kind = int(args.get("pal", "0")), own = 90, own2 = 200})
+				await wait(6.0)
 				life._wild.urge(false, true, -1)
-				var hit := [false]
-				life.happened.connect(func(d: Dictionary) -> void: if d.deed == "dug": hit[0] = true)
-				await until(func() -> bool: return hit[0], 25.0)
-				await wait(0.4)
-				await _snap("dig", 0)
+				var hit := [{}]
+				life.happened.connect(func(d: Dictionary) -> void: if d.deed == "dug": hit[0] = d)
+				await until(func() -> bool: return not hit[0].is_empty(), 25.0)
+				await wait(0.5)
+				if hit[0] and life.beasts.has(hit[0].beast): await _pic("dig", life.beasts[hit[0].beast].position.lerp(w.position, 0.45), 4.4)
