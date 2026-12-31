@@ -14,8 +14,8 @@ func _ready() -> void:
 	main.hud.visible = false
 	main.set_process(false)
 	main.camera.set_process(false)
-	main.shore.grade(int(args.get("grade", "2")))
 	while not main.mine.body.settled(): await get_tree().process_frame
+	main.shore.grade(int(args.get("grade", "2")))
 	if "levels" in args: await _levels()
 	elif "film" in args: await _film()
 	else: await _cost()
@@ -93,6 +93,7 @@ func _cost() -> void:
 		var took := PackedFloat32Array()
 		var until := time + float(args.get("secs", "6"))
 		while time < until:
+			if turn: main.camera.global_rotate(Vector3.UP, 0.05) # полный круг за две секунды: одни уходят из виду, другие просыпаются
 			lap = Time.get_ticks_usec()
 			_move(1.0 / 60.0)
 			took.append((Time.get_ticks_usec() - lap) / 1000.0)
