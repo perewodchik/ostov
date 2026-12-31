@@ -2,7 +2,7 @@ extends "res://dev/fauna.gd"
 # Первые минуты на берегу: подсказки идут по делам игрока, запах ведёт туда, куда можно дойти.
 #   tools/robot.sh first=check                                       без картинки, все четыре шага по настоящим правилам
 #   tools/robot.sh first=host   и рядом   first=127.0.0.1            в гостях то же, у каждого своё
-#   tools/robot.sh first=папка what=move,run,eat,eat2,friend,diary [hour=10] [who=p0]    кадры; eat2 тот же запах издали и сбоку
+#   tools/robot.sh first=папка what=move,run,eat,eat2,friend,diary [hour=10] [who=p0] [kind=7]    кадры; eat2 тот же запах издали и сбоку
 var f: FirstSteps
 
 
@@ -270,6 +270,11 @@ func _shoot() -> void:
 		for i in {move = 0, run = 1, eat = 1, eat2 = 1, friend = 2, diary = 3}[what]: f.did[i] = true
 		if what == "run": f._more = 8.0
 		await until(func() -> bool: return f._text.size() > 0, 12.0)
+		if what == "friend" and "kind" in args:
+			var b := nearest(func(o: Beast) -> bool: return kind_of(o) == int(args.kind) and f._friendly(o))
+			if b: f._beast = life.id_of(b)
+			f.scent.drop()
+			await wait(1.5)
 		if what in ["eat", "eat2", "friend"]:
 			var far := float(args.get("far", "10"))
 			var way := f.scent.way.duplicate()

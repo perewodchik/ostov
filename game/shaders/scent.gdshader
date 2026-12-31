@@ -24,7 +24,7 @@ void vertex() {
 	// у самой камеры не лезет в глаза
 	thick = smoothstep(0.7, 2.2, d) * mix(1.0, 0.42, step(own, 0.01));
 	// вдоль взгляда прядь сложена гармошкой: там она бледнее
-	thick *= mix(0.45, 1.0, smoothstep(0.08, 0.45, length(cross(normalize(on), eye / d))));
+	thick *= mix(0.36, 1.0, smoothstep(0.08, 0.45, length(cross(normalize(on), eye / d))));
 }
 
 void fragment() {
@@ -36,7 +36,7 @@ void fragment() {
 	vec3 f = seen(SCREEN_UV, texture(depth, SCREEN_UV).r, INV_PROJECTION_MATRIX);
 	a *= smoothstep(0.0, 0.15, VERTEX.z - f.z);
 	ALBEDO = tint;
-	ALPHA = clamp(a * ends(far) * thick * power * 0.56, 0.0, 1.0);
+	ALPHA = clamp(a * ends(far) * thick * power * 0.50, 0.0, 1.0);
 }
 
 // Солнце пронизывает его насквозь: светлый с любой стороны, а вечером и ночью тускнеет вместе со всем.

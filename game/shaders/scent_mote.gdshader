@@ -11,7 +11,7 @@ void vertex() {
 	vec3 at = along(s) + sway(s, floor(own.w * 3.0) / 3.0) + vec3(cos(round_), 0.55 * sin(round_ * 1.3), sin(round_)) * mix(0.04, 0.26, own.w);
 	vec4 mid = VIEW_MATRIX * vec4(at, 1.0);
 	float d = -mid.z;
-	float size = mix(0.012, 0.034, own.y * own.y) * max(1.0, d / 7.0);
+	float size = mix(0.013, 0.040, own.y * own.y) * max(1.0, d / 7.0);
 	glow = ends(s) * power * (0.65 + 0.35 * sin(TIME * mix(0.8, 1.9, own.z) + own.x * 50.0)) * smoothstep(0.7, 2.0, d);
 	POSITION = PROJECTION_MATRIX * (mid + vec4(VERTEX.xy * 2.0 * size, 0.0, 0.0));
 	NORMAL = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
