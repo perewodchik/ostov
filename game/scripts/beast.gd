@@ -199,6 +199,7 @@ func _hang(n: MeshInstance3D, m: Mesh) -> void:
 ## Тело построено: теперь у него есть форма, походка и сетки.
 func _wake_up() -> void:
 	body.twin_of(breed.proto)
+	body.set_easy(1.0)
 	_mats = breed.mats
 	_furry = breed.furry
 	_eyes.material_override = _mats.eye

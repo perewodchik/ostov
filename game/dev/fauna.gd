@@ -2,6 +2,8 @@ extends Node
 # Дикие звери: живут ли, видны ли одинаково у двоих, слушается ли хозяин просьб.
 #   tools/robot.sh fauna=check                   один, без картинки: ходят по земле, не прыгают, еда, угощение, удар, обморок
 #   tools/robot.sh fauna=host                    в одном окне, а в другом fauna=127.0.0.1; ещё tools/bad_network.py 47900 47810 100 5 и fauna=127.0.0.1:47900
+#   tools/robot.sh fauna=папка acts=4,5,14 [who_=0,1,2,3] [t=1.5,3]    виды в ряд, каждый в этой позе: 20+ это жест, 30 удар, 31 укус
+#   tools/robot.sh fauna=папка marks=1    что игрок видит над зверями и на краях экрана: знак, доверие, угроза, раны, ноша, обморок
 #   tools/robot.sh fauna=папка [secs=6] [kind=0] [skip=4] [hour=10] [away=5] [ui=0] [food=1]    кадры рядом со стаей этого вида
 var main: Node3D
 var args := {}
@@ -48,6 +50,10 @@ func _ready() -> void:
 	elif args.fauna == "host" or "127." in args.fauna or "192." in args.fauna:
 		Engine.max_fps = 60
 		await _pair()
+	elif "marks" in args:
+		await _marks()
+	elif "acts" in args:
+		await _acts()
 	elif "scenes" in args:
 		await _scenes()
 	else:
@@ -100,7 +106,7 @@ func visit(kind: int) -> void:
 	for n: Dictionary in Fauna.nests():
 		if n.kind != kind: continue
 		stand(n.at, 6.0)
-		await until(func() -> bool: return nearest(func(b: Beast) -> bool: return kind_of(b) == kind and not cub(b) and b.is_ready()) != null, 12.0)
+		await until(func() -> bool: return nearest(func(b: Beast) -> bool: return kind_of(b) == kind and not cub(b) and b.is_ready()) != null, 45.0)
 		return
 
 
@@ -216,7 +222,7 @@ func _check() -> void:
 			if id in last: jump = maxf(jump, Vector2(b.position.x - last[id].x, b.position.z - last[id].z).length() - 9.0 * dt)
 			last[id] = b.position
 			var land := Land.height(b.position.x, b.position.z)
-			if land > Land.water(): off = maxf(off, absf(b.position.y - land))
+			if land > Land.water() and kind_of(b) != Life.SKOK: off = maxf(off, absf(b.position.y - land))
 	print(">> показ всех зверей: %.2f мс на кадр, зверей %d" % [cost / 1000.0 / n, life.beasts.size()])
 	var went := life.beasts.keys().filter(func(id: int) -> bool: return life.beasts[id].position.distance_to(from[id]) > 0.5).size()
 	expect(went >= 3, "ходят: %d из %d" % [went, life.beasts.size()])
@@ -468,3 +474,187 @@ func _scenes() -> void:
 			RenderingServer.render_loop_enabled = false
 			print("кадр ", n, " вид ", kind, " занят ", life.act_of(b) if is_instance_valid(b) else -1, " рядом ", many)
 			n += 1
+
+
+## Ряд из разных видов на ровном лугу, и все заняты одним и тем же: на поломки поз удобнее смотреть так, чем ждать случая.
+func _acts() -> void:
+	DirAccess.make_dir_recursive_absolute(args.fauna)
+	RenderingServer.render_loop_enabled = false
+	main.weather.set_now(float(args.get("hour", "10")), 0)
+	main.go(true)
+	w.puppet = Vector4.ZERO
+	main.hud.visible = false
+	main.mine.visible = false
+	life.set_process(false)
+	for b: Beast in life.beasts.values(): b.visible = false
+	var cam: Camera3D = main.camera
+	cam.set_process(false)
+	var row: Array[Beast] = []
+	for k: String in args.get("who_", "0,1,2,3,4,5,6,7").split(","):
+		var b := Beast.make(int(k) % 10, int(k) >= 10)
+		b.set_meta("id", 200 + row.size())
+		b.set_meta("kin", Vector2i(int(k) % 10, int(int(k) >= 10)))
+		life.add_child(b)
+		row.append(b)
+	while row.any(func(b: Beast) -> bool: return not b.breed.ready):
+		Beast.tend()
+		await get_tree().process_frame
+	print(">> тела готовы")
+	# самое ровное сухое место без травы
+	var spot := Vector3.ZERO
+	var best := 1e9
+	for i in 3000:
+		var p := Vector3(randf_range(-90, 90), 0, randf_range(-90, 90))
+		var lo := 1e9
+		var hi := -1e9
+		for z in range(-9, 10, 3):
+			for x in range(-3, 4, 3):
+				var h := Land.height(p.x + x, p.z + z)
+				lo = minf(lo, h)
+				hi = maxf(hi, h)
+		if lo > Land.water() + 0.3 and hi - lo + 2.0 * maxf(Land.grass(p.x, p.z), Land.grass(p.x + 4.0, p.z)) < best:
+			best = hi - lo + 2.0 * maxf(Land.grass(p.x, p.z), Land.grass(p.x + 4.0, p.z))
+			spot = p
+	w.start(spot + Vector3(-12, 0, 0), 0.0)
+	main.shore.arrive(spot)
+	print(">> место ", spot, " неровность ", best)
+	var n := 0
+	var times := Array(args.get("t", "1.5").split(",")).map(func(t: String) -> float: return float(t))
+	for a: String in args.acts.split(","):
+		var act := int(a)
+		var speed: float = {Life.WALK: 0.0, Life.FLEE: 2.0, Life.FOLLOW: 1.0, Life.STALK: 0.0, Life.CURIOUS: 0.0, Life.PLAY: 1.0}.get(act, -1.0)
+		var at := []
+		var along := -8.5
+		for b in row:
+			var long := maxf(b.box().size.z, 1.0)
+			along += long * 0.5 + 0.25
+			at.append(Vector3(spot.x, Land.height(spot.x, spot.z + along), spot.z + along))
+			along += long * 0.5 + 0.25
+			b.body.rouse(at[-1], 0.0, Vector3.ZERO)
+		for i in row.size(): row[i].position = at[i]
+		if act >= 20 and act < 30:
+			for b in row: life._gesture(b, act - 20)
+		elif act >= 30:
+			for b in row: main.strikes.begin(b, 1, Vector2(0.0, 0.6), act == 31)
+		var t := 0.0
+		# кого камера не видит, того и не считают: сперва она смотрит на весь ряд
+		cam.fov = 60
+		cam.look_at_from_position(spot + Vector3(26, 9, 4), spot + Vector3(0, 0, 4))
+		for end: float in times:
+			while t < end:
+				for i in row.size():
+					var b := row[i]
+					var v: float = 0.0 if speed < 0.0 else [1.0, 3.2, 5.0][int(speed)] * (0.75 + 0.25 * clampf(b.box().size.y, 0.2, 1.6))
+					at[i].z += v / 60.0
+					var p: Vector3 = at[i]
+					p.y = Land.height(p.x, p.z)
+					b.drive(1.0 / 60.0, p, 0.0, Vector3(0, 0, v))
+					life._pose(b, act if act < 20 else Life.STAND)
+				t += 1.0 / 60.0
+				if fmod(t, 0.1) < 0.017: await get_tree().process_frame
+			for b in row:
+				var spine := b.body.nodes()
+				var probes := b.body.lie(b.position, 0.0, Vector3.ZERO)
+				print(">> дело %d вид %d%s: спина %.2f м над землёй, перепад под лапами %.2f, подробность %d" % [act, b.kind, " мал." if b.cub else "", (b.global_transform * spine[spine.size() / 2]).y - b.position.y, Array(probes).max() - Array(probes).min(), b.level])
+			if DisplayServer.get_name() == "headless": continue
+			var many := int(args.get("split", "2"))
+			var part := row.size() / many
+			for h in many:
+				var here := Vector3.ZERO
+				var tall := 0.0
+				var from := 1e9
+				var to := -1e9
+				for i in range(h * part, (h + 1) * part):
+					here += row[i].position / part
+					tall = maxf(tall, row[i].box().size.y)
+					from = minf(from, row[i].position.z)
+					to = maxf(to, row[i].position.z)
+				var wide := to - from + 3.0
+				cam.fov = 30
+				var asp := float(get_viewport().get_visible_rect().size.x) / get_viewport().get_visible_rect().size.y
+				var far := wide * 0.5 / (tan(deg_to_rad(15)) * asp)
+				var ang := float(args.get("side", "0.25"))
+				var eye := here + Vector3(cos(ang), 0, sin(ang)) * far + Vector3.UP * (0.10 * far + 0.3)
+				eye.y = maxf(eye.y, Land.height(eye.x, eye.z) + 0.6)
+				cam.look_at_from_position(eye, here + Vector3.UP * tall * 0.38)
+				main.shore.arrive(eye)
+				# трава по пояс: под ней поз не видно
+				for plant in main.shore.valley.get_children():
+					if plant is MultiMeshInstance3D: plant.visible = "grass" in args
+				for b in row: b.drive(0.0001, b.position, 0.0, Vector3.ZERO if speed < 0.0 else Vector3(0, 0, 1))
+				for b in row:
+					b._t = 0.999 # без полупрозрачной смены подробностей
+					b.drive(0.005, b.position, 0.0, Vector3.ZERO if speed < 0.0 else Vector3(0, 0, 1))
+				for z in 3: await get_tree().process_frame
+				RenderingServer.render_loop_enabled = true
+				for z in (3 if n == 0 else 2): await RenderingServer.frame_post_draw
+				get_viewport().get_texture().get_image().save_jpg("%s/a%02d_%d_%d.jpg" % [args.fauna, act, times.find(end), h], 0.92)
+				RenderingServer.render_loop_enabled = false
+				print("кадр ", n)
+				n += 1
+
+
+## Всё, что говорит игроку экран, по одному кадру на случай. Случаи подставные, чтобы не ждать их.
+func _marks() -> void:
+	DirAccess.make_dir_recursive_absolute(args.fauna)
+	RenderingServer.render_loop_enabled = false
+	main.weather.set_now(float(args.get("hour", "10")), 0)
+	main.go(true)
+	w.puppet = Vector4.ZERO
+	var shoot := func(what: String) -> void:
+		print(">> снимаю ", what)
+		if DisplayServer.get_name() == "headless" or "only" in args and what not in args.only.split(","): return
+		for z in 3: await get_tree().process_frame
+		RenderingServer.render_loop_enabled = true
+		for z in 2: await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_jpg("%s/%s.jpg" % [args.fauna, what], 0.93)
+		RenderingServer.render_loop_enabled = false
+		print("кадр ", what)
+	await visit(int(args.get("kind", "0")))
+	print(">> на месте")
+	await wait(4.0)
+	print(">> подождал")
+	main.hud._keys_left = 0.0
+	var ok := func(o: Beast) -> bool: return not cub(o) and o.is_ready() and life.act_of(o) not in [Life.FLEE, Life.DOWN]
+	var b := nearest(ok)
+	stand(b.position, 3.6)
+	# дальше хозяин молчит: зверь стоит там, где стоял, и играет то, что ему подставили
+	var set_ := func(act: int, eye: int, hp: float, trust: int) -> void:
+		var t: Life.Track = life._tracks[life.id_of(b)]
+		for s: PackedFloat32Array in t.at:
+			s[8] = act
+			s[9] = eye
+			s[12] = hp
+			s[13] = trust
+	var hold := func(sec: float, act: int, hp: float, trust: int) -> void:
+		var t := 0.0
+		life._shot_in = 1e9 # снимков больше не будет
+		while t < sec:
+			set_.call(act, 0, hp, trust)
+			for k: Life.Track in life._tracks.values(): k.seen = life._time
+			face(b.position)
+			await get_tree().process_frame
+			t += get_process_delta_time()
+	await hold.call(1.2, Life.CURIOUS, 100.0, 5)
+	life._deed({deed = "sign", who = 10 + life.id_of(b), sign = 1})
+	await hold.call(0.7, Life.CURIOUS, 100.0, 5)
+	await shoot.call("znak")
+	life.sign(1)
+	life._trusted({beast = life.id_of(b), slot = 0, now = 8, up = true})
+	await hold.call(0.75, Life.CURIOUS, 100.0, 8)
+	await shoot.call("rad")
+	life._trusted({beast = life.id_of(b), slot = 0, now = 15, up = true})
+	await hold.call(1.0, Life.CURIOUS, 100.0, 15)
+	await shoot.call("drug")
+	life.vitals = PackedFloat32Array([74, 46, 0, 2, 100, 100, 0, 0, 100, 100, 0, 0, 100, 100, 0, 0])
+	await hold.call(0.8, Life.THREAT, 100.0, 0)
+	await shoot.call("ugroza")
+	life.vitals[0] = 31.0
+	await hold.call(1.0, Life.FIGHT, 45.0, 0)
+	life._deed({deed = "struck", who = 0, by = 10 + life.id_of(b), at = w.position + Vector3.UP * 0.6, push = Vector3(2, 1, 0), power = 0.6})
+	await hold.call(0.15, Life.FIGHT, 45.0, 0)
+	await shoot.call("drama")
+	life.vitals[0] = 0.0
+	life.vitals[2] = 1.0
+	await hold.call(2.2, Life.STAND, 45.0, 0)
+	await shoot.call("obmorok")

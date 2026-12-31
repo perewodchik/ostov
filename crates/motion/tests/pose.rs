@@ -28,10 +28,11 @@ fn beasts() -> &'static Vec<(String, Rest)> {
     })
 }
 
-fn asks() -> [(&'static str, Ask); 9] {
+fn asks() -> [(&'static str, Ask); 10] {
     let z = Ask::default();
     [
         ("нагнулся", Ask { stoop: 1.0, chew: 1.0, ..z }),
+        ("пасётся", Ask { stoop: 1.0, chew: 1.0, easy: 1.0, ..z }),
         ("куст", Ask { stoop: 1.0, stoop_y: 0.6, ..z }),
         ("лёг", Ask { lie: 1.0, ..z }),
         ("спит", Ask { lie: 1.0, sleep: 1.0, ..z }),
@@ -147,7 +148,7 @@ fn run(slope: f32, bumps: f32) {
             for _ in 0..90 { step(&mut w, &mut d, 0.0, &hill); }
             let was = if slope == 0.0 && bumps == 0.0 { stand(&mut w, &mut d, &hill) } else { vec![] };
             let mut last = None;
-            let slow = if matches!(pose, "крадётся" | "нагнулся") { 0.5 * w.speeds().0 } else { 0.0 };
+            let slow = if matches!(pose, "крадётся" | "нагнулся" | "пасётся") { 0.5 * w.speeds().0 } else { 0.0 };
             // просит, бросает на полпути, просит снова и держит
             for (secs, on, speed) in [(0.3, true, 0.0), (0.15, false, 0.0), (2.2, true, 0.0), (0.8, true, slow), (1.8, false, 0.0)] {
                 w.ask = if on { ask } else { Ask::default() };
@@ -184,7 +185,7 @@ fn reached(w: &Walker, d: &Drive, ask: &Ask, hill: &dyn Fn(Vec3) -> f32, worst: 
             Some(m) => w.bones[m.bone].transform_point3(m.tip),
             None => w.bones[HEAD].transform_point3(r.snout.0),
         };
-        worst.see("рот не достал", up(tip), 0.10 + 2.0 * r.maw.map_or(r.snout.1, |m| m.r), who);
+        worst.see("рот не достал", up(tip), 0.10 + 0.20 * ask.easy + 2.0 * r.maw.map_or(r.snout.1, |m| m.r), who);
     }
 }
 
@@ -241,7 +242,7 @@ fn a_mess_of_everything_stays_whole() {
         let mut last = None;
         for k in 0..900usize {
             if k % 70 == 0 {
-                let pick = (k / 70 * 7 + n) % 10;
+                let pick = (k / 70 * 7 + n) % 11;
                 w.ask = asks().get(pick).map_or(Ask::default(), |a| a.1);
             }
             if k % 53 == 0 { w.gesture((k / 53 % 6) as u8); }

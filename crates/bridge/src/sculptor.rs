@@ -1553,6 +1553,12 @@ impl Sculptor {
         self.walker.ask = motion::Ask { stoop, stoop_y, lie, limp, crouch, bristle, ..self.walker.ask };
     }
 
+    /// Нагибается без усердия: не задирает зад, а берёт траву там, куда достал.
+    #[func]
+    fn set_easy(&mut self, much: f32) {
+        self.walker.ask.easy = much;
+    }
+
     /// Жуёт, а нагнувшись, ещё и рвёт траву.
     #[func]
     fn set_chew(&mut self, much: f32) {

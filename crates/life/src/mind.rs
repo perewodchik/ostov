@@ -212,6 +212,14 @@ impl Wild {
         if land::edge(b.at) < 12.0 {
             away = (away + (land_start() - b.at).normalize_or(away) * 0.8).normalize_or(away);
         }
+        // мелочь удирает рывками: прыжок вбок, миг передышки и снова, угадай куда
+        let mut dash = 1.0;
+        if b.kind == SKOK && d < 13.0 {
+            let t = self.time / 0.66 + b.id as f32 * 0.37;
+            let odd = (t.floor() as u32 ^ b.id as u32).wrapping_mul(2_654_435_761) >> 30 & 1 == 0;
+            away = Vec2::from_angle(if odd { 0.80 } else { -0.80 }).rotate(away);
+            dash = if t.fract() < 0.75 { 1.0 } else { 0.68 };
+        }
         let to = if b.kind == PLESKUN {
             // в воде он дома
             self.g.shore.iter().filter(|p| (**p - b.at).dot(away) > -2.0).min_by(|p, q| p.distance(b.at).total_cmp(&q.distance(b.at))).map_or(b.at + away * 9.0, |p| *p + self.g.down(*p) * 9.0)
@@ -220,7 +228,7 @@ impl Wild {
         };
         // выдохся или ранен: бежит медленнее
         let tired = if b.wind > 1.5 { 1.0 } else { 0.78 } * (0.70 + 0.30 * (b.hp / b.full_hp()).clamp(0.0, 1.0));
-        let pace = b.pace(2) * tired * if d > 14.0 { 0.72 } else { 1.0 } * b.bold.clamp(0.93, 1.05);
+        let pace = b.pace(2) * dash * tired * if d > 14.0 { 0.72 } else { 1.0 } * b.bold.clamp(0.93, 1.05);
         b.go(to, pace, 0.5, Act::Flee);
         b.want.eye = b.scarer;
         self.beasts[i] = b;
