@@ -61,10 +61,15 @@ jobs:
           ./godot/godot_console.exe --headless --path game --import
 
       - name: Мышь и две копии игры
-        timeout-minutes: 5
+        timeout-minutes: 15
         run: |
-          ./godot/godot_console.exe --headless --path game -- hands > hands.txt 2>&1 || true
-          cat hands.txt; grep -q "ИТОГ: всё верно" hands.txt
+          # части идут отдельно и по ускоренным часам, самая долгая рядом с остальными
+          hands() { timeout 400 ./godot/godot_console.exe --headless --fixed-fps 60 --path game -- hands=$1 > hands_$1.txt 2>&1 || true; }
+          hands e & long=$!
+          for k in a b c d; do hands $k; done
+          wait $long
+          for k in a b c d e; do echo "== $k"; cat hands_$k.txt; done
+          for k in a b c d e; do grep -q "ИТОГ: всё верно" hands_$k.txt || { echo "часть $k не прошла"; exit 1; }; done
           ./godot/godot_console.exe --headless --path game -- host > host.txt 2>&1 &
           sleep 4
           ./godot/godot_console.exe --headless --path game -- seek > guest.txt 2>&1 || true

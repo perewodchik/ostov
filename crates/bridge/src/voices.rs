@@ -1,6 +1,7 @@
 //! Голос тела для Godot. Считается в своём потоке: кадр не ждёт, пока зверь прокашляется.
 use creature::Genome;
 use creature::design::{Family, Group};
+use creature::plan::End;
 use godot::prelude::*;
 use sound::voice::{CRIES, Mouth, Throat};
 use std::sync::mpsc::{Receiver, channel};
@@ -61,6 +62,15 @@ impl Voice {
             d.set("pcm", &PackedByteArray::from(pcm.as_slice()));
         }
         d
+    }
+
+    /// Крылья из перьев, а не из кожи: машут они по-разному. Если есть и те и другие, решает большее.
+    #[func]
+    fn feathered(body: PackedByteArray) -> bool {
+        Genome::from_bytes(body.as_slice()).is_some_and(|g| {
+            let wings = g.pieces.iter().filter_map(|p| p.limb.as_ref().filter(|l| l.wing()).map(|l| (p.size, l.end)));
+            wings.max_by(|a, b| a.0.total_cmp(&b.0)).is_some_and(|w| w.1 == End::Plume)
+        })
     }
 
     /// Обычная нота этого тела в герцах: для проверок.

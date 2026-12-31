@@ -21,6 +21,7 @@ var _eat := -1.0
 var _heavy := 0.0
 var _body: ArrayMesh
 var _wake := 0.0
+var _flop_in := 0.0 # через сколько рыба в лапах дёрнется опять
 
 
 func _ready() -> void:
@@ -87,6 +88,12 @@ func _process(dt: float) -> void:
 		_grab(dt)
 	if _mine:
 		_carry(_mine, main.mine)
+	_flop_in -= dt
+	if _flop_in <= 0.0:
+		_flop_in = randf_range(0.7, 1.9)
+		if _mine: Sounds.flop(_mine.global_position, randf_range(0.2, 0.7))
+		for slot: int in _hold:
+			if _hold[slot][1]: Sounds.flop(_hold[slot][1].global_position, randf_range(0.2, 0.7))
 	if what >= PLAYER:
 		var f: FarWalk = main.far.get(what - PLAYER)
 		if f == null or f.home:
@@ -110,6 +117,13 @@ func _splash(at: Vector3, power: float) -> void:
 	at.y = Land.water()
 	main.shore.traces.hit(at, Vector3.UP, power, 1)
 	main.sounds.hit(at, "water", power * 0.6)
+
+
+## Рыба прыгнула сама: брызги те же, а звук лёгкий.
+func _leap(at: Vector3, power: float) -> void:
+	at.y = Land.water()
+	main.shore.traces.hit(at, Vector3.UP, power, 1)
+	Sounds.plop(at, power)
 
 
 ## Схваченный подтягивается к лапам за четверть секунды, а не прыгает в них.
@@ -153,7 +167,8 @@ func _grab(dt: float) -> void:
 		main.walk.load = ratio
 		main.net.hold(what)
 		main.camera.bump(3.0)
-		Sounds.cry(f.view, 1)
+		Sounds.snatch(f.view.position + Vector3.UP * size.z)
+		Sounds.cry(f.view, Sounds.FEAR)
 		return
 	for f in _fish:
 		if f.gone > 0.0:
@@ -166,6 +181,7 @@ func _grab(dt: float) -> void:
 			what = CATCH
 			main.net.hold(CATCH)
 			_splash(p, 0.8)
+			Sounds.flop(p)
 			main.camera.bump(2.0)
 			main.hud.tell("Рыба поймана! Сядь, чтобы съесть")
 			return
@@ -186,6 +202,7 @@ func _sat() -> void:
 
 func _swallow() -> void:
 	eaten += 1
+	Sounds.eat(main.mine)
 	main.shore.traces.burst(claws(main.mine) + Vector3.UP * 0.1, Vector3.UP, 7, 0.10, Color(0.75, 0.80, 0.84, 0.8))
 	main.hud.tell("Рыба съедена. Всего: %d" % eaten)
 	what = NONE
@@ -209,6 +226,7 @@ func _bitten(v: CreatureView, at: Vector3, _power: float, how: int) -> void:
 			f.node.visible = false
 			eaten += 1
 			_splash(at, 0.7)
+			Sounds.eat(main.mine)
 			main.hud.tell("Рыба поймана. Всего: %d" % eaten)
 			return
 
@@ -239,7 +257,8 @@ func _told(slot: int, now: int) -> void:
 			partner = v
 			main.walk.carrier = func() -> Vector3: return claws(v) if is_instance_valid(v) else Vector3.INF
 			main.hud.tell("Тебя схватили! Жми пробел, чтобы вырваться")
-			Sounds.cry(main.mine, 1)
+			Sounds.snatch(main.walk.position + Vector3.UP * main.mine.body.frame().z)
+			Sounds.cry(main.mine, Sounds.FEAR)
 		else:
 			main.net.hold(FREE)
 
@@ -284,7 +303,7 @@ func _swim(dt: float) -> void:
 		if f.leap <= 0.0:
 			f.leap = randf_range(9.0, 28.0)
 			f.up = 0.0
-			_splash(f.node.position, 0.25)
+			_leap(f.node.position, 0.25)
 		# от того, кто идёт по воде рядом, удирает
 		var near := 9.0
 		for v: CreatureView in main.views.values():
@@ -301,7 +320,7 @@ func _swim(dt: float) -> void:
 			tip = -1.1 * cos(PI * minf(f.up, 1.0))
 			if f.up >= 1.0:
 				f.up = -1.0
-				_splash(f.node.position, 0.4)
+				_leap(f.node.position, 0.4)
 		f.node.position = Vector3(f.at.x + way.x * r, y, f.at.y + way.y * r)
 		f.node.rotation = Vector3(tip, atan2(-way.y * f.pace, way.x * f.pace), 0)
 

@@ -296,6 +296,151 @@ fn rain(secs: f32) -> [Wave; 2] {
     })
 }
 
+/// Воздух в ушах на лету: ровный напор, который рвётся на клочки. Чем быстрее летит зверь, тем выше его играют.
+fn air(secs: f32) -> [Wave; 2] {
+    both(1.6, |ear| {
+        let mut d = Dice::new(1700 + ear);
+        let mut p = Pink::default();
+        let (mut a, mut b, mut c) = (Sieve::default(), Sieve::default(), Sieve::default());
+        let mut torn = 0.0f32;
+        close((0..len(secs + 1.5)).map(|i| {
+            let g = gust(i as f32 / RATE % secs, secs, 0.9 * ear as f32);
+            torn += (d.unit().powi(3) * 2.4 - torn) * 0.0016;
+            let x = p.next(&mut d);
+            let push = b.pass(a.pass(x, 130.0, 0.7).high, 520.0 + 380.0 * g, 0.7).low;
+            let hiss = c.pass(d.hiss(), 1900.0 + 900.0 * g, 0.6).mid;
+            push * (0.35 + 0.9 * torn) + hiss * 0.028 * (0.3 + g)
+        }).collect(), 1.5)
+    })
+}
+
+/// Ночь: сверчки. Каждый стрекочет своей короткой строчкой и своим темпом, между ними слышна тишина.
+fn night(secs: f32) -> [Wave; 2] {
+    let mut out = [vec![0.0; len(secs)], vec![0.0; len(secs)]];
+    let mut d = Dice::new(2323);
+    for _ in 0..11 {
+        let f = d.about(3900.0, 0.13);
+        let (pulses, gap, amp, pan) = (2 + (d.unit() * 3.0) as usize, d.within(0.026, 0.036), d.within(0.15, 1.0).powi(2), d.unit());
+        let mut chirp = vec![0.0; len(gap * pulses as f32 + 0.01)];
+        for k in 0..pulses {
+            let from = len(gap * k as f32);
+            let n = len(gap * 0.72);
+            for i in 0..n {
+                let x = i as f32 / n as f32;
+                let t = i as f32 / RATE;
+                chirp[from + i] += (TAU * f * (1.0 - 0.02 * x) * t).sin() * (x * PI).sin().powi(2) * (0.6 + 0.4 * k as f32 / pulses as f32);
+            }
+        }
+        // поёт, потом молчит, потом опять поёт
+        let (beat, turn, lag) = (d.within(0.38, 0.95), d.within(1.0, 3.0).round(), d.within(0.0, TAU));
+        let mut t = d.within(0.0, beat);
+        while t < secs - 0.01 {
+            let sing = smooth(0.25, 0.55, 0.5 + 0.5 * (t / secs * TAU * turn + lag).sin());
+            if sing > 0.02 {
+                let much = amp * sing * d.within(0.85, 1.0);
+                wrap(&mut out[0], &chirp, t, much * (1.0 - pan).sqrt());
+                wrap(&mut out[1], &chirp, t, much * pan.sqrt());
+            }
+            t += beat * d.within(0.97, 1.03);
+        }
+    }
+    // сама темнота еле слышно дышит, иначе между строчками было бы пусто
+    let bed = both(1.5, |ear| {
+        let mut d = Dice::new(2400 + ear);
+        let mut p = Pink::default();
+        let mut a = Sieve::default();
+        close((0..len(secs + 2.0)).map(|_| a.pass(p.next(&mut d), 700.0, 0.6).mid * 0.055).collect(), 2.0)
+    });
+    for (o, b) in out.iter_mut().zip(&bed) {
+        for (x, y) in o.iter_mut().zip(b) {
+            *x += y;
+        }
+    }
+    out
+}
+
+/// Кто подаёт голос в темноте.
+fn sleepless() -> Vec<Wave> {
+    let mut d = Dice::new(909);
+    let mut all = vec![];
+    // ухает: коротко, коротко, длинно
+    let mut w = vec![];
+    for (at, long, f) in [(0.0, 0.17, 395.0), (0.30, 0.15, 400.0), (0.66, 0.58, 385.0)] {
+        whistle(&mut w, &mut d, Note { at, long, pitch: &[(0.0, f * 0.90), (0.25, f * 1.03), (1.0, f * 0.92)], trill: (0.0, 0.0), amp: 1.0 });
+    }
+    all.push(w);
+    // одна чистая капля голоса, и ещё раз
+    let mut w = vec![];
+    for at in [0.0, 1.05] {
+        whistle(&mut w, &mut d, Note { at, long: 0.24, pitch: &[(0.0, 1180.0), (0.3, 1290.0), (1.0, 1225.0)], trill: (0.0, 0.0), amp: 1.0 - 0.25 * at });
+    }
+    all.push(w);
+    // лягушка у воды: сухие толчки, каждый звенит в горле
+    for (n, pace, f, seed) in [(9, 0.050, 760.0, 1u64), (15, 0.034, 1150.0, 2)] {
+        let mut d = Dice::new(910 + seed);
+        let mut w = vec![];
+        for call in 0..2 {
+            for i in 0..n {
+                let k = i as f32 / n as f32;
+                let at = call as f32 * (n as f32 * pace + 0.28) + i as f32 * pace;
+                let amp = (0.3 + 0.7 * smooth(0.0, 0.5, k)) * (1.0 - 0.25 * call as f32);
+                ring(&mut w, at, f * (0.92 + 0.14 * k) * d.about(1.0, 0.02), 0.0085, amp, 0.96, 0.0);
+                ring(&mut w, at, f * 2.1 * d.about(1.0, 0.02), 0.0050, amp * 0.4, 0.96, 0.0);
+            }
+        }
+        all.push(w);
+    }
+    // долгий вой через залив: вверх, постоял и сполз
+    let mut w = vec![];
+    whistle(&mut w, &mut d, Note { at: 0.0, long: 1.55, pitch: &[(0.0, 560.0), (0.22, 800.0), (0.60, 815.0), (1.0, 600.0)], trill: (4.6, 0.010), amp: 1.0 });
+    all.push(w);
+    all.into_iter().map(afar).collect()
+}
+
+/// Далёкий гром: первый удар дошёл глухо, а дальше он катится по горам и возвращается с разных сторон.
+fn thunder(d: &mut Dice, near: f32) -> Wave {
+    let secs = d.within(4.6, 5.8);
+    let mut w = vec![];
+    // раскаты: сначала густо, потом реже, тише и глуше
+    let mut rolls = vec![(0.18, 0.12, 1.0)];
+    let mut t = 0.35;
+    while t < secs - 1.3 {
+        let k = t / secs;
+        rolls.push((t, d.within(0.10, 0.34), d.within(0.30, 1.0) * (1.0 - k).powf(1.3)));
+        t += d.within(0.16, 0.52);
+    }
+    let power = move |t: f32| rolls.iter().map(|(at, wide, much)| much * hump(t, *at, if t < *at { wide * 0.45 } else { wide * 1.3 })).sum::<f32>().min(1.6);
+    let end = move |t: f32| 1.0 - smooth(secs - 1.6, secs - 0.05, t);
+    swell(&mut w, d, 0.0, secs, |t| (38.0, 210.0 - 90.0 * t / secs, 1.5 * power(t) * end(t)));
+    swell(&mut w, d, 0.0, secs, |t| (120.0, 260.0 + (300.0 + 700.0 * near) * power(t) * (-t * 0.8).exp(), 0.50 * power(t) * end(t)));
+    if near > 0.5 {
+        // ближняя молния ещё и трещит
+        for _ in 0..16 {
+            let at = 0.06 + 0.24 * d.unit().powf(1.4);
+            let (f, amp) = (d.about(900.0, 0.4), 0.5 * d.unit() * near);
+            burst(&mut w, d, at, f * 0.5, f * 2.0, 0.001, 0.016, amp);
+        }
+    }
+    w
+}
+
+/// Дождь кончился, а с листьев ещё капает: то в лужу, то на песок, то с листа на лист.
+fn drip(d: &mut Dice, on: u64) -> Wave {
+    let mut w = vec![];
+    if on % 2 == 0 {
+        let r = d.about(0.0030, 0.25);
+        burst(&mut w, d, 0.0, 1800.0, 6500.0, 0.0004, 0.0025, 0.35);
+        bubble(&mut w, 0.012, r, 1.0, 0.16);
+        bubble(&mut w, 0.055, r * 0.62, 0.35, 0.20);
+    } else {
+        let f = d.about(1500.0, 0.2);
+        burst(&mut w, d, 0.0, f * 0.5, f * 2.6, 0.0005, 0.006, 1.0);
+        ring(&mut w, 0.0, f * 0.55, 0.010, 0.5, 0.85, 0.0);
+        burst(&mut w, d, 0.045, f, f * 3.0, 0.0005, 0.003, 0.25);
+    }
+    w
+}
+
 pub fn all() -> Vec<Sound> {
     let ring = |name: &str, sides: Vec<Wave>, want: f32| Sound { name: name.into(), sides: level(sides, want), ring: true };
     let mut v = vec![
@@ -304,7 +449,12 @@ pub fn all() -> Vec<Sound> {
         ring("insects", insects(23.0).into(), 0.030),
         ring("rain", rain(29.0).into(), 0.060),
         ring("lap", vec![lap(19.0)], 0.060),
+        ring("air", air(13.0).into(), 0.060),
+        ring("night", night(31.0).into(), 0.030),
     ];
     v.extend(dwellers().into_iter().enumerate().map(|(i, w)| Sound::one(format!("far_{i}"), finish(w, 0.10))));
+    v.extend(sleepless().into_iter().enumerate().map(|(i, w)| Sound::one(format!("dark_{i}"), finish(w, 0.10))));
+    v.extend((0..4u64).map(|i| Sound::one(format!("thunder_{i}"), finish(thunder(&mut Dice::new(7100 + i), i as f32 / 3.0), 0.13))));
+    v.extend((0..6u64).map(|i| Sound::one(format!("drip_{i}"), finish(drip(&mut Dice::new(7200 + i), i), 0.06))));
     v
 }

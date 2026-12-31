@@ -48,9 +48,14 @@ pub enum Cry {
     Call,
     /// Огрызнулся на выпаде: коротко и зло.
     Snarl,
+    /// Испугался: тонко скулит, голос дрожит.
+    Fear,
+    /// Угрожает: долго и низко, рот почти закрыт.
+    Growl,
 }
 
-pub const CRIES: [Cry; 8] = [Cry::Murmur, Cry::Glad, Cry::Roar, Cry::Effort, Cry::Oof, Cry::Pain, Cry::Call, Cry::Snarl];
+/// Новые дописывайте в конец. По сети ходят только первые восемь (`wire::CRIES`), остальные каждый слышит по настроению зверя.
+pub const CRIES: [Cry; 10] = [Cry::Murmur, Cry::Glad, Cry::Roar, Cry::Effort, Cry::Oof, Cry::Pain, Cry::Call, Cry::Snarl, Cry::Fear, Cry::Growl];
 
 /// Как звучит один крик: линии по времени от 0 до 1.
 struct Line<'a> {
@@ -165,6 +170,25 @@ impl Throat {
                 let top = stray(&mut d, 1.30);
                 self.sing(&mut w, &mut d, 0.0, Line { long, note: &[(0.0, 0.95), (0.2, top), (1.0, 0.80)], open: &[(0.0, 0.15), (0.25, 0.75), (1.0, 0.20)], force: &[(0.0, 0.0), (0.10, 1.0), (0.5, 0.75), (1.0, 0.0)], rough: 0.80, air: 0.50 });
                 0.13
+            }
+            Cry::Fear => {
+                let n = 2 + (take % 2) as usize;
+                let mut at = 0.0;
+                for i in 0..n {
+                    let top = stray(&mut d, 1.95 - 0.16 * i as f32);
+                    let long = stray(&mut d, if i + 1 == n { 0.34 } else { 0.17 }) * slow;
+                    // дрожит мелко, как от холода
+                    let s = d.within(0.09, 0.13);
+                    self.sing(&mut w, &mut d, at, Line { long, note: &[(0.0, top * 0.86), (0.18, top), (0.32, top * (1.0 - s)), (0.46, top), (0.60, top * (0.97 - s)), (0.74, top * 0.94), (1.0, top * 0.72)], open: &[(0.0, 0.06), (0.3, 0.30), (1.0, 0.08)], force: &[(0.0, 0.0), (0.15, 1.0), (0.32, 0.70), (0.46, 0.95), (0.60, 0.60), (0.74, 0.70), (1.0, 0.0)], rough: 0.08, air: 0.42 });
+                    at += long + 0.06 * slow;
+                }
+                0.090
+            }
+            Cry::Growl => {
+                let long = stray(&mut d, 1.05) * slow;
+                let low = stray(&mut d, 0.70);
+                self.sing(&mut w, &mut d, 0.0, Line { long, note: &[(0.0, low * 0.92), (0.35, low * 1.10), (0.75, low), (1.0, low * 0.85)], open: &[(0.0, 0.05), (0.4, 0.20), (0.8, 0.14), (1.0, 0.05)], force: &[(0.0, 0.0), (0.18, 0.75), (0.45, 1.0), (0.80, 0.80), (1.0, 0.0)], rough: 1.0, air: 0.45 });
+                0.095
             }
         };
         finish(w, want)

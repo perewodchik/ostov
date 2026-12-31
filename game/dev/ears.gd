@@ -26,6 +26,9 @@ func _ready() -> void:
 	if part == "fists":
 		await _fists()
 		return
+	if part == "sky":
+		await _sky()
+		return
 	if part == "crawl":
 		await _crawl()
 		return
@@ -202,6 +205,78 @@ func _fists() -> void:
 		main.sounds.played.clear()
 		await f.blow(from, 0.3, 0)
 		print("кадр ", what, ": ", ", ".join(log_), "  ", main.sounds.played)
+	print("ИТОГ ошибок: %d" % robot.bad)
+	get_tree().quit()
+
+
+## Небо, полёт, рыба, испуг и злость: `part=sky`, зверь с крыльями, `who=p9` кожа, `who=p10` перья.
+func _sky() -> void:
+	var s: Sounds = main.sounds
+	var w: Walk = main.walk
+	var sky: Weather = main.weather
+	var me: CreatureView = main.mine
+	var db := func(what: String) -> float: return s._rings[what].volume_db
+	var n := func(what: String) -> int: return s.played.get(what, 0)
+	_rec.set_recording_active(true)
+	_t0 = Time.get_ticks_msec()
+	main.go(true)
+	w.puppet = Vector4.ZERO
+	mark("ясный день")
+	sky.set_now(12.0, Weather.CLEAR)
+	await secs(4.0)
+	robot.expect(db.call("insects") > -36.0 and db.call("night") < -45.0 and db.call("rain") < -45.0 and db.call("air") < -50.0, "днём жужжат, сверчков, дождя и ветра в ушах нет")
+	mark("ночь")
+	sky.set_now(0.5, Weather.CLEAR)
+	s._far_in = 1.0
+	await secs(5.0)
+	robot.expect(db.call("night") > -20.0 and db.call("insects") < -45.0 and n.call("dark") > 0, "ночью сверчки %.0f дБ, дневные молчат, кто-то ухает" % db.call("night"))
+	mark("ливень и гром")
+	sky.set_now(12.0, Weather.RAIN)
+	s._thunder_in = 1.0
+	await secs(6.0)
+	robot.expect(db.call("rain") > -12.0 and n.call("thunder") == 1, "дождь %.0f дБ, гром один" % db.call("rain"))
+	robot.expect(Sounds.under(Vector3(0, Land.height(0, 0), 0)) != "sand", "сухого песка в дождь нет")
+	mark("дождь кончился, капает")
+	sky.set_now(12.0, Weather.CLEAR)
+	sky.soaked = 1.0
+	await secs(3.0)
+	robot.expect(n.call("drip") >= 3, "с листьев капает: %d" % n.call("drip"))
+	sky.soaked = 0.0
+	mark("злится")
+	me.anger = 1.0
+	await secs(3.0)
+	robot.expect(n.call("cry%d" % Sounds.GROWL) >= 1, "злой рычит")
+	mark("боится")
+	me.anger = 0.0
+	me.fear = 1.0
+	await secs(3.0)
+	robot.expect(n.call("cry%d" % Sounds.FEAR) >= 1, "испуганный пищит")
+	me.fear = 0.0
+	mark("рыба и еда")
+	for k in 3:
+		Sounds.flop(w.position + Vector3.UP * 0.5)
+		await secs(0.8)
+	Sounds.eat(me)
+	await secs(1.6)
+	mark("машет крыльями")
+	var wing := "wing_feather" if s._beast(me).plume else "wing_skin"
+	for k in 90:
+		w.puppet = Vector4(0, 1, 0, float(k % 30 > 4))
+		await secs(0.05)
+	robot.expect(w.fly and n.call(wing) > 1 and n.call("swing_big") == 0, "летит, звучат крылья %s: %d" % [wing, n.call(wing)])
+	mark("летит быстро")
+	w.puppet = Vector4(0, 1, 1, 0)
+	var top := -99.0
+	for k in 50:
+		await secs(0.05)
+		top = maxf(top, db.call("air"))
+	robot.expect(top > -16.0, "свистит в ушах: %.0f дБ" % top)
+	mark("конец")
+	_rec.set_recording_active(false)
+	var got := _rec.get_recording()
+	got.save_to_wav(args.ears)
+	_measure(got)
+	print("кадр сыграно ", s.played)
 	print("ИТОГ ошибок: %d" % robot.bad)
 	get_tree().quit()
 

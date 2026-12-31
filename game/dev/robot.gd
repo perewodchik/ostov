@@ -599,29 +599,41 @@ func _hands() -> void:
 	main.shore.visible = false
 	main.shore.simple(true)
 	get_viewport().scaling_3d_scale = 0.25
+	if args.hands == "1" or "a" in args.hands:
+		await _clean_desk()
+		await _stick_test()
+	if args.hands == "1" or "b" in args.hands:
+		await _clean_desk()
+		await _bend_test()
+	if args.hands == "1" or "c" in args.hands:
+		await _clean_desk()
+		await _body_test()
+		await _paint_test()
+	if args.hands == "1" or "d" in args.hands:
+		await _clean_desk()
+		await _names_test()
+		await _first_leg_test()
+	if args.hands == "1" or "e" in args.hands:
+		await _clean_desk()
+		await _hold_test()
+	if args.hands == "f":
+		await _clean_desk()
+		await _mouth_test()
+	expect(_same(), "описание переживает пересылку")
+	print("ИТОГ: ", "всё верно" if bad == 0 else "ошибок %d" % bad)
+	get_tree().quit(bad)
+
+
+## Каждая часть начинает с чистого стола: чужие лапы на спине и открытый список зверей мешали следующей.
+func _clean_desk() -> void:
+	if main.hud._page: main.hud.turn_page(main.hud._page)
+	ed.select(-1)
 	b.start_over()
 	# без шерсти кадры без видеокарты идут вдвое быстрее
 	b.dye("cover", 0, Color.BLACK)
 	main.camera.snap()
 	await settle(main.mine)
 	await look(1.02, 0.10)
-	if args.hands in ["1", "a"]:
-		await _stick_test()
-	if args.hands in ["1", "b"]:
-		await _bend_test()
-	if args.hands in ["1", "c"]:
-		await _body_test()
-		await _paint_test()
-	if args.hands in ["1", "d"]:
-		await _names_test()
-		await _first_leg_test()
-	if args.hands in ["1", "e"]:
-		await _hold_test()
-	if args.hands == "f":
-		await _mouth_test()
-	expect(_same(), "описание переживает пересылку")
-	print("ИТОГ: ", "всё верно" if bad == 0 else "ошибок %d" % bad)
-	get_tree().quit(bad)
 
 
 func _same() -> bool:

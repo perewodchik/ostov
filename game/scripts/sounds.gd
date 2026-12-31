@@ -6,8 +6,8 @@ extends Node
 ## Зверь подал голос по клавише: об этом должен узнать сосед.
 signal called(what: int)
 
-enum { MURMUR, GLAD, ROAR, EFFORT, OOF, PAIN, CALL, SNARL }
-const CRIES := 8
+enum { MURMUR, GLAD, ROAR, EFFORT, OOF, PAIN, CALL, SNARL, FEAR, GROWL }
+const CRIES := 10
 
 const PLACE := "res://sounds/"
 const SETTINGS := "user://sound.cfg"
@@ -88,7 +88,7 @@ func _ready() -> void:
 		p.bus = TRACKS[3]
 		add_child(p)
 		_flat.append(p)
-	for what: String in ["surf", "wind", "insects", "rain"]:
+	for what: String in ["surf", "wind", "insects", "rain", "night", "air"]:
 		var p := AudioStreamPlayer.new()
 		p.bus = TRACKS[2]
 		p.volume_db = -60.0
@@ -261,8 +261,10 @@ func _beast(view: CreatureView) -> Dictionary:
 	if view not in _beasts:
 		var b := {
 			kilos = 60.0, heavy = 0.4, legs = 4, air = false, high = 0.0, step = 0.0, tune = 0.2, bytes = PackedByteArray(), parts = -1,
-			voice = null, cries = [[], [], [], [], [], [], [], []], was = -1, drag = null, dragged = "", murmur = randf_range(4.0, 9.0), mouth = null,
+			voice = null, cries = [], was = -1, plume = false, fret = 0.0, was_fear = 0.0, drag = null, dragged = "", murmur = randf_range(4.0, 9.0), mouth = null,
 		}
+		for i in CRIES:
+			b.cries.append([])
 		if ClassDB.class_exists("Voice"):
 			b.voice = ClassDB.instantiate("Voice")
 		_beasts[view] = b
@@ -271,12 +273,12 @@ func _beast(view: CreatureView) -> Dictionary:
 		view.fell.connect(func(at: Vector3, speed: float, _r: float, _way: Vector3) -> void: _touch_down(view, at, speed))
 		view.lifted.connect(func(at: Vector3, _r: float, force: float, _way: Vector3) -> void: _pull_out(view, at, force))
 		view.changed.connect(func() -> void: b.tune = 0.35)
-		view.flapped.connect(_flap)
+		view.flapped.connect(func(at: Vector3, power: float) -> void: _flap(at, power, b.plume))
 		view.tree_exited.connect(func() -> void: _beasts.erase(view))
 	return _beasts[view]
 
 
-## Что под лапой.
+## Что под лапой. После дождя сухого песка не бывает.
 static func under(at: Vector3) -> String:
 	var land := Land.height(at.x, at.z)
 	if land < Land.water() - 0.02 and at.y < Land.water() + 0.05:
@@ -285,7 +287,12 @@ static func under(at: Vector3) -> String:
 		return "stone"
 	if Land.grass(at.x, at.z) > 0.45:
 		return "grass"
-	return "wet" if land < Land.water() + 0.12 else "sand"
+	return "wet" if land < Land.water() + 0.12 or wetness() > 0.5 else "sand"
+
+
+## Насколько всё вокруг мокрое от дождя, от 0 до 1.
+static func wetness() -> float:
+	return me.main.weather.soaked if me and me.main else 0.0
 
 
 func _step(view: CreatureView, at: Vector3, kind: int, force: float) -> void:
@@ -299,6 +306,9 @@ func _step(view: CreatureView, at: Vector3, kind: int, force: float) -> void:
 	var db := lerpf(-13.0, -1.0, sqrt(force)) + lerpf(-7.0, 2.5, h) + crowd
 	var pitch := lerpf(1.32, 0.76, h) * randf_range(0.94, 1.07)
 	_at(_pick("step_" + on), at, db + (2.0 if on == "water" else 0.0), pitch)
+	if on in ["grass", "stone"] and wetness() > 0.4:
+		# мокрая трава и лужицы на камне
+		_at(_pick("step_water"), at, db - 11.0, pitch * 1.45)
 	if on == "stone" and kind in [1, 2]:
 		_at(_pick("step_hoof" if kind == 1 else "step_claws"), at, db - 2.0, pitch)
 	if on != "water":
@@ -404,10 +414,41 @@ func bite(view: CreatureView, at: Vector3, power: float, how: int) -> void:
 	_at(_pick(["bite_beak", "bite_jaws", "bite_trunk"][how - 3]), at, lerpf(-4.0, 3.0, clampf(power, 0.0, 1.0)), lerpf(1.35, 0.72, h) * randf_range(0.94, 1.07), 6.0)
 
 
+## Мах крыльев: чем больше зверь, тем ниже и тяжелее воздух. Кожа хлопает, перья шуршат.
+func _flap(at: Vector3, power: float, plume: bool) -> void:
+	_at(_pick("wing_feather" if plume else "wing_skin"), at, lerpf(-9.0, -1.0, power) + randf_range(-1.0, 0.5), lerpf(1.25, 0.70, power) * randf_range(0.94, 1.06), 7.0)
+
+
+## Рыба бьётся в лапах или во рту.
+static func flop(at: Vector3, much := 1.0) -> void:
+	if me:
+		me._at(me._pick("flop"), at, lerpf(-14.0, -3.0, much), randf_range(0.92, 1.12))
+
+
+## Рыба выпрыгнула или упала обратно: лёгкий плюх, а не всплеск от целого зверя. Издали его не слышно.
+static func plop(at: Vector3, power: float) -> void:
+	var cam := me.get_viewport().get_camera_3d() if me else null
+	if cam and cam.global_position.distance_to(at) < 26.0:
+		me._at(me._pick("step_water"), at, lerpf(-14.0, -5.0, power), randf_range(1.25, 1.55), 3.5, 2)
+
+
+## Схватил лапами: взмах, шлепок когтей по шкуре.
+static func snatch(at: Vector3) -> void:
+	if me:
+		me._at(me._pick("swing"), at, -5.0, 1.15)
+		me._at(me._pick("hit_body"), at, -9.0, 1.25)
+
+
+## Прожевал и проглотил. Чем зверь тяжелее, тем ниже.
+static func eat(view: CreatureView) -> void:
+	if me == null:
+		return
+	var head := view.global_transform * (view.body.nodes()[0] as Vector3)
+	me._at(me._pick("eat"), head, -2.0, lerpf(1.3, 0.75, me._beast(view).heavy) * randf_range(0.95, 1.05), 6.0)
+	view.body.say(0.35, 0.8)
+
+
 ## Рука или голова пошла вперёд.
-## Мах крыльев: чем больше зверь, тем ниже и тяжелее воздух.
-func _flap(at: Vector3, power: float) -> void:
-	_at(_pick("swing_big"), at, lerpf(-10.0, -3.0, power), lerpf(0.80, 0.46, power) * randf_range(0.95, 1.06), 7.0)
 
 
 func swing(view: CreatureView, at: Vector3, power: float, how := 0) -> void:
@@ -443,7 +484,7 @@ static func hit(at: Vector3, what: String, power: float) -> void:
 			me._at(me._pick("step_grass"), at, db + 3.0, pitch * 0.85)
 
 
-## Голос зверя: 0 бормочет, 1 рад, 2 рык, 3 толкнулся, 4 тяжело сел, 5 больно, 6 зовёт, 7 огрызнулся.
+## Голос зверя: 0 бормочет, 1 рад, 2 рык, 3 толкнулся, 4 тяжело сел, 5 больно, 6 зовёт, 7 огрызнулся, 8 испугался, 9 угрожает.
 static func cry(view: CreatureView, what: int) -> void:
 	if me and view:
 		me._cry(view, what)
@@ -454,9 +495,9 @@ func _cry(view: CreatureView, what: int, db := 0.0) -> void:
 	var list: Array = b.cries[clampi(what, 0, CRIES - 1)]
 	if list.is_empty():
 		return
-	# рык и боль перебивают, остальное ждёт, пока зверь договорит
+	# рык, боль и испуг перебивают, остальное ждёт, пока зверь договорит
 	if b.mouth and b.mouth.playing and b.mouth.get_meta("whose", null) == view:
-		if what in [MURMUR, GLAD, EFFORT, OOF, CALL, SNARL] or b.mouth.get_meta("what", 0) == what:
+		if what in [MURMUR, GLAD, EFFORT, OOF, CALL, SNARL, GROWL] or b.mouth.get_meta("what", 0) in ([what, PAIN, ROAR] if what == FEAR else [what]):
 			return
 		b.mouth.stop()
 	var i := randi() % list.size()
@@ -464,11 +505,13 @@ func _cry(view: CreatureView, what: int, db := 0.0) -> void:
 		i = (i + 1) % list.size()
 	b.was = i
 	b.murmur = randf_range(9.0, 20.0)
+	if what in [FEAR, GROWL, SNARL, ROAR]:
+		b.fret = maxf(b.fret, randf_range(1.8, 3.6)) # не частит
 	played["cry%d" % what] = played.get("cry%d" % what, 0) + 1
 	var head := view.global_transform * (view.body.nodes()[0] as Vector3)
 	# рот открыт, пока зверь кричит: на рыке во всю ширь, на бормотании чуть-чуть
-	view.body.say([0.22, 0.5, 1.0, 0.35, 0.5, 0.85, 0.9, 0.7][clampi(what, 0, CRIES - 1)], list[i].get_length())
-	b.mouth = _at(list[i], head, db, randf_range(0.96, 1.04), 14.0 if what == ROAR else 10.0 if what == CALL else 6.0)
+	view.body.say([0.22, 0.5, 1.0, 0.35, 0.5, 0.85, 0.9, 0.7, 0.4, 0.25][clampi(what, 0, CRIES - 1)], list[i].get_length())
+	b.mouth = _at(list[i], head, db, randf_range(0.96, 1.04), 14.0 if what == ROAR else 10.0 if what == CALL else 8.0 if what == FEAR else 6.0)
 	if b.mouth:
 		b.mouth.set_meta("whose", view)
 		b.mouth.set_meta("what", what)
@@ -515,7 +558,10 @@ func _learn(view: CreatureView, b: Dictionary, dt: float) -> void:
 	b.parts = many
 	if b.voice:
 		b.fresh = 1
-		b.kept = [false, false, false, false, false, false, false, false]
+		b.kept = []
+		b.kept.resize(CRIES)
+		b.kept.fill(false)
+		b.plume = Voice.feathered(bytes)
 		b.voice.tune(bytes, b.kilos)
 
 
@@ -528,14 +574,33 @@ func _live(view: CreatureView, b: Dictionary, air: bool, pace: float, dt: float)
 		_take_off(view)
 	b.air = air
 	_drag(view, b, pace, air, dt)
+	_mood(view, b, dt)
 	# на берегу зверь подаёт голос и сам: стоя чаще, на бегу реже
-	b.murmur -= dt * (0.4 if moving or air else 1.0)
+	b.murmur -= dt * (0.0 if view.anger > 0.3 or view.fear > 0.3 else 0.4 if moving or air else 1.0)
 	if b.murmur <= 0.0:
 		b.murmur = randf_range(9.0, 20.0)
 		if view == main.mine and main.walk.on and randf() < 0.45:
 			call_out(CALL)
 		elif not moving and not air:
 			_cry(view, MURMUR)
+
+
+## Лицо и голос заодно: испугался, и сразу пискнул, злится, и глухо рычит. Настроение у всех на экранах одно, поэтому по сети это не шлём.
+func _mood(view: CreatureView, b: Dictionary, dt: float) -> void:
+	b.fret -= dt
+	var jolt: bool = view.fear > 0.6 and b.was_fear <= 0.6
+	b.was_fear = view.fear
+	if jolt:
+		b.fret = randf_range(0.10, 0.35) # сначала вздрогнул, потом пискнул
+	if b.fret > 0.0:
+		return
+	if view.fear > 0.35:
+		_cry(view, FEAR, lerpf(-7.0, 0.0, view.fear))
+	elif view.anger > 0.35:
+		_cry(view, GROWL, lerpf(-7.0, 0.0, view.anger))
+	else:
+		return
+	b.fret = maxf(b.fret, randf_range(1.8, 3.6))
 
 
 ## Мой зверь подаёт голос, и сосед слышит то же самое.
@@ -597,21 +662,57 @@ func _shore(dt: float) -> void:
 	var soft := 1.0 - exp(-dt * 1.6)
 	var k := smoothstep(0.0, 40.0, _sea + high)
 	var open := clampf(Land.grass(ear.x, ear.z), 0.0, 1.0)
-	var want := {surf = lerpf(-7.0, -21.0, sqrt(k)), wind = lerpf(-15.0, -9.0, k) + (1.8 * main.updraft.lift(main.walk.position) if main.walk.fly else 0.0), insects = lerpf(-33.0, -21.0, open * k) + 5.0 * main.weather.dark() - 25.0 * main.weather.rain, rain = lerpf(-60.0, -8.0, sqrt(main.weather.rain))}
+	var sky: Weather = main.weather
+	var dark := sky.dark()
+	var out: bool = main.walk.on
+	# воздух в ушах: на лету, в прыжке с высоты и в чужих лапах
+	var rush: float = main.walk.velocity.length() if out and main.walk.air else 0.0
+	var fast := smoothstep(3.0, 13.0, rush)
+	var want := {air = lerpf(-60.0, -7.0, sqrt(fast)), night = lerpf(-60.0, -15.0, sqrt(dark)) + 4.0 * k - 22.0 * sky.rain, surf = lerpf(-7.0, -21.0, sqrt(k)), wind = lerpf(-15.0, -9.0, k) + (1.8 * main.updraft.lift(main.walk.position) if main.walk.fly else 0.0), insects = lerpf(-33.0, -21.0, open * k) - 30.0 * dark - 25.0 * sky.rain, rain = lerpf(-60.0, -8.0 if out else -17.0, sqrt(sky.rain))}
 	for what: String in _rings:
 		var p: AudioStreamPlayer = _rings[what]
-		p.volume_db = lerpf(p.volume_db, want[what], soft)
+		p.volume_db = lerpf(p.volume_db, want[what], 1.0 - exp(-dt * 5.0) if what == "air" else soft)
+	(_rings.air as AudioStreamPlayer).pitch_scale = lerpf(0.75, 1.45, fast)
 	_lap.position = _lap.position.lerp(_edge, soft)
 	_lap.volume_db = lerpf(_lap.volume_db, -10.0, soft)
 	# кто-то живёт вдали и иногда подаёт голос
 	_far_in -= dt
 	if _far_in <= 0.0:
 		_far_in = randf_range(6.0, 19.0) if randf() < 0.75 else randf_range(0.7, 1.8)
+		var night := dark > 0.45
+		if night:
+			_far_in = randf_range(9.0, 24.0)
+		elif sky.hour > 5.0 and sky.hour < 8.0:
+			_far_in *= 0.45 # на рассвете поют все сразу
+		if sky.rain > 0.3:
+			_far_in *= 2.5 # в дождь прячутся
 		var way := Vector3(randf_range(0.2, 1.0), 0, randf_range(-1.0, 1.0)).normalized()
 		var p := Vector3(ear.x, 0, ear.z) + way * randf_range(16.0, 42.0)
 		p.y = Land.height(p.x, p.z) + randf_range(2.0, 7.0)
 		if p.y > land + 2.0:
-			_at(_pick("far"), p, randf_range(-13.0, -6.0), randf_range(0.90, 1.12), 11.0, 2)
+			_at(_pick("dark" if night else "far"), p, randf_range(-13.0, -6.0), randf_range(0.90, 1.12), 11.0, 2)
+
+	# гром: сначала ливень разойдётся, потом загремит. Вспышки не видно, гроза за горами
+	if sky.rain > 0.7:
+		_thunder_in -= dt
+		if _thunder_in <= 0.0:
+			_thunder_in = randf_range(16.0, 48.0)
+			var a2 := randf() * TAU
+			_at(_pick("thunder"), ear + Vector3(cos(a2) * 50.0, 22.0, sin(a2) * 50.0), randf_range(-9.0, 0.0) - (0.0 if out else 9.0), randf_range(0.78, 1.08), 55.0, 2)
+	else:
+		_thunder_in = maxf(_thunder_in, 5.0)
+	# дождь кончился, а с листьев капает, всё реже
+	if out and sky.soaked > 0.15 and sky.rain < 0.35:
+		_drip_in -= dt
+		if _drip_in <= 0.0:
+			_drip_in = randf_range(0.12, 0.7) / sky.soaked
+			var q := ear + Vector3(randf_range(-6.0, 6.0), 0, randf_range(-6.0, 6.0))
+			q.y = maxf(Land.height(q.x, q.z), land)
+			_at(_pick("drip"), q, randf_range(-15.0, -4.0), randf_range(0.8, 1.3), 3.0, 2)
+
+
+var _thunder_in := 9.0
+var _drip_in := 0.0
 
 
 # --- мастерская
@@ -733,6 +834,7 @@ var _reply := 0.0 # через сколько отозваться
 var _met := {} # с кем уже поздоровался
 var _walking := false
 var _friends := 1
+var _tugs := 0
 
 func _process(dt: float) -> void:
 	_clock += dt
@@ -748,6 +850,12 @@ func _process(dt: float) -> void:
 			_live(v, b, f.air, 0.0 if f.home else f.pace, dt)
 		else:
 			_live(v, b, false, 0.0, dt)
+	# рвётся из чужих лап
+	var tugs: int = walk._tugs if walk.carrier.is_valid() else 0
+	if tugs > _tugs:
+		_at(_pick("swing"), walk.position + Vector3.UP * 0.4, -6.0, 1.1)
+		_cry(main.mine, EFFORT)
+	_tugs = tugs
 	_meet_friends(dt)
 	if walk.on != _walking:
 		_walking = walk.on

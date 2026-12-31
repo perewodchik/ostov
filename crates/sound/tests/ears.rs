@@ -27,14 +27,14 @@ fn files_are_clean_and_even() {
             clean(&s.name, w);
             if !s.ring {
                 assert!(w[0].abs() < 0.02 && w[w.len() - 1].abs() < 0.002, "{}: щелчок с краю {} {}", s.name, w[0], w[w.len() - 1]);
-                assert!(w.len() < len(3.0), "{}: слишком длинный", s.name);
+                assert!(w.len() < len(if s.name.starts_with("thunder") { 6.5 } else { 3.0 }), "{}: слишком длинный", s.name);
             }
         }
     }
     // разные шаги по одной земле звучат одинаково громко, но не одинаково
     for a in all.iter().filter(|s| !s.ring) {
         let Some((what, _)) = a.name.rsplit_once('_') else { continue };
-        for b in all.iter().filter(|b| b.name.rsplit_once('_').is_some_and(|n| n.0 == what) && b.name != a.name && !what.starts_with("far")) {
+        for b in all.iter().filter(|b| b.name.rsplit_once('_').is_some_and(|n| n.0 == what) && b.name != a.name && !["far", "dark"].contains(&what)) {
             assert!(a.sides[0] != b.sides[0], "{} и {} один и тот же звук", a.name, b.name);
             let k = loud(&a.sides[0]) / loud(&b.sides[0]);
             assert!((0.8..1.25).contains(&k), "{} и {}: громкость расходится в {k}", a.name, b.name);

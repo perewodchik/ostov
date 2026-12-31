@@ -251,6 +251,78 @@ fn trunk(d: &mut Dice) -> Wave {
     w
 }
 
+/// Мах кожаного крыла: тяжёлый воздух, а в конце перепонка натянулась и хлопнула.
+fn wing_skin(d: &mut Dice) -> Wave {
+    let mut w = vec![];
+    let mid = d.within(0.095, 0.115);
+    let arc = move |t: f32| if t < mid { hump(t, mid, mid * 0.45) } else { hump(t, mid, 0.085) };
+    swell(&mut w, d, 0.0, 0.42, |t| (90.0, 380.0 + 620.0 * arc(t), arc(t) * (0.85 + 0.15 * (t * 120.0).sin())));
+    let snap = mid + d.within(0.030, 0.045);
+    burst(&mut w, d, snap, 320.0, 1900.0, 0.003, 0.016, 0.55);
+    ring(&mut w, snap, d.about(135.0, 0.10), 0.026, 0.16, 0.72, 0.0);
+    // край перепонки ещё дрожит
+    let buzz = d.within(36.0, 46.0);
+    swell(&mut w, d, snap, 0.16, |t| (500.0, 1500.0, 0.22 * (1.0 - t / 0.16) * (0.5 + 0.5 * (t * buzz * 6.28).sin()).powi(2)));
+    w
+}
+
+/// Мах крыла с перьями: мягкий выдох, по которому пробегает шорох отдельных перьев. Хлопка нет.
+fn wing_feather(d: &mut Dice) -> Wave {
+    let mut w = vec![];
+    let mid = d.within(0.105, 0.130);
+    let arc = move |t: f32| if t < mid { hump(t, mid, mid * 0.50) } else { hump(t, mid, 0.105) };
+    swell(&mut w, d, 0.0, 0.46, |t| (170.0, 700.0 + 700.0 * arc(t), 0.75 * arc(t)));
+    for i in 0..11 {
+        let (at, long) = (mid - 0.055 + 0.013 * i as f32 + d.within(-0.004, 0.004), d.within(0.022, 0.050));
+        let (f, amp) = (d.about(3000.0 - 90.0 * i as f32, 0.12), d.within(0.10, 0.26));
+        swell(&mut w, d, at.max(0.0), long, |t| (f * 0.6, f * 1.5, amp * (t / long * std::f32::consts::PI).sin().powi(2)));
+    }
+    w
+}
+
+/// Рыба бьётся в лапах: несколько мокрых шлепков всё слабее и брызги.
+fn flop(d: &mut Dice) -> Wave {
+    let mut w = vec![];
+    let mut at = 0.0;
+    for i in 0..3 + (d.unit() * 3.0) as usize {
+        let much = 0.80f32.powi(i as i32) * d.within(0.8, 1.0);
+        burst(&mut w, d, at, 650.0, 5200.0, 0.0008, 0.009, much);
+        burst(&mut w, d, at + 0.002, 240.0, 1200.0, 0.002, 0.020, 0.8 * much);
+        ring(&mut w, at, d.about(270.0, 0.10), 0.018, 0.35 * much, 0.75, 0.0);
+        for _ in 0..5 {
+            let (t, r) = (at + d.within(0.01, 0.06), d.about(0.0018, 0.4).clamp(0.0009, 0.004));
+            bubble(&mut w, t, r, 0.16 * much * d.unit(), 0.12);
+        }
+        at += d.within(0.055, 0.095);
+    }
+    w
+}
+
+/// Ест: прожевал с хрустом мелких костей и проглотил.
+fn eat(d: &mut Dice) -> Wave {
+    let mut w = vec![];
+    let mut at = 0.0;
+    for bite in 0..3 {
+        let much = 1.0 - 0.18 * bite as f32;
+        burst(&mut w, d, at, 260.0, 1500.0, 0.004, 0.026, 0.55 * much);
+        for _ in 0..12 {
+            let t = at + 0.075 * d.unit();
+            let (f, amp) = (d.about(1900.0, 0.40).min(7000.0), 0.42 * much * d.unit().powi(2));
+            burst(&mut w, d, t, f * 0.6, f * 1.7, 0.0005, 0.004, amp);
+        }
+        // чавкнул
+        let long = d.within(0.05, 0.07);
+        swell(&mut w, d, at + 0.10, long, |t| (420.0 + 9000.0 * t, 1500.0 + 14_000.0 * t, 0.16 * much * (t / long * std::f32::consts::PI).sin()));
+        at += d.within(0.20, 0.25);
+    }
+    // глоток: два низких пузыря, второй выше
+    let g = at + 0.05;
+    ring(&mut w, g, d.about(190.0, 0.08), 0.026, 0.26, 1.7, 0.0);
+    ring(&mut w, g + 0.085, d.about(290.0, 0.08), 0.020, 0.20, 1.5, 0.0);
+    burst(&mut w, d, g + 0.02, 300.0, 1100.0, 0.008, 0.022, 0.18);
+    w
+}
+
 /// Брюхо едет по песку: шорох без шагов, то плотнее, то легче.
 fn drag_sand(secs: f32) -> Wave {
     let mut d = Dice::new(6101);
@@ -317,7 +389,7 @@ pub fn all() -> Vec<Sound> {
         out.push(Sound { name: name.into(), sides: crate::shore::level(vec![w], want), ring: true });
     }
     type Make = fn(&mut Dice) -> Wave;
-    let list: [(&str, Make, u64, f32); 18] = [
+    let list: [(&str, Make, u64, f32); 22] = [
         ("step_sand", sand, TAKES, 0.115),
         ("step_wet", wet, TAKES, 0.12),
         ("step_grass", grass, TAKES, 0.105),
@@ -347,6 +419,10 @@ pub fn all() -> Vec<Sound> {
         ("bite_jaws", jaws, 4, 0.19),
         ("bite_beak", beak, 4, 0.17),
         ("bite_trunk", trunk, 3, 0.19),
+        ("wing_skin", wing_skin, 4, 0.13),
+        ("wing_feather", wing_feather, 4, 0.115),
+        ("flop", flop, 4, 0.13),
+        ("eat", eat, 3, 0.13),
     ];
     for (k, (name, make, takes, want)) in list.into_iter().enumerate() {
         for i in 0..takes {
