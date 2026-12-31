@@ -126,6 +126,8 @@ pub(crate) struct Beast {
     pub grudge: [f32; PLAYERS],
     pub calm_t: [f32; PLAYERS],
     pub friend: Option<u8>,
+    /// Кого везёт, сел ли он уже и сколько его ещё ждать, с.
+    pub rider: Option<(u8, bool, f32)>,
     /// Какой жест показал и сколько секунд ждёт ответа.
     pub asked: Option<(Sign, u8, f32)>,
     pub sign_in: f32,
@@ -316,7 +318,7 @@ impl Wild {
             id, kind: k, cub, age: if cub { 0.0 } else { GROW * 2.0 }, herd, mother: None, own: [r.below(256) as u8, r.below(256) as u8], lost: 0.0, lead: None, dig_in: r.range(35.0, 70.0), bold: r.range(0.8, 1.25), at, yaw, spin: 0.0, speed: 0.0, push: Vec2::ZERO,
             want: Want { to: at, pace: 0.0, near: 0.5, face: None, act: Act::Stand, eye: NOBODY }, way: yaw, steer_in: 0.0, think_in: r.f() * 0.4, stuck: 0.0, mark: at, detour: (0.0, 0.0),
             act: Act::Stand, eye: NOBODY, anger: 0.0, fear: 0.0, hp: 0.0, hunger: r.range(0.1, 0.55), thirst: r.range(0.0, 0.6), scare: at, scarer: NOBODY, flee: false, wind: 9.0,
-            task: Task::Free, task_t: r.range(0.0, 3.0), shy: r.range(0.0, 8.0), trust: [0.0; PLAYERS], grudge: [0.0; PLAYERS], calm_t: [0.0; PLAYERS], friend: None, asked: None, sign_in: 3.0, cry_in: 0.0,
+            task: Task::Free, task_t: r.range(0.0, 3.0), shy: r.range(0.0, 8.0), trust: [0.0; PLAYERS], grudge: [0.0; PLAYERS], calm_t: [0.0; PLAYERS], friend: None, rider: None, asked: None, sign_in: 3.0, cry_in: 0.0,
             foe: None, foe_t: 0.0, warn: 0.0, hunt: false, swing_in: 0.0, blow: None, blows: 0, hits: 0, sated: 0.0, down: 0.0, downed_by: NOBODY, beaten: 0.0, leaving: false,
         };
         b.hp = b.full_hp();
@@ -417,6 +419,9 @@ impl Wild {
             b.asked = (t > dt).then_some((sign, slot, t - dt));
         }
         self.beasts[i] = b;
+        if b.rider.is_some() {
+            return self.carry(i, dt);
+        }
         self.beasts[i].think_in -= dt;
         if self.beasts[i].think_in <= 0.0 {
             // кто спешит, думает чаще

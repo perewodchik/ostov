@@ -161,6 +161,12 @@ pub fn plea(p: &Plea) -> VarDictionary {
             d.set("beast", beast as i64);
         }
         Plea::Drop => name("drop"),
+        Plea::Off => name("off"),
+        Plea::Bid => name("bid"),
+        Plea::Ride { beast } => {
+            name("ride");
+            d.set("beast", beast as i64);
+        }
         Plea::Fed { what, much } => {
             name("fed");
             d.set("what", what as i64);
@@ -192,6 +198,9 @@ pub fn unplea(d: &VarDictionary) -> Option<Plea> {
         "take" => Plea::Take { food: n("food")? },
         "give" => Plea::Give { beast: n("beast")? },
         "drop" => Plea::Drop,
+        "ride" => Plea::Ride { beast: n("beast")? },
+        "off" => Plea::Off,
+        "bid" => Plea::Bid,
         "fed" => Plea::Fed { what: n("what")?.min(3), much: f("much")? },
         "sign" => Plea::Sign { sign: [Sign::Song, Sign::Bow, Sign::Hop][n("sign")?.min(2) as usize] },
         "roar" => Plea::Roar,
@@ -366,4 +375,4 @@ impl Fauna {
 }
 
 // номера, на которые опирается life.gd
-const _: () = assert!(Act::Lost as u8 == 16 && ::life::Stray::Home as u8 == 2 && Dish::Bone as u8 == 4 && Gift::Bone as u8 == 2 && Sign::Hop as u8 == 2);
+const _: () = assert!(Act::Ridden as u8 == 17 && ::life::Stray::Home as u8 == 2 && Dish::Bone as u8 == 4 && Gift::Bone as u8 == 2 && Sign::Hop as u8 == 2);

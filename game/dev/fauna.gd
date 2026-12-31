@@ -52,8 +52,10 @@ func _ready() -> void:
 		w.puppet = Vector4.ZERO
 		await until(func() -> bool: return life.beasts.size() > 12, 4.0)
 		await visit(0)
-		await corpse()
-		await lost_cub()
+		if "ride" not in args:
+			await corpse()
+			await lost_cub()
+		await ride()
 	elif args.fauna == "check":
 		Engine.max_fps = 60
 		await _check()
@@ -320,6 +322,9 @@ func _pair() -> void:
 	w.puppet = Vector4.ZERO
 	await until(func() -> bool: return main.far.size() > 0 and not main.far.values()[0].home, 10.0)
 	expect(await until(func() -> bool: return life.beasts.size() > 12, 6.0), me + ": видит зверей: %d" % life.beasts.size())
+	if "ride" in args:
+		await _pair_ride(hosts, me)
+		return
 	var his := [0, 0] # что гость сделал на глазах у хозяина: съел, ударил
 	life.happened.connect(func(d: Dictionary) -> void:
 		his[0] += int(d.deed == "ate" and d.who == 1)
@@ -353,6 +358,42 @@ func _pair() -> void:
 	print(">> случаев у гостя: ", life.tally)
 	net.leave("")
 	expect(await until(func() -> bool: return life.beasts.size() > 5, 4.0), "гость: ушёл из игры, и ожил свой берег: %d" % life.beasts.size())
+
+
+## Гость едет верхом, а хозяин видит его на той же спине: tools/robot.sh fauna=host ride и fauna=127.0.0.1 ride
+func _pair_ride(hosts: bool, me: String) -> void:
+	if not hosts:
+		await wait(1.5)
+		var b := await _saddle_up(5)
+		expect(b != null, "гость: сел на Клыкача")
+		w.puppet = Vector4(0, 1, 0, 0)
+		await wait(2.0)
+		expect(w.steed == b and main.mine.position.y > b.position.y + 0.5, "гость: едет")
+		w.puppet = Vector4.ZERO
+		await wait(1.0)
+		life.get_off()
+		await wait(2.0)
+		expect(w.steed == null and life.act_of(b) != Life.RIDDEN, "гость: слез")
+		main.net.leave("")
+		return
+	var f: FarWalk = main.far.values()[0]
+	expect(await until(func() -> bool: return f.steed != null, 60.0), me + ": видит, что гость сел")
+	await wait(1.0)
+	var b := f.steed
+	var from := f.spot
+	var worst := 0.0
+	var low := INF
+	var t := 0.0
+	while t < 1.5 and f.steed:
+		await get_tree().process_frame
+		t += get_process_delta_time()
+		worst = maxf(worst, Vector2(b.position.x - f.view.position.x, b.position.z - f.view.position.z).length())
+		low = minf(low, f.view.position.y - b.position.y)
+	expect(worst < 0.9 and low > 0.5, me + ": гость на спине: вбок до %.2f м, высота от %.2f м, проехал %.1f м" % [worst, low, from.distance_to(f.spot)])
+	expect(await until(func() -> bool: return f.steed == null, 20.0), me + ": видит, что гость слез")
+	await wait(0.5)
+	expect(absf(f.view.position.y - f.spot.y) < 0.15, me + ": гость снова на земле")
+	await until(func() -> bool: return main.net.players() < 2, 20.0)
 
 
 ## Одно и то же ли видели оба в один и тот же миг хозяйских часов.
@@ -740,6 +781,7 @@ func _reel() -> void:
 			"feed": await _reel_feed(many)
 			"hunt": await _reel_hunt(many)
 			"friend": await _reel_friend(many)
+			"ride": await _reel_ride(many)
 
 
 ## `every=12` снимает каждый двенадцатый кадр: взглянуть на сцену перед настоящей съёмкой.
@@ -946,6 +988,39 @@ func _reel_friend(many: int) -> void:
 	cam.set_process(true)
 
 
+## Верхом вдоль берега: камера бежит рядом. pal=5, way=откуда,куда
+func _reel_ride(many: int) -> void:
+	var b := await _saddle_up(int(args.get("pal", "5")))
+	if b == null: return
+	var s: PackedFloat64Array = args.get("way", "1,18,-7,-14").split_floats(",")
+	var from := Vector3(s[0], 0, s[1])
+	var to := Vector3(s[2], 0, s[3])
+	for i in 400:
+		if w.position.distance_to(from) < 2.0: break
+		await _steer(from, 0.0)
+	w.puppet = Vector4.ZERO
+	main.camera.yaw = atan2(to.x - w.position.x, to.z - w.position.z) + PI
+	for i in 40: await get_tree().process_frame
+	var cam: Camera3D = main.camera
+	cam.set_process(false)
+	cam.fov = 42
+	cam.attributes.dof_blur_far_enabled = false
+	var eye := Vector3.ZERO
+	var look := Vector3.ZERO
+	var side := float(args.get("side", "1"))
+	for i in many:
+		await _steer(to, float(args.get("run", "1")))
+		var fore := Vector3(to.x - from.x, 0, to.z - from.z).normalized()
+		var see := w.position + fore * 0.9
+		var goal := see + fore * lerpf(3.6, 0.4, float(i) / many) + fore.cross(Vector3.UP) * 4.6 * side
+		eye = goal if i == 0 else eye.lerp(goal, 0.16)
+		look = see if i == 0 else look.lerp(see, 0.2)
+		eye.y = maxf(Land.height(eye.x, eye.z), Land.water()) + 1.1
+		cam.look_at_from_position(eye, look + Vector3.UP * 0.95)
+		await _snap("ride", i)
+	cam.set_process(true)
+
+
 ## Туша остаётся собой, пока её не объедят.
 func corpse() -> void:
 	var b := nearest(func(o: Beast) -> bool: return kind_of(o) in [0, 6, 1] and not cub(o) and o.is_ready() and life.act_of(o) != Life.DOWN and not life.is_friend(o))
@@ -998,6 +1073,60 @@ func lost_cub() -> void:
 	await wait(1.0)
 	expect(is_instance_valid(b) and b.position.distance_to(from) > 2.0 and b.position.distance_to(w.position) < 7.0, "идёт следом: прошёл %.1f м, до меня %.1f" % [b.position.distance_to(from), b.position.distance_to(w.position)])
 	life.happened.disconnect(hear)
+
+
+## Приводит большого друга к моему гнезду и садится на него.
+func _saddle_up(kind: int) -> Beast:
+	_behind(main.mine.home, Vector3(4, 0, 6))
+	await wait(0.8)
+	life._ask({plea = "old", kind = kind, own = 60, own2 = 200})
+	var mine_ := func(o: Beast) -> bool: return o.kind == kind and life.is_friend(o) and o.is_ready()
+	await until(func() -> bool: return nearest(mine_) != null, 25.0)
+	var b := nearest(mine_)
+	if b == null:
+		print(">> друг не пришёл: ", kind)
+		return null
+	stand(b.position, 1.2 + b.body.frame().y * 0.5)
+	main.camera.yaw = 2.6 + PI # вглубь берега
+	await until(func() -> bool: return life.can_ride(b), 4.0)
+	life._ask({plea = "ride", beast = life.id_of(b)})
+	await until(func() -> bool: return w.steed == b, 3.0)
+	await until(func() -> bool: return w._up >= 1.0, 5.0)
+	print(">> верх спины над позвоночником %.2f, наклон %.2f" % [b._crest, b._lean])
+	await wait(1.0)
+	return b if w.steed == b else null
+
+
+## Верхом: сел, проехал, зверь ударил по слову, слез.
+func ride() -> void:
+	for kind: int in [2, 5]:
+		var b := await _saddle_up(kind)
+		var name_: String = life.kinds[kind].name
+		expect(b != null, "%s повёз" % name_)
+		if b == null: continue
+		var from := w.position
+		var worst := 0.0
+		var low := INF
+		w.puppet = Vector4(0, 1, 0, 0)
+		var t := 0.0
+		while t < 2.5 and w.steed:
+			await get_tree().process_frame
+			t += get_process_delta_time()
+			worst = maxf(worst, Vector2(b.position.x - w.position.x, b.position.z - w.position.z).length())
+			low = minf(low, main.mine.position.y - b.position.y)
+		w.puppet = Vector4.ZERO
+		expect(w.steed == b and from.distance_to(w.position) > 2.0 and worst < 0.02 and low > 0.5 * b.body.frame().z, "%s везёт: %.1f м, отстал на %.3f м, седок на высоте %.2f м, спина %.2f м" % [name_, from.distance_to(w.position), worst, low, b.body.frame().z])
+		var hit := [0]
+		var hear := func(d: Dictionary) -> void: if d.deed == "swing" and d.who == 10 + life.id_of(b): hit[0] += 1
+		life.happened.connect(hear)
+		main.strikes.press(true)
+		await wait(1.0)
+		main.strikes.press(false)
+		life.happened.disconnect(hear)
+		expect(hit[0] > 0, "%s бьёт по слову" % name_)
+		await key(KEY_E)
+		await wait(1.2)
+		expect(w.steed == null and absf(main.mine.position.y - w.position.y) < 0.2 and w.position.distance_to(b.position) < 4.0 and life.act_of(b) != Life.RIDDEN, "слез: на земле, рядом, снова сам")
 
 
 ## Кадр со стороны: камера в `far` метрах от места, туда, где её не заслоняют стволы.
@@ -1064,6 +1193,29 @@ func _look() -> void:
 				await lost_cub()
 				var b: Beast = life.beasts.get(life.led)
 				if b: await _pic("cub", b.position.lerp(w.position, 0.5), 4.6)
+			"ride":
+				for kind: String in args.get("pal", "2,5,1").split(","):
+					var b := await _saddle_up(int(kind))
+					if b == null: continue
+					w.puppet = Vector4(0, 1, 0, 0)
+					await wait(1.6)
+					main.weather.set_now(float(args.get("hour", "9.5")), 0)
+					w.puppet = Vector4.ZERO
+					await wait(0.8)
+					var cam: Camera3D = main.camera
+					for n in 2:
+						var a: float = w.yaw + [1.1, 2.4][n]
+						var eye := w.position + Vector3(sin(a), 0, cos(a)) * (2.6 + b.box().size.length() * 0.6)
+						eye.y = maxf(Land.height(eye.x, eye.z), Land.water()) + 1.3
+						cam.set_process(false)
+						cam.fov = 40
+						main.shore.arrive(eye)
+						for k in 14: await get_tree().process_frame
+						cam.look_at_from_position(eye, w.position + Vector3.UP * b.body.frame().z * 0.75)
+						await _snap("ride%s%s" % [kind, "ab"[n]], 0)
+						cam.set_process(true)
+					life.get_off()
+					await wait(1.0)
 			"coats":
 				# четверо одного вида в ряд, у каждого свой окрас
 				main.mine.visible = false

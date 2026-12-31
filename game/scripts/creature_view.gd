@@ -242,6 +242,34 @@ func stride(dt: float, at: Vector3, yaw: float, vel: Vector3, air: bool) -> void
 		_fall = 0.0
 
 
+## Сидит верхом: место даёт чужая спина, а сам лежит на ней, как на полу, и лапы никуда не шагают.
+func sit(dt: float, on: Transform3D, first: bool) -> void:
+	_walks = true
+	_sag = 0.0
+	global_transform = on
+	if first:
+		body.set_pose(0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
+		body.rouse(Vector3.ZERO, 0.0, Vector3.ZERO)
+		for i in 12: body.stride(0.05, Vector3.ZERO, 0.0, Vector3.ZERO, false, _floor(), _skeletons)
+	body.stride(dt, Vector3.ZERO, 0.0, Vector3.ZERO, false, _floor(), _skeletons)
+	_see()
+	for d in _shades: d.visible = false
+	_fall = 0.0
+
+
+## Слез: снова на своих лапах.
+func stand_up(at: Vector3, yaw: float) -> void:
+	body.set_pose(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+	global_transform = Transform3D(Basis(Vector3.UP, yaw), at)
+	body.rouse(at, yaw, Vector3.ZERO)
+
+
+func _floor() -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	out.resize(body.probes(Vector3.ZERO, 0.0, Vector3.ZERO).size())
+	return out
+
+
 ## Сам шаг: земля под лапами и кости.
 func _step(dt: float, at: Vector3, yaw: float, vel: Vector3, air: bool) -> void:
 	var ground := PackedFloat32Array()

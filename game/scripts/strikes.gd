@@ -90,6 +90,11 @@ func _process(dt: float) -> void:
 ## Куда бить: в соседа перед носом, а если его нет, туда, куда смотрит камера.
 func _strike(bite := false) -> void:
 	var walk: Walk = main.walk
+	if walk.steed:
+		_want = [0.0, 0.0]
+		_wait = 0.3
+		main.life.bid()
+		return
 	var body: Sculptor = main.mine.body
 	var size := body.frame()
 	_count = 0 if _rest > 1.4 else (_count + 1) % 252

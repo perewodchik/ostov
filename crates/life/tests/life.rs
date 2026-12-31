@@ -1,6 +1,6 @@
 //! Долгая жизнь без картинки: никто не застрял, не утонул, не пропал, а игрок может дружить и драться.
 use glam::{Vec2, Vec3};
-use life::kinds::{LOPUH, SHNYR, SKOK};
+use life::kinds::{KLYKACH, LOPUH, SHNYR, SKOK, VALUN};
 use life::*;
 use std::collections::{HashMap, HashSet};
 
@@ -462,4 +462,75 @@ fn a_lost_cub_is_led_home() {
     }
     println!("повёл {led}, привёл {home}");
     assert!(led >= 4 && home >= 3, "повёл {led}, привёл {home}");
+}
+
+/// Верхом на большом друге: он под седоком, бьёт по слову, а мелкий друг не повезёт.
+#[test]
+fn a_big_friend_carries_me() {
+    let mut w = Wild::new(4);
+    let home = world::land::PLACES[0];
+    let mut me = man(Vec3::new(home.x, 0.0, home.y), Vec3::ZERO);
+    let step = |w: &mut Wild, me: &Folk| { let mut f: [Folk; PLAYERS] = Default::default(); f[0] = *me; w.step(DT, &f, 10.0, 0.0); };
+    step(&mut w, &me);
+    for kind in [KLYKACH, SKOK] {
+        w.plea(0, &Plea::Old { kind, own: [40, 9] });
+    }
+    let find = |w: &Wild, kind: u8| w.shot(None).beasts.into_iter().find(|b| b.kind == kind && b.trust[0] == 15).unwrap();
+    let ridden = |w: &Wild| w.shot(None).beasts.into_iter().find(|b| b.act == Act::Ridden);
+    let small = find(&w, SKOK);
+    w.plea(0, &Plea::Ride { beast: small.id });
+    let wild = w.shot(None).beasts.into_iter().find(|b| b.kind == VALUN).unwrap();
+    w.plea(0, &Plea::Ride { beast: wild.id });
+    step(&mut w, &me);
+    assert!(ridden(&w).is_none(), "повёз тот, кто не должен");
+    // подошёл вплотную
+    for _ in 0..200 {
+        let b = find(&w, KLYKACH);
+        let to = spot(&b) - me.at;
+        let far = Vec2::new(to.x, to.z).length();
+        if far < 2.0 { break }
+        me.vel = Vec3::new(to.x, 0.0, to.z) / far * 1.5;
+        me.at += me.vel * DT;
+        step(&mut w, &me);
+    }
+    let big = find(&w, KLYKACH);
+    w.plea(0, &Plea::Ride { beast: big.id });
+    step(&mut w, &me);
+    assert_eq!(ridden(&w).map(|b| (b.id, b.eye)), Some((big.id, 0)));
+    // сел: дальше зверь там же, где седок
+    me.at = spot(&ridden(&w).unwrap());
+    let prey = w.shot(None).beasts.into_iter().filter(|b| b.kind == LOPUH && !b.cub).min_by(|a, b| spot(a).distance(me.at).total_cmp(&spot(b).distance(me.at))).unwrap().id;
+    let (mut struck, mut fell, mut gift) = (0, false, false);
+    for _ in 0..(90.0 / DT) as usize {
+        let Some(o) = w.shot(None).beasts.into_iter().find(|b| b.id == prey) else { break };
+        let to = spot(&o) - me.at;
+        let far = Vec2::new(to.x, to.z).length();
+        me.yaw = to.x.atan2(to.z);
+        me.vel = if far > 1.3 { Vec3::new(to.x, 0.0, to.z) / far * 6.5 } else { Vec3::ZERO };
+        me.at += me.vel * DT;
+        w.plea(0, &Plea::Bid);
+        step(&mut w, &me);
+        let r = ridden(&w).expect("ссадил на ходу");
+        assert!(spot(&r).distance(Vec3::new(me.at.x, spot(&r).y, me.at.z)) < 0.05, "зверь отстал от седока");
+        for d in w.deeds() {
+            match d {
+                Deed::Struck { who, by, .. } if who == 10 + prey && by == 10 + big.id => struck += 1,
+                Deed::Fell { who, .. } if who == 10 + prey => fell = true,
+                Deed::Gift { slot: 0, gift: Gift::Beaten, kind: LOPUH } => gift = true,
+                _ => {}
+            }
+        }
+    }
+    println!("ударил {struck} раз, добыл: {fell}, засчитано: {gift}");
+    assert!(struck > 0 && fell && gift);
+    w.plea(0, &Plea::Off);
+    step(&mut w, &me);
+    assert!(ridden(&w).is_none());
+    // седок ушёл лепить: зверь свободен
+    w.plea(0, &Plea::Ride { beast: big.id });
+    step(&mut w, &me);
+    assert!(ridden(&w).is_some());
+    me.on = false;
+    step(&mut w, &me);
+    assert!(ridden(&w).is_none());
 }

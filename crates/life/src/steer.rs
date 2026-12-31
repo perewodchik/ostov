@@ -203,20 +203,25 @@ impl Wild {
                 }
                 let room = (a.reach() + b.reach()) * 0.62;
                 let far = d.length();
-                if far >= room || a.down > 0.0 && b.down > 0.0 {
+                if far >= room || a.down > 0.0 && b.down > 0.0 || a.rider.is_some_and(|r| r.1) && b.rider.is_some_and(|r| r.1) {
                     continue;
                 }
                 let way = if far > 0.01 { d / far } else { Vec2::from_angle(i as f32) };
                 let deep = (room - far) * 0.35;
                 let share = b.kilos() / (a.kilos() + b.kilos());
                 let (pa, pb) = (a.at + way * deep * share, b.at - way * deep * (1.0 - share));
-                self.beasts[i].at = self.settle_at(&self.beasts[i], pa);
-                self.beasts[j].at = self.settle_at(&self.beasts[j], pb);
+                // того, на ком едут, двигает только седок
+                if a.rider.is_none() {
+                    self.beasts[i].at = self.settle_at(&self.beasts[i], pa);
+                }
+                if self.beasts[j].rider.is_none() {
+                    self.beasts[j].at = self.settle_at(&self.beasts[j], pb);
+                }
             }
             for s in 0..self.folk.len() {
                 let p = &self.folk[s];
                 let b = &self.beasts[i];
-                if !p.here() || p.f.flying {
+                if !p.here() || p.f.flying || p.mount == Some(b.id) {
                     continue;
                 }
                 let d = b.at - p.at;

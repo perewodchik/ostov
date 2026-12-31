@@ -18,6 +18,9 @@ var pace := 0.0
 ## Его несут: место тогда не из сети, а в лапах того, кто держит.
 var pin := Vector3.INF
 var snug := 0.0
+## На ком он едет верхом и где стоят лапы под ним.
+var steed: Beast = null
+var spot := Vector3.ZERO
 var _path: Array[Dictionary] = []
 var _events: Array[Dictionary] = []
 var _clock := INF # насколько наши часы впереди его, с учётом дороги
@@ -82,9 +85,13 @@ func _process(dt: float) -> void:
 	air = s.how >= 2
 	fly = s.how == 3
 	pace = Vector2(s.vel.x, s.vel.z).length()
+	spot = s.at
+	if steed and (home or not is_instance_valid(steed)): off()
 	if home:
 		_events.clear()
 		view.at_home()
+	elif steed:
+		steed.bear(minf(dt, 0.05), s.at, s.yaw, s.vel, s.how >= 2, view)
 	else:
 		view.body.set_flying(s.how == 3)
 		view.stride(minf(dt, 0.05), pin if pin.is_finite() else s.at + hull.calm(dt), s.yaw, s.vel, s.how >= 2)
@@ -98,6 +105,13 @@ func _process(dt: float) -> void:
 	_wear()
 	while _events and now() - _clock - LATE >= _events[0].ms / 1000.0:
 		due.emit(_events.pop_front())
+
+
+## Слез или его ссадили.
+func off() -> void:
+	steed = null
+	view.remove_meta("sits")
+	view.stand_up(spot, view.rotation.y)
 
 
 ## Те же капсулы для лучей и ударов.

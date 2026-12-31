@@ -47,13 +47,15 @@ pub(crate) struct Person {
     pub sign_at: f32,
     roar_at: f32,
     was_on: bool,
+    /// На ком едет верхом.
+    pub mount: Option<u8>,
 }
 
 impl Default for Person {
     fn default() -> Person {
         Person {
             f: Folk::default(), at: PLACES[0], vel: Vec2::ZERO, hp: 100.0, food: 80.0, down: 0.0, shield: 0.0, holds: None, calm: 0.5, still: 0.0, foe: None, call: -1.0,
-            hit_at: -9.0, since: None, olds: 0, ate_at: -9.0, sign_at: -9.0, roar_at: -9.0, was_on: false,
+            hit_at: -9.0, since: None, olds: 0, ate_at: -9.0, sign_at: -9.0, roar_at: -9.0, was_on: false, mount: None,
         }
     }
 }
@@ -95,13 +97,16 @@ pub fn feeds(mouth: u8, sharp: f32, dish: Dish) -> f32 {
 
 impl Wild {
     pub(crate) fn people(&mut self, dt: f32, folk: &[Folk; PLAYERS]) {
+        self.riders(folk);
         for s in 0..PLAYERS {
             let now = self.time;
+            // верхом на большом звере и сам кажется большим
+            let load = self.folk[s].mount.and_then(|id| self.index(id)).map_or(0.0, |i| self.beasts[i].kilos());
             let p = &mut self.folk[s];
             let f = folk[s];
             let sound = f.at.is_finite() && f.vel.is_finite() && f.yaw.is_finite();
             if sound {
-                p.f = Folk { kilos: f.kilos.clamp(2.0, 5000.0), high: f.high.clamp(0.1, 6.0), wide: f.wide.clamp(0.05, 1.5), sharp: f.sharp.clamp(0.0, 1.0), ..f };
+                p.f = Folk { kilos: f.kilos.clamp(2.0, 5000.0) + load, high: f.high.clamp(0.1, 6.0), wide: f.wide.clamp(0.05, 1.5), sharp: f.sharp.clamp(0.0, 1.0), ..f };
                 p.at = Vec2::new(f.at.x, f.at.z);
                 p.vel = Vec2::new(f.vel.x, f.vel.z).clamp_length_max(20.0);
             }
@@ -223,6 +228,7 @@ impl Wild {
     pub fn left(&mut self, slot: u8) {
         let s = slot as usize;
         if s < PLAYERS {
+            self.alight(s);
             self.folk[s] = Person::default();
             self.gifts.retain(|g| g.0 != slot);
             for b in &mut self.beasts {
@@ -325,6 +331,9 @@ impl Wild {
                 self.warm(i, s, 4.0 + love);
             }
             Plea::Drop => self.folk[s].holds = None,
+            Plea::Ride { beast } => self.ride(s, beast),
+            Plea::Off => self.alight(s),
+            Plea::Bid => self.bid(s),
             Plea::Fed { what, much } => {
                 if now - me.ate_at < 0.5 || !much.is_finite() {
                     return;

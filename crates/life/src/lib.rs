@@ -8,6 +8,7 @@ pub mod kinds;
 mod mind;
 mod pals;
 pub mod props;
+mod ride;
 mod spy;
 mod steer;
 pub mod wild;
@@ -15,6 +16,7 @@ pub mod wild;
 pub use kinds::{KINDS, Kind, kind, likes};
 pub use folk::feeds;
 pub use ground::nests;
+pub use ride::carries;
 pub use wild::Wild;
 
 pub use glam;
@@ -65,9 +67,11 @@ pub enum Act {
     Stalk,
     /// Детёныш потерялся: стоит и зовёт.
     Lost,
+    /// Везёт верхом друга-игрока, номер в [`Seen::eye`]. Где он, решает седок.
+    Ridden,
 }
 
-pub const ACTS: u8 = 17;
+pub const ACTS: u8 = 18;
 
 /// Один зверь в снимке. Мелкие числа: снимок уходит десять раз в секунду.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -240,6 +244,12 @@ pub enum Plea {
     Call,
     /// Привёл с собой друга из прошлой игры: он ждёт у гнезда игрока.
     Old { kind: u8, own: [u8; 2] },
+    /// Садится верхом на большого друга.
+    Ride { beast: u8 },
+    /// Слезает.
+    Off,
+    /// Велит зверю под собой ударить того, кто впереди.
+    Bid,
 }
 
 /// Что хозяин знает об игроке в этот миг.

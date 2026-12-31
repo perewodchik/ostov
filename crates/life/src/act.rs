@@ -163,10 +163,17 @@ impl Wild {
         let high = self.g.height(at) + o.high * 0.6;
         self.deeds.push(Deed::Struck { who: foe, by: b.code(), at: Vec3::new(at.x, high, at.y), push: Vec3::new(shove.x, 0.8 + 1.2 * power, shove.y), power });
         if (foe as usize) < PLAYERS {
-            self.wound_player(foe as usize, harm, b.code());
+            // верхового прикрывает тот, на ком он едет
+            let under = self.folk[foe as usize].mount.and_then(|id| self.index(id));
+            self.wound_player(foe as usize, harm * if under.is_some() { 0.4 } else { 1.0 }, b.code());
+            if let Some(j) = under {
+                self.wound(j, harm * 0.6, Vec2::ZERO, b.code(), false);
+            }
         } else if let Some(j) = self.index(foe - 10) {
             // вес уже учтён, а здоровье у всех разное
-            self.wound(j, harm, shove, b.code(), b.hunt);
+            // под седоком хищник добывает мясо по-настоящему
+            let kill = b.hunt || b.rider.is_some() && b.kin().meat;
+            self.wound(j, harm, shove, b.code(), kill);
         }
     }
 
@@ -200,8 +207,9 @@ impl Wild {
             self.beasts[j] = b;
             self.deeds.push(Deed::Fell { who: b.code(), by });
             self.cry(j, cry::PAIN, 0.0);
-            if (by as usize) < PLAYERS {
-                self.give(by, Gift::Beaten, b.kind);
+            let whose = by.checked_sub(10).map_or(Some(by), |id| self.index(id).and_then(|i| self.beasts[i].rider).map(|r| r.0));
+            if let Some(s) = whose.filter(|s| (*s as usize) < PLAYERS) {
+                self.give(s, Gift::Beaten, b.kind);
             }
             return;
         }

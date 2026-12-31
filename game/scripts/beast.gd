@@ -18,6 +18,9 @@ const TUFTS := [0.45, 0.7, 1.0]
 const FLUFF := 0.38 # на сколько своей длины мех поднимает край зверя
 const EYES := 70.0 # дальше глаз не видно
 const FADE := 0.35 # за сколько секунд одна сетка сменяет другую
+## На сколько своего роста седок утопает в мехе.
+const SINK := 0.10
+const AHEAD := 0.06 # место седока впереди середины, в длинах тела
 const LAZY := 0.045 # вдали кости двигаются не чаще, чем раз в столько секунд
 
 
@@ -96,6 +99,8 @@ var _far := 0.0
 var _aim: Variant = null
 var _size := 1.0
 var _full := 0.0
+var _lean := 0.0 # наклон спины под седоком
+var _crest := NAN # насколько верх спины выше позвоночника
 
 
 ## Зверь вида `what` (номер в `life::KINDS`), взрослый или детёныш. Пока тело строится, он невидим; потом придёт `changed`.
@@ -288,6 +293,48 @@ func drive(dt: float, at: Vector3, yaw: float, vel: Vector3, air := false) -> vo
 		body.stride_wild(by, at, yaw, vel, air, _skeletons)
 		if _eyes.visible: _see()
 	if seen: _show(by)
+
+
+## Везёт `rider` верхом: шагает сам и держит его на спине. `up`: насколько седок уже забрался, от 0 до 1, `from`: откуда.
+func bear(dt: float, at: Vector3, yaw: float, vel: Vector3, air: bool, rider: CreatureView, up := 1.0, from := Transform3D.IDENTITY) -> void:
+	drive(dt, at, yaw, vel, air)
+	if not breed.ready: return
+	var to := saddle(rider, dt)
+	if up < 1.0:
+		var k := smoothstep(0.0, 1.0, up)
+		to = Transform3D(from.basis.slerp(to.basis, k), from.origin.lerp(to.origin, k) + Vector3.UP * 0.5 * sin(PI * up))
+	rider.sit(dt, to, not rider.get_meta("sits", false))
+	rider.set_meta("sits", true)
+
+
+## Место на спине под серединой седока: между передними и задними лапами, с наклоном самой спины.
+func saddle(rider: CreatureView, dt: float) -> Transform3D:
+	var n := body.nodes()
+	var here := _on_back(n, body.frame().y * AHEAD)
+	var fore := _on_back(n, body.frame().y * (AHEAD + 0.2))
+	var back := _on_back(n, body.frame().y * (AHEAD - 0.2))
+	_lean = lerpf(_lean, clampf(atan2(fore.y - back.y, maxf(fore.z - back.z, 0.05)), -0.22, 0.22), 1.0 - exp(-dt * 8.0))
+	if is_nan(_crest):
+		# панцирь или горб выше самой спины: сверху вниз до того, на что можно лечь
+		var y := here.y + 1.5
+		for i in 24:
+			var far: float = body.touch(Vector3(here.x, y, here.z)).w
+			if far < 0.01 or y < here.y: break
+			y -= far
+		_crest = maxf(y - here.y, 0.05)
+	var r := rider.body.nodes()
+	var mid := 0.0
+	for p in r: mid += p.z / r.size()
+	var seat := here + Vector3.UP * _crest
+	return global_transform.orthonormalized() * Transform3D(Basis(Vector3.RIGHT, -_lean), seat * scale.x - Vector3.UP * SINK * rider.body.frame().z) * Transform3D(Basis.IDENTITY, Vector3(0, 0, -mid))
+
+
+## Точка позвоночника на таком расстоянии вперёд от середины.
+func _on_back(n: PackedVector3Array, z: float) -> Vector3:
+	for i in n.size() - 1:
+		if n[i].z >= z and n[i + 1].z < z:
+			return n[i].lerp(n[i + 1], inverse_lerp(n[i].z, n[i + 1].z, z))
+	return n[n.size() / 2]
 
 
 ## Что общее для всех в этом кадре: где камера, что она видит и докуда хватает подробных.

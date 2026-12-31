@@ -13,7 +13,7 @@ const HEAD := 17
 const EACH := 20
 const REACH := 14.0 # ближе этого зверь твёрдый
 const FRIEND := 15
-enum { STAND, WALK, GRAZE, DRINK, SLEEP, REST, ALERT, CURIOUS, FLEE, THREAT, FIGHT, FOLLOW, PLAY, FEAST, DOWN, STALK, LOST }
+enum { STAND, WALK, GRAZE, DRINK, SLEEP, REST, ALERT, CURIOUS, FLEE, THREAT, FIGHT, FOLLOW, PLAY, FEAST, DOWN, STALK, LOST, RIDDEN }
 enum { BERRY, FRUIT, SHELL, MEAT, BONE }
 const DISHES := ["ягоды", "плод", "ракушка", "мясо", "кость"]
 const SKOK := 3
@@ -76,6 +76,7 @@ var _down := false # мой зверь лежит без сил
 var _skip := 0
 var _dead := {} # номер туши -> тело, которое ещё лежит целиком
 var _heard := {} # о каких потерявшихся уже сказано
+var _off := 0.0 # только что слез: снимок ещё старый
 var _nested := false # гнёзда уже стоят
 
 
@@ -257,6 +258,7 @@ func _process(dt: float) -> void:
 	_fade(pulses, dt)
 	_carry()
 	_health()
+	if main.walk.steed and (main.walk.carrier.is_valid() or not main.walk.on): get_off()
 	if visible: _aim()
 	if visible and main.walk.on: _pity()
 	if led >= 0 and led not in beasts: led = -1
@@ -294,11 +296,11 @@ func _folk() -> PackedFloat32Array:
 		var f: FarWalk = main.far.get(slot)
 		if not mine and (f == null or f.home) or mine and not main.walk.on:
 			continue
-		var at: Vector3 = main.walk.position if mine else v.position
+		var at: Vector3 = main.walk.position if mine else f.spot
 		var vel: Vector3 = main.walk.velocity if mine else f.hull.vel
 		var size := v.body.frame()
 		var k := slot * FOLK
-		var all := [1.0, at.x, at.y, at.z, main.walk.yaw if mine else v.rotation.y, vel.x, vel.y, vel.z, float(main.walk.fly if mine else f.fly), v.body.measures().z, size.z, size.x, v.body.mouth(), _sharp(v)]
+		var all := [1.0, at.x, at.y, at.z, main.walk.yaw if mine else f.hull.yaw, vel.x, vel.y, vel.z, float(main.walk.fly if mine else f.fly), v.body.measures().z, size.z, size.x, v.body.mouth(), _sharp(v)]
 		for i in FOLK: out[k + i] = all[i]
 	return out
 
@@ -433,9 +435,16 @@ func _show(dt: float) -> void:
 			at.y += 4.0 * high * tr.hop * (1.0 - tr.hop)
 			vel.y = 4.0 * high * (1.0 - 2.0 * tr.hop) / 0.34
 			air = tr.hop > 0.10 and tr.hop < 0.86
-		b.drive(minf(dt, 0.05) if visible else minf(dt, 0.1), at, s[1], vel, air)
 		var size := tr.now[17] * maxf(smoothstep(0.0, 1.0, tr.grown), 0.02)
 		if not is_equal_approx(b.scale.x, size): b.scale = Vector3.ONE * size
+		var rider := int(tr.now[9]) if int(tr.now[8]) == RIDDEN else -1
+		if rider >= 0 and _ridden(b, rider):
+			_pose(b, STAND)
+			b.look_free()
+			# мой зверь сам себе не помеха, а чужой твёрд, как все
+			if rider != main.net.slot: _solid(tr, b)
+			continue
+		b.drive(minf(dt, 0.05) if visible else minf(dt, 0.1), at, s[1], vel, air)
 		b.anger = move_toward(b.anger, tr.now[10], dt * 3.0)
 		b.fear = move_toward(b.fear, tr.now[11], dt * 3.0)
 		var busy := _browse(tr, dt)
@@ -444,14 +453,74 @@ func _show(dt: float) -> void:
 		elif tr.bite < 0.02 or b._aim == null:
 			var a := b.rotation.y + randf_range(-1.1, 1.1)
 			b.look_to(b.position + Vector3(sin(a) * 8.0, b.body.frame().z * randf_range(0.7, 1.1), cos(a) * 8.0))
-		if at.distance_to(me) < REACH and b.is_ready():
-			var h := tr.hull
-			h.at = b.position
-			h.yaw = b.rotation.y
-			h.vel = tr.vel
-			h.shape(b.body)
-			h.kilos = kilos(b)
-			_hulls.append(h)
+		if at.distance_to(me) < REACH and b.is_ready(): _solid(tr, b)
+	_dismount()
+
+
+func _solid(tr: Track, b: Beast) -> void:
+	var h := tr.hull
+	h.at = b.position
+	h.yaw = b.rotation.y
+	h.vel = tr.vel
+	h.shape(b.body)
+	h.kilos = kilos(b)
+	_hulls.append(h)
+
+
+## Везёт ли зверь игрока на моём экране. Дальше его ведёт седок: мой Walk или чужой FarWalk.
+func _ridden(b: Beast, slot: int) -> bool:
+	if not b.is_ready(): return false
+	if slot == main.net.slot:
+		var w: Walk = main.walk
+		if not w.on or _off > 0.0 or _down: return false
+		if w.steed != b:
+			w.alight()
+			w.mount(b)
+			main.camera.start_chase(b.body.frame() + Vector3(0, 0, main.mine.body.frame().z * 0.75), main.camera.yaw - PI, -b.box().position.z)
+			if visible: _glow(b, 5)
+			main.hud.tell("Верхом на звере по имени %s" % name_of(b), 2.5)
+		return true
+	var f: FarWalk = main.far.get(slot)
+	if f == null or f.home: return false
+	if f.steed != b:
+		if f.steed: f.off()
+		f.steed = b
+	return true
+
+
+## Кого больше не везут, тот снова на своих лапах.
+func _dismount() -> void:
+	_off -= get_process_delta_time()
+	var held := func(b: Beast, slot: int) -> bool:
+		var t: Track = _tracks.get(id_of(b)) if is_instance_valid(b) else null
+		return t != null and t.now and int(t.now[8]) == RIDDEN and int(t.now[9]) == slot
+	if main.walk.steed and not held.call(main.walk.steed, main.net.slot):
+		var fell: bool = act_of(main.walk.steed) == DOWN
+		_leave()
+		if fell: main.hud.tell("Друг упал без сил, дай ему отлежаться", 4.0)
+	for slot: int in main.far:
+		var f: FarWalk = main.far[slot]
+		if f.steed and not held.call(f.steed, slot): f.off()
+
+
+func _leave() -> void:
+	main.walk.alight()
+	main.camera.start_chase(main.mine.body.frame(), main.camera.yaw - PI, -main.mine.box().position.z)
+
+
+## Слезть самому.
+func get_off() -> void:
+	_off = 0.8
+	_leave()
+	_ask({plea = "off"})
+
+
+## Повезёт ли меня этот друг: большой, взрослый и рядом. То же считает и хозяин, см. `life::carries`.
+func can_ride(b: Beast) -> bool:
+	if b == null or b.cub or not is_friend(b) or main.walk.steed or main.walk.fly or act_of(b) in [DOWN, RIDDEN]: return false
+	var size: float = (_tracks[id_of(b)] as Track).now[17]
+	var its: float = kinds[b.kind].kilos * size ** 3
+	return its > 22.0 and its >= 0.6 * main.mine.body.measures().z and b.position.distance_to(main.walk.position) < 1.6 + b.body.frame().y * 0.5 + main.mine.body.frame().x
 
 
 func _add(id: int, kind: int, cub: bool, own: Vector2i) -> Beast:
@@ -959,16 +1028,20 @@ func hints() -> Array[Array]:
 	var out: Array[Array] = []
 	if not main.walk.on or _down or main.walk.fly:
 		return out
+	if main.walk.steed:
+		return [["E", "слезть"], ["ЛКМ", "пусть ударит"]]
 	if can_give(): out.append(["E", "угостить"])
 	elif tasty and can_eat(tasty.dish): out.append(["E", "изучить кость" if tasty.dish == BONE else "съесть: " + DISHES[tasty.dish]])
 	elif holds() >= 0 and not tasty and can_eat(holds()): out.append(["E", "съесть"])
+	elif can_ride(before): out.append(["E", "сесть верхом"])
 	if holds() >= 0: out.append(["F", "положить"])
 	elif tasty and tasty.dish != BONE: out.append(["F", "взять с собой" if can_eat(tasty.dish) else "взять с собой, самому не по зубам"])
 	return out
 
 
 func use() -> void:
-	if can_give(): _ask({plea = "give", beast = id_of(before)})
+	if main.walk.steed: get_off()
+	elif can_give(): _ask({plea = "give", beast = id_of(before)})
 	elif tasty:
 		if not can_eat(tasty.dish):
 			main.hud.tell("Не по зубам: нужен другой рот")
@@ -979,6 +1052,12 @@ func use() -> void:
 	elif holds() >= 0 and can_eat(holds()):
 		_ask({plea = "fed", what = SORT[holds()], much = 0.2})
 		Sounds.eat(main.mine)
+	elif can_ride(before): _ask({plea = "ride", beast = id_of(before)})
+
+
+## Верхом бьёт не седок, а зверь под ним.
+func bid() -> void:
+	_ask({plea = "bid"})
 
 
 func grab() -> void:
