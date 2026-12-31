@@ -258,10 +258,12 @@ static func _tones(h: Dictionary) -> Dictionary:
 	var accent: Color = h.get("accent", Color(0.8, 0.4, 0.2))
 	var mark: Color = h.get("mark", Color(0.1, 0.08, 0.08))
 	var pale := func(c: Color, much: float, light: float) -> Color:
-		var o := Color.from_hsv(c.h, minf(c.s * 0.55, 0.34), light)
-		return Color(0.86, 0.81, 0.71).lerp(o, much)
-	var base: Color = pale.call(belly.lerp(back, 0.42), 0.66, 0.80)
-	var base2: Color = pale.call(back, 0.62, 0.72)
+		# лиловых и розовых яиц не бывает: такая шкура даёт лишь лёгкий оттенок
+		var odd := smoothstep(0.66, 0.76, c.h) * (1.0 - smoothstep(0.96, 1.0, c.h))
+		var o := Color.from_hsv(c.h, minf(c.s * 0.60, 0.38) * (1.0 - 0.62 * odd), light)
+		return Color(0.62, 0.575, 0.485).lerp(o, much)
+	var base: Color = pale.call(belly.lerp(back, 0.42), 0.62, 0.60)
+	var base2: Color = pale.call(back, 0.66, 0.50)
 	# краска скорлупы землистая, какой бы яркой ни была шкура
 	var earth := func(c: Color, much: float, light: float) -> Color:
 		var o := Color.from_hsv(c.h, minf(c.s, 0.62), clampf(c.v, 0.14, light))
@@ -404,7 +406,7 @@ func _loosen() -> void:
 		var r := hash(i * 77 + 5) % 1000 / 1000.0
 		var q := Quaternion((s.out as Vector3).cross(Vector3.UP).normalized(), (r - 0.5) * 0.05 * k)
 		var mid: Vector3 = s.mid
-		var t: Vector3 = mid + s.out * k * (0.0012 + 0.0045 * r) - q * mid
+		var t: Vector3 = mid + s.out * k * (0.0006 + 0.0028 * r) - q * mid
 		_turn[i] = Vector4(q.x, q.y, q.z, q.w)
 		_move[i] = Vector4(t.x, t.y, t.z, 0.02 * k)
 	_send()
@@ -453,7 +455,7 @@ func _plan(way: Vector3, power: float) -> void:
 		if side.length() < 0.1: side = Vector2.from_angle(_rand.randf() * TAU)
 		if hatch: side = (side * 0.45 + fore).normalized()
 		var reach := off.length() + root * power * (_rand.randf_range(0.75, 1.45) if hatch else lerpf(0.18, 0.75, tall) * _rand.randf_range(0.7, 1.25))
-		reach = maxf(reach, nest * 0.62 + r * 0.75)
+		reach = maxf(reach, nest * 0.62 + r * 0.6) * (1.0 + 0.55 * _rand.randf() * _rand.randf())
 		# место, где ещё никто не лежит
 		var best := 1e9
 		var spot := Vector2.ZERO
@@ -525,6 +527,7 @@ func _fly(dt: float) -> void:
 		p.done = end
 		left = left or not end
 	_send()
+	_mat.set_shader_parameter("apart", minf(_age / 0.25, 1.0))
 	settled = not left
 
 
@@ -567,7 +570,7 @@ func _toss(at: Vector3, v: Vector3, r: float) -> void:
 	var i := _next % CRUMBS
 	_next += 1
 	var base: Vector3 = _now.base
-	var c := Color(base.x, base.y, base.z).lerp(Color(0.62, 0.58, 0.50), _rand.randf() * 0.8) * _rand.randf_range(0.75, 1.1)
+	var c := Color(base.x, base.y, base.z).lerp(Color(0.48, 0.44, 0.365), _rand.randf() * 0.8) * _rand.randf_range(0.75, 1.1)
 	_bits.multimesh.set_instance_color(i, c)
 	_still[i] = [at, v, Basis.from_euler(Vector3(_rand.randf(), _rand.randf(), _rand.randf()) * TAU), Vector3(_rand.randfn(), _rand.randfn(), _rand.randfn()) * 7.0, r, false]
 

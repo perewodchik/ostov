@@ -1,7 +1,7 @@
 extends Node
 # Яйцо в гнезде игрока.
 #   tools/robot.sh egg=/папка [who=0..11] [size=1.4] [time=0,1.2] [only=whole,far,crack,near,burst,rest,back] [hour=9.5] [seed=0] [grade=1]
-#     whole целое, far с пяти метров, near крупно, crack в трещинах, burst развал (time: на каких секундах), rest улеглось, back против солнца
+#     whole целое, far с пяти метров, near крупно, crack в трещинах, burst развал (time: на каких секундах), rest улеглось, back против солнца, skin скорлупа крупно, row яйца разных зверей
 #   tools/robot.sh egg=check                                  без картинки: осколки лежат на земле, сетка в норме, узел можно убрать когда угодно
 var main: Node3D
 var args := {}
@@ -49,6 +49,7 @@ func _ready() -> void:
 		sun = sun.normalized().rotated(Vector3.UP, 0.35)
 		await _shoot("back", home - sun * (size * 1.25 + 1.0) + Vector3.UP * (size * 0.5 + 0.2), mid)
 		main.weather.set_now(float(args.get("hour", "9.5")), 0)
+	if "row" in only: await _row()
 	for k: float in [0.35, 0.8]:
 		e.crack(k)
 		await _run(e, 0.8)
@@ -70,9 +71,27 @@ func _ready() -> void:
 	get_tree().quit()
 
 
-func _hide() -> Dictionary:
+## Яйца разных зверей рядом на песке.
+func _row() -> void:
+	var at := Vector3(-4.6, 0, 4.4)
+	var all: Array[Egg] = []
+	for i in 8:
+		var e := Egg.make(1.0, _hide(i), i)
+		e.position = at + Vector3((i % 4 - 1.5) * 1.05, 0, -1.3 * (i / 4) + 0.2 * (i % 2))
+		e.position.y = Land.height(e.position.x, e.position.z)
+		main.add_child(e)
+		while not e.ready_(): await get_tree().process_frame
+		all.append(e)
+	at.y = Land.height(at.x, at.z)
+	main.shore.arrive(at)
+	await _shoot("row", at + Vector3(0, 1.7, 4.6), at + Vector3(0, 0.40, -0.4))
+	for e in all: e.queue_free()
+	main.shore.arrive(home)
+
+
+func _hide(who := -1) -> Dictionary:
 	var b := Sculptor.new()
-	b.preset(int(args.get("who", "0")))
+	b.preset(who if who >= 0 else int(args.get("who", "0")))
 	return b.hide()
 
 
@@ -151,6 +170,23 @@ func _check() -> void:
 					out = maxf(out, Vector2(c.x, c.z).length())
 				_say(sane and e.settled and gap < 0.03 and middle == 0, "сорт %d, %.1f м, шаг %.3f: легли за %.2f с, мимо земли до %.1f см, в середине %d, дальше всех %.1f м" % [sort, size, dt, secs, gap * 100.0, middle, out])
 				e.free()
+	# качаясь, яйцо не отрывается от гнезда и не проваливается
+	var r := await _egg(1.4)
+	var lo := 9.0
+	var hi := -9.0
+	var far := 0.0
+	r.stir(1.0, Vector3(1, 0, 0.4))
+	for z in 90:
+		if z % 9 == 5 and z < 40: r.stir(1.0, Vector3.LEFT)
+		r._process(1.0 / 60.0)
+		var y := 9.0
+		for s: Dictionary in r._shards():
+			for h: Vector3 in s.hull: y = minf(y, (r._body.transform * h).y)
+		lo = minf(lo, y)
+		hi = maxf(hi, y)
+		far = maxf(far, r._tilt.length())
+	_say(hi - lo < 0.02 and hi < 0.0 and far > 0.05, "качание до %.0f°, низ на глубине %.1f..%.1f см" % [rad_to_deg(far), -hi * 100.0, -lo * 100.0])
+	r.free()
 	# убрать можно на любом шаге
 	for step in 7:
 		var e := Egg.make(1.0, _hide(), 40 + step)

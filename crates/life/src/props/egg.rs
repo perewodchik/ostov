@@ -255,10 +255,8 @@ pub fn egg(seed: u32, rough: bool) -> Egg {
     }
     let mut sorted: Vec<f32> = time[base..].iter().copied().filter(|t| *t < f32::MAX).collect();
     sorted.sort_by(f32::total_cmp);
-    // целиком до развала трескается не всё: низ держится
-    let full = sorted[sorted.len() * 72 / 100];
-    // сначала медленно: первые удары клюют одно место
-    let when = |i: usize| (time[i].min(full * 3.0) / full).powf(0.8);
+    // целиком до развала трескается не всё: низ держится. Счёт идёт по длине трещин, поэтому у всех яиц они растут одинаково
+    let when = |i: usize| (sorted.partition_point(|t| *t < time[i]) as f32 / sorted.len() as f32 / 0.72).powf(0.5);
 
     let mut s = Shape::default();
     let mut shards = vec![];
@@ -342,7 +340,7 @@ pub fn cradle(seed: u32, rough: bool) -> Shape {
         let along = o.cross(Vec3::Y) * if r.f() < 0.5 { 1.0 } else { -1.0 };
         let len = r.range(0.12, 0.34);
         let lean = r.both();
-        let dir = along + o * lean * 0.55 + Vec3::Y * r.range(-0.05, 0.22);
+        let dir = along + o * lean * 1.1 + Vec3::Y * r.range(-0.05, 0.22);
         let at = o * from + Vec3::Y * (high + 0.004) - along * len * 0.5;
         let c = tones[i % 4] * r.range(0.45, 1.05);
         s.blade(at, dir, o + Vec3::Y * 0.25, len, r.range(0.005, 0.011) * if rough { 2.8 } else { 1.0 }, -Vec3::Y * 0.25 - o * r.range(0.3, 1.0) * len * 3.0, if rough { 2 } else { 5 }, stuff::STRAW, r.f(), c);
@@ -413,7 +411,10 @@ mod tests {
                 assert!(s.size > 0.02 && s.size < 0.40, "осколок {k}: {}", s.size);
             }
             let top = e.shards.iter().map(|s| s.when).fold(0.0, f32::max);
-            assert!(top > 1.0 && e.shards.iter().any(|s| s.when < 0.5));
+            assert!(top > 1.0 && e.shards.iter().any(|s| s.when < 0.65), "трещины не обходят осколок до развала");
+            // к трети дела уже видно, где клюнул
+            let early = e.shape.uv.iter().filter(|u| u[0] == 0.0 && u[1] < 0.35).count() as f32 / e.shape.uv.iter().filter(|u| u[0] == 0.0).count() as f32;
+            assert!((0.04..0.20).contains(&early), "зерно {seed}: к трети треснуло {early}");
         }
     }
 

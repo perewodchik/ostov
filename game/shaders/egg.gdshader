@@ -17,6 +17,7 @@ uniform float size = 1.4; // метров в единице
 uniform vec3 up = vec3(0.0, 1.0, 0.0); // где верх у целого яйца и насколько его середина над землёй
 uniform float high = 0.45;
 uniform float crack = 0.0;
+uniform float apart = 0.0; // скорлупа открылась, внутрь попал свет
 uniform float gone = 0.0;
 uniform vec3 kick = vec3(0.0); // зверь внутри толкнулся
 uniform vec4 turn[48];
@@ -57,8 +58,12 @@ vec2 drip(vec3 p, float much, float most) {
 	vec3 k = cells(p, 0.95, away);
 	float r = fract(k.y * 37.7), has = fract(k.y * 91.3);
 	float wide = most * (0.18 + 0.82 * r * r);
-	float edge = fwidth(k.z) + 0.05;
-	return vec2(smoothstep(wide + edge * 0.5, wide - edge * 0.5, k.z) * step(has, much), fract(k.y * 13.1));
+	// край рваный: капля растеклась по порам
+	float z = k.z + (vnoise(p * 4.3) - 0.5) * 0.42 * most + (vnoise(p * 13.0) - 0.5) * 0.34 * most;
+	float edge = fwidth(k.z) + 0.035;
+	// у соседней ячейки капля кончается сама, а не обрезана по линейке
+	float border = smoothstep(0.02, 0.16, k.x + (vnoise(p * 9.0 + 3.0) - 0.5) * 0.14);
+	return vec2(smoothstep(wide + edge * 0.5, wide - edge * 0.5, z) * border * step(has, much), fract(k.y * 13.1));
 }
 
 void fragment() {
@@ -84,7 +89,7 @@ void fragment() {
 		// глубокие пятна: краска легла раньше, чем нарос верх скорлупы, поэтому они бледные и сизые
 		vec2 deep = drip(q * 7.5 + own + 9.0, dense * 0.75, 0.42);
 		c = mix(c, mix(c * vec3(0.72, 0.70, 0.74), ink, 0.12), deep.x * 0.62 * inked * (0.35 + 0.65 * max(blots, specks)));
-		float wear = 0.55 + 0.55 * smoothstep(0.25, 0.60, vnoise(u * 60.0) * 0.45 + b.w * 0.55); // краска стёрлась неровно
+		float wear = 0.38 + 0.70 * smoothstep(0.22, 0.62, vnoise(u * 60.0) * 0.40 + b.w * 0.35 + g.w * 0.25); // краска стёрлась неровно
 		if (blots > 0.01) {
 			vec2 k = drip(q2 * 10.5 + own, blots * dense * 0.80, 0.50);
 			vec2 k2 = drip(q2 * 21.0 + own + 3.0, blots * dense * 0.72, 0.46);
@@ -95,7 +100,7 @@ void fragment() {
 		if (scrawl > 0.01) {
 			// каракули: яйцо поворачивалось, пока краска не высохла
 			vec4 l = dnoise(vec3(q.x, q.y * 1.5, q.z) * 8.5 + own + a.xyz * 0.22), l2 = dnoise(vec3(q.x, q.y * 1.3, q.z) * 15.0 + own + 20.0);
-			float w1 = abs(l.w - 0.5) / max(length(l.xyz), 0.25), w2 = abs(l2.w - 0.5) / max(length(l2.xyz), 0.25);
+			float w1 = abs(l.w - 0.5) / max(length(l.xyz), 0.25) + (g.w - 0.5) * 0.030 * f1, w2 = abs(l2.w - 0.5) / max(length(l2.xyz), 0.25) + (g.w - 0.5) * 0.024 * f1;
 			float fat = 0.050 * smoothstep(0.35, 0.75, vnoise(q * 11.0 + own)) * (0.4 + dense), e = px / size * 9.0;
 			float thin = 0.045 * smoothstep(0.45, 0.70, vnoise(q * 9.0 + own + 40.0)) * (0.3 + dense);
 			float line = smoothstep(fat + e, fat - e * 0.3, w1) * smoothstep(0.004, 0.02, fat), hair = smoothstep(thin + e * 1.7, thin - e * 0.5, w2) * smoothstep(0.004, 0.02, thin);
@@ -119,11 +124,11 @@ void fragment() {
 		rough = 0.47 + 0.20 * (vnoise(u * 9.0) - 0.4) + 0.10 * (g.w - 0.5);
 		// белёсые потёртости
 		float rub = smoothstep(0.60, 0.80, vnoise(p * vec3(9.0, 5.0, 9.0) + own) * 0.6 + g.w * 0.4);
-		c = mix(c, c * 0.6 + vec3(0.30, 0.285, 0.25), rub * 0.35);
+		c = mix(c, c * 0.6 + vec3(0.17, 0.16, 0.135), rub * 0.35);
 		// низ: сырая земля прилипла пятнами, выше брызги и соломенная труха
-		float grime = smoothstep(0.30, 0.0, low / size + (a.w - 0.5) * 0.16 + (b.w - 0.5) * 0.12);
-		float mud = smoothstep(0.52, 0.72, grime * 0.75 + (g.w - 0.5) * 0.35 + (vnoise(u * 16.0) - 0.5) * 0.55);
-		c *= mix(vec3(1.0), vec3(0.74, 0.65, 0.52), grime * 0.75);
+		float grime = smoothstep(0.36, 0.02, low / size + (a.w - 0.5) * 0.20 + (b.w - 0.5) * 0.14);
+		float mud = smoothstep(0.50, 0.72, grime * 0.86 + (g.w - 0.5) * 0.35 + (vnoise(u * 16.0) - 0.5) * 0.55);
+		c *= mix(vec3(1.0), vec3(0.62, 0.52, 0.38), grime * 0.85);
 		c = mix(c, vec3(0.115, 0.082, 0.052) * (0.6 + 0.8 * h.w), mud * 0.72);
 		vec3 far = p - up * dot(p, up);
 		float chaff = smoothstep(0.74, 0.80, vnoise(vec3(atan(far.x, far.z) * 26.0 + low * 30.0, low * 95.0 - atan(far.x, far.z) * 14.0, own))) * smoothstep(0.42, 0.10, low / size + (b.w - 0.5) * 0.2) * f1;
@@ -135,48 +140,50 @@ void fragment() {
 		float grow = smoothstep(0.0, 0.55, went) * step(0.0001, crack);
 		if (went > 0.0 && crack > 0.0 || loose > 0.0) {
 			float jag = vnoise(u * 75.0), k = sqrt(size);
-			float wide = k * (0.0007 + 0.0030 * grow) * (0.35 + 1.1 * jag);
+			float wide = k * (0.0010 + 0.0033 * grow) * (0.35 + 1.1 * jag);
 			// вдоль трещины верхний слой местами осыпался до белой извести
 			float chip = smoothstep(0.52, 0.66, vnoise(u * 26.0 + own) * 0.7 + jag * 0.3) * max(grow, loose);
 			float bare = k * (0.0012 + 0.017 * chip) * (0.6 + 0.7 * jag) * max(grow, loose);
-			float peel = smoothstep(bare + px, bare - px * 0.5, e);
-			c = mix(c, vec3(0.66, 0.62, 0.53) * (0.78 + 0.3 * h.w), peel * 0.85);
+			float peel = smoothstep(bare + px, bare - px * 0.5, e) * smoothstep(0.6, 2.0, bare / px);
+			c = mix(c, vec3(0.50, 0.465, 0.385) * (0.78 + 0.3 * h.w), peel * 0.85);
 			c *= 1.0 - 0.35 * smoothstep(px * 1.5 + 0.0015, 0.0, abs(e - bare)) * chip;
 			rough = mix(rough, 0.88, peel);
-			float line = smoothstep(wide + px * 0.9, wide - px * 0.5, e) * clamp(wide / px * 1.6, 0.30, 1.0) * step(0.0, went) * (1.0 - smoothstep(0.25, 0.7, loose));
+			// издалека тоньше пикселя трещина не бывает, иначе она рвётся в пунктир
+			float thin = max(wide, px * 0.75);
+			float line = smoothstep(thin + px * 0.7, thin - px * 0.6, e) * clamp(0.50 + 0.5 * wide / px, 0.5, 1.0) * step(0.0, went) * (1.0 - smoothstep(0.25, 0.7, loose));
 			c = mix(c, vec3(0.030, 0.019, 0.013), line * 0.96);
 			spec *= 1.0 - 0.8 * line;
 			// тронутый осколок стоит чуть иначе
 			slope += (hash33(vec3(shard, own, 3.0)) - 0.5) * 0.045 * grow;
 		}
-		through = base * vec3(1.0, 0.50, 0.20) * mix(1.0, 0.45, clamp(1.0 - dot(c, vec3(0.45)) / max(dot(base, vec3(0.45)), 0.05), 0.0, 1.0)) * (1.0 - loose);
+		through = base * vec3(1.0, 0.54, 0.24) * mix(1.0, 0.45, clamp(1.0 - dot(c, vec3(0.45)) / max(dot(base, vec3(0.45)), 0.05), 0.0, 1.0)) * (1.0 - loose) * smoothstep(-0.02, 0.30, low / size) * (1.0 - 0.8 * mud);
 	} else if (side < 1.5) {
 		// изнутри влажная плёнка с тонкими сосудами
-		c = vec3(0.60, 0.50, 0.385) * (0.84 + 0.22 * a.w + 0.10 * g.w);
+		c = vec3(0.40, 0.315, 0.225) * (0.80 + 0.22 * a.w + 0.10 * g.w);
 		vec4 v = dnoise(p * 6.0 + own + a.xyz * 0.25), v2 = dnoise(p * 14.0 + own + b.xyz * 0.15);
 		float e = px / size * 7.0;
 		float vein = smoothstep(0.020 + e, 0.0, abs(v.w - 0.5) / max(length(v.xyz), 0.3)) * smoothstep(0.35, 0.6, vnoise(p * 4.0 + 7.0));
 		vein += 0.6 * smoothstep(0.016 + e * 2.0, 0.0, abs(v2.w - 0.5) / max(length(v2.xyz), 0.3)) * smoothstep(0.45, 0.65, vnoise(p * 6.0 + 27.0));
-		c = mix(c, vec3(0.34, 0.095, 0.060), clamp(vein, 0.0, 1.0) * 0.42);
+		c = mix(c, vec3(0.21, 0.050, 0.032), clamp(vein, 0.0, 1.0) * 0.42);
 		// плёнка сошла у края, под ней белая известь
 		float torn = smoothstep(0.030, 0.012, UV.x + (vnoise(u * 34.0) - 0.5) * 0.045);
-		c = mix(c, vec3(0.70, 0.66, 0.57) * (0.85 + 0.2 * h.w), torn);
+		c = mix(c, vec3(0.47, 0.435, 0.36) * (0.85 + 0.2 * h.w), torn);
 		slope = b.xyz * 0.05 + g.xyz * 0.07 * f1;
 		float wet = smoothstep(0.35, 0.60, vnoise(p * 7.0 + 60.0)) * (1.0 - torn);
 		c *= 1.0 - 0.22 * wet;
 		rough = mix(0.62, 0.20, wet);
-		dark = mix(0.05, 1.0, smoothstep(0.25, 1.0, loose)); // пока закрыто, внутри темно
+		dark = mix(mix(0.05, 0.75, apart), 1.0, smoothstep(0.25, 1.0, loose)); // пока закрыто, внутри темно
 	} else {
 		// излом: столбики извести поперёк, снаружи полоска краски, изнутри плёнка
 		float t = COLOR.r;
 		vec3 q = u * 130.0;
 		float rod = vnoise(vec3(q.x, q.y, q.z));
-		c = vec3(0.72, 0.68, 0.59) * (0.72 + 0.38 * rod + 0.14 * h.w);
+		c = vec3(0.50, 0.465, 0.385) * (0.68 + 0.38 * rod + 0.14 * h.w);
 		c = mix(c, base * 0.85, smoothstep(0.16, 0.05, t + (rod - 0.5) * 0.12));
-		c = mix(c, vec3(0.50, 0.40, 0.29), smoothstep(0.82, 0.95, t + (rod - 0.5) * 0.12));
+		c = mix(c, vec3(0.33, 0.25, 0.17), smoothstep(0.82, 0.95, t + (rod - 0.5) * 0.12));
 		slope = h.xyz * 0.20 * f2 + g.xyz * 0.12 * f1;
 		rough = 0.86;
-		dark = mix(0.35, 1.0, smoothstep(0.2, 0.9, loose)) * mix(1.0, 0.25, t * (1.0 - smoothstep(0.2, 0.9, loose)));
+		dark = mix(0.45, 1.0, smoothstep(0.2, 0.9, loose)) * mix(1.0, 0.06, smoothstep(0.0, 0.6, t) * (1.0 - smoothstep(0.2, 0.9, loose)));
 	}
 	float wet = soaked * smoothstep(-0.2, 0.6, dot(n, up));
 	c *= mix(1.0, 0.80, wet);
@@ -210,14 +217,16 @@ void light() {
 		vec3 w = (INV_VIEW_MATRIX * vec4(LIGHT, 0.0)).xyz, l = vec3(dot(w, ax), dot(w, ay), dot(w, az));
 		float shade = 0.0;
 		float tm = TIME * 0.9 + own;
-		vec4 body_[5] = vec4[5](vec4(0.03, -0.12, -0.05, 0.200), vec4(0.10, -0.22, 0.05, 0.145), vec4(-0.08, 0.06, -0.06, 0.140), vec4(-0.03, 0.18, 0.07, 0.095), vec4(-0.13, -0.10, 0.12, 0.075));
+		vec4 body_[5] = vec4[5](vec4(0.03, -0.10, -0.04, 0.150), vec4(0.10, -0.20, 0.05, 0.110), vec4(-0.07, 0.04, -0.05, 0.105), vec4(-0.02, 0.15, 0.06, 0.080), vec4(-0.14, -0.13, 0.10, 0.055));
 		for (int i = 0; i < 5; i++) {
 			vec3 o = body_[i].xyz + kick * (0.4 + 0.3 * float(i)) + 0.008 * vec3(sin(tm + float(i)), sin(tm * 1.3 + float(i) * 2.0), cos(tm * 0.8 + float(i) * 1.4));
 			vec3 v = o - at;
 			v -= l * max(dot(v, l), 0.0);
-			shade += exp(-dot(v, v) / (body_[i].w * body_[i].w)) * 1.1;
+			shade += exp(-dot(v, v) / (body_[i].w * body_[i].w)) * 1.7;
 		}
 		float back = smoothstep(-0.25, 0.85, -dot(normalize(dir), l));
-		DIFFUSE_LIGHT += LIGHT_COLOR / PI * through * back * exp(-shade * 1.5) * 0.30 / max(ALBEDO, vec3(0.04));
+		// при высоком солнце снаружи так светло, что просвет почти не виден
+		back *= mix(1.0, 0.30, smoothstep(0.12, 0.55, w.y));
+		DIFFUSE_LIGHT += LIGHT_COLOR / PI * through * back * (0.07 + 0.93 * exp(-shade * 1.4)) * 0.34 / max(ALBEDO, vec3(0.04));
 	}
 }
