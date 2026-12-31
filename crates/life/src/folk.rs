@@ -10,6 +10,8 @@ pub const DRAIN: f32 = 720.0;
 /// Сколько игрок лежит без сил и сколько потом его никто не трогает, с.
 const FAINT: f32 = 4.0;
 const SHIELD: f32 = 8.0;
+/// Столько новичка щадят, с.
+const GREEN: f32 = 200.0;
 /// Сколько доверия стоит удар: самому зверю и его стае.
 const HURT: f32 = 8.0;
 const HURT_KIN: f32 = 4.0;
@@ -33,6 +35,8 @@ pub(crate) struct Person {
     pub foe: Option<(u8, f32)>,
     pub call: f32,
     pub hit_at: f32,
+    /// Когда впервые вышел на берег.
+    since: Option<f32>,
     ate_at: f32,
     sign_at: f32,
     roar_at: f32,
@@ -43,7 +47,7 @@ impl Default for Person {
     fn default() -> Person {
         Person {
             f: Folk::default(), at: PLACES[0], vel: Vec2::ZERO, hp: 100.0, food: 80.0, down: 0.0, shield: 0.0, holds: None, calm: 0.5, still: 0.0, foe: None, call: -1.0,
-            hit_at: -9.0, ate_at: -9.0, sign_at: -9.0, roar_at: -9.0, was_on: false,
+            hit_at: -9.0, since: None, ate_at: -9.0, sign_at: -9.0, roar_at: -9.0, was_on: false,
         }
     }
 }
@@ -51,6 +55,10 @@ impl Default for Person {
 impl Person {
     pub fn here(&self) -> bool {
         self.f.on
+    }
+    /// Только пришёл и никого не трогал: такого пугают, но не бьют.
+    pub fn green(&self, now: f32) -> bool {
+        self.hit_at < 0.0 && self.since.is_none_or(|t| now - t < GREEN)
     }
     pub fn vital(&self) -> Vital {
         Vital { hp: self.hp.ceil().clamp(0.0, 100.0) as u8, food: self.food.ceil().clamp(0.0, 100.0) as u8, down: self.down > 0.0, holds: self.holds.map_or(0, |h| h.0 as u8 + 1) }
@@ -93,6 +101,7 @@ impl Wild {
             }
             if p.f.on && !p.was_on {
                 p.shield = now + 3.0;
+                p.since.get_or_insert(now);
                 p.calm = 0.5;
             }
             p.was_on = p.f.on;
@@ -124,6 +133,14 @@ impl Wild {
             } else if p.food <= 0.0 && p.hp > 25.0 {
                 p.hp = (p.hp - dt * 0.7).max(25.0);
             }
+        }
+    }
+
+    /// Для проверок: натравить этих зверей на игрока, без предупреждения.
+    pub fn set_on(&mut self, slot: u8, pack: &[u8]) {
+        self.folk[slot as usize].since = Some(-1e4);
+        for b in self.beasts.iter_mut().filter(|b| pack.contains(&b.id) && b.down <= 0.0) {
+            (b.foe, b.foe_t, b.warn, b.sated, b.fear, b.flee, b.friend, b.hits) = (Some(slot), 12.0, 0.0, 0.0, 0.0, false, None, 0);
         }
     }
 

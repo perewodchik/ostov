@@ -60,6 +60,9 @@ impl Wild {
             return self.run_away(i, dt);
         }
         b.anger = (b.anger + dt * 0.9).min(1.0);
+        if player && b.friend.is_none() && self.folk[foe as usize].green(self.time) {
+            b.warn = b.warn.max(0.4);
+        }
         if b.warn > 0.0 {
             // пугает: стоит, рычит, делает ложный выпад. Отступил, и мир
             b.warn -= dt;
@@ -91,13 +94,15 @@ impl Wild {
         }
         let touch = b.reach() + o.reach * 0.8 + 0.12;
         let lead = o.at + o.vel * (d / b.pace(2)).min(0.6);
-        if b.blow.is_none() && d < touch + 0.35 && b.swing_in <= 0.0 {
+        // на игрока разом кидаются не больше двух, остальные кружат и ждут своей очереди
+        let wait = player && b.friend.is_none() && self.beasts.iter().filter(|p| p.id < b.id && p.foe == Some(foe) && p.friend.is_none() && p.down <= 0.0 && p.at.distance(o.at) < 6.0).count() >= 2;
+        if b.blow.is_none() && d < touch + 0.35 && b.swing_in <= 0.0 && !wait {
             let off = wrap(yaw_to(o.at - b.at) - b.yaw);
             if off.abs() < 0.8 {
                 b.blows = b.blows.wrapping_add(1);
                 b.hits = b.hits.saturating_add(1);
                 let bite = k.meat || b.blows % 2 == 0 && b.kind != VALUN;
-                b.swing_in = self.rng.range(0.95, 1.5) * (b.kilos() / 60.0).powf(0.10);
+                b.swing_in = self.rng.range(0.95, 1.5) * (b.kilos() / 60.0).powf(0.10) * if player { 1.25 } else { 1.0 };
                 let power = ((k.harm / 26.0).sqrt() * self.rng.range(0.75, 1.05) * b.small()).clamp(0.12, 1.0);
                 b.blow = Some((REACH_IN, foe, power));
                 self.deeds.push(Deed::Swing { who: b.code(), n: b.blows, bite, aim: [off, o.high * 0.65] });
@@ -105,7 +110,11 @@ impl Wild {
         }
         // после удара чуть отступает и снова заходит, а не толкается вплотную
         let back = !b.hunt && b.swing_in > 0.55 && b.blow.is_none();
-        if back {
+        if wait {
+            let turn = self.time * 0.5 + b.id as f32 * 2.1;
+            let to = o.at + Vec2::new(turn.sin(), turn.cos()) * (touch + 2.6);
+            b.go(to, b.pace(1) * 0.7, 0.5, Act::Fight);
+        } else if back {
             let side = if b.id % 2 == 0 { 0.6 } else { -0.6 };
             let to = o.at + Vec2::from_angle(side).rotate((b.at - o.at).normalize_or(-b.dir())) * (touch + 1.1);
             b.go(to, b.pace(1) * 0.75, 0.3, Act::Fight);
@@ -141,6 +150,10 @@ impl Wild {
         let to = o.at - b.at;
         let off = wrap(yaw_to(to) - b.yaw);
         if to.length() > b.reach() + o.reach + 0.75 || off.abs() > 1.2 {
+            return;
+        }
+        // вёрткая мелочь на бегу чаще уходит из-под самой пасти
+        if foe >= 10 && self.index(foe - 10).is_some_and(|j| self.beasts[j].kind == SKOK && self.beasts[j].flee && self.beasts[j].speed > 2.0) && self.rng.odds(0.6) {
             return;
         }
         let way = to.normalize_or(b.dir());

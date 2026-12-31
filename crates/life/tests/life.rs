@@ -280,3 +280,76 @@ fn nests_are_the_same_for_everyone_and_reachable() {
         }
     }
 }
+
+/// Стая Шнырей против того, кто стоит столбом: падает не сразу. А тот, кто бьёт когтями, одного Шныря одолеет.
+#[test]
+fn a_brawl_is_not_an_execution() {
+    for (seed, many, power, least) in [(11, 3, 0.0, 8.0), (12, 3, 0.0, 8.0), (13, 1, 0.45, 0.0), (14, 1, 0.45, 0.0)] {
+        let mut w = Wild::new(seed);
+        let mut at = w.shot(None).beasts.iter().find(|b| b.kind == 4 && !b.cub).map(spot).unwrap() + Vec3::X * 2.5;
+        let pack: Vec<u8> = w.shot(None).beasts.iter().filter(|b| b.kind == 4 && !b.cub && spot(b).distance(at) < 30.0).take(many).map(|b| b.id).collect();
+        for _ in 0..80 { w.step(DT, &[man(at, Vec3::ZERO), Folk::default(), Folk::default(), Folk::default()], 13.0, 0.0); }
+        w.set_on(0, &pack);
+        let (mut first, mut fell, mut won) = (None, None, None);
+        for i in 0..(60.0 / DT) as usize {
+            let t = i as f32 * DT;
+            let s = w.shot(None);
+            let near = s.beasts.iter().filter(|b| pack.contains(&b.id) && b.act != Act::Down).min_by(|a, b| spot(a).distance(at).total_cmp(&spot(b).distance(at)));
+            if let Some(b) = near.filter(|_| power > 0.0) {
+                let to = (spot(b) - at).with_y(0.0);
+                at += to.normalize_or(Vec3::X) * (to.length() - 1.3).clamp(0.0, 3.5 * DT);
+                if i % 14 == 0 && to.length() < 2.0 { w.plea(0, &Plea::Hit { beast: b.id, at: spot(b), push: to.normalize_or(Vec3::X) * 3.0, power, bite: false }); }
+            }
+            if power == 0.0 { w.set_on(0, &pack); }
+            w.step(DT, &[man(at, Vec3::ZERO), Folk::default(), Folk::default(), Folk::default()], 13.0, 0.0);
+            for d in w.deeds() {
+                match d {
+                    Deed::Struck { who: 0, .. } => { first.get_or_insert(t); }
+                    Deed::Fell { who: 0, .. } => { fell.get_or_insert(t); }
+                    _ => {}
+                }
+            }
+            let left = w.shot(None).beasts.iter().filter(|b| pack.contains(&b.id) && !matches!(b.act, Act::Down | Act::Flee)).count();
+            if power > 0.0 && left == 0 { won.get_or_insert(t); }
+            if fell.is_some() || won.is_some() { break }
+        }
+        let hp = w.shot(None).folk[0].hp;
+        println!("зерно {seed}: Шнырей {}, сила {power}: первый удар {first:?}, упал {fell:?}, победил {won:?}, здоровья {hp}", pack.len());
+        if power > 0.0 { assert!(won.is_some() && hp > 30, "один Шнырь не по зубам"); }
+        else { assert!(fell.zip(first).is_none_or(|(a, b)| a - b >= least), "стая валит слишком быстро"); }
+    }
+}
+
+/// Новичок у лагуны: первые три минуты его никто не бьёт, а познакомиться подходят.
+#[test]
+fn a_newcomer_is_welcome() {
+    for seed in 1..=6 {
+        let mut w = Wild::new(seed);
+        let (mut at, mut yaw, mut met, mut near, mut sign, mut warned) = (Vec3::ZERO, seed as f32, None, 99.0f32, 0, 0);
+        for i in 0..(180.0 / DT) as usize {
+            let t = i as f32 * DT;
+            // побежал, постоял, прошёлся: как ходит тот, кто ещё только пробует клавиши
+            let v = match (t / 6.0) as u32 % 5 { 0 => 3.6, 1 | 3 => 0.0, 2 => 1.4, _ => 1.0 };
+            yaw += 0.35 * DT * (t * 0.13 + seed as f32).sin();
+            if at.length() > 26.0 { yaw = (-at.x).atan2(-at.z); }
+            let vel = Vec3::new(yaw.sin(), 0.0, yaw.cos()) * v;
+            let to = at + vel * DT;
+            if world::land::height(Vec2::new(to.x, to.z)) > world::land::WATER { at = to } else { yaw += 2.0 * DT }
+            w.step(DT, &[man(at, vel), Folk::default(), Folk::default(), Folk::default()], 10.0 + t / 50.0, 0.0);
+            for d in w.deeds() {
+                match d {
+                    Deed::Struck { who: 0, .. } => panic!("зерно {seed}: новичка ударили на {t:.0} с"),
+                    Deed::Sign { who, .. } if who >= 10 => sign += 1,
+                    _ => {}
+                }
+            }
+            for b in &w.shot(None).beasts {
+                if b.act == Act::Curious && b.eye == 0 { met.get_or_insert(t); near = near.min(spot(b).distance(at)); }
+                warned += u32::from(b.act == Act::Threat && b.eye == 0);
+            }
+        }
+        let me = w.shot(None).folk[0];
+        println!("зерно {seed}: подошёл на {met:?} с, ближе всего {near:.1} м, знаков {sign}, пугали {:.1} с, сытость {}", warned as f32 * DT, me.food);
+        assert!(met.is_some_and(|t| t < 120.0) && me.hp == 100 && me.food > 45);
+    }
+}

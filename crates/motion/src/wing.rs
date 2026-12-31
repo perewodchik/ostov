@@ -1,8 +1,9 @@
 //! Крылья: сложены вдоль боков на земле, раскрыты и машут в полёте. Мах идёт волной от плеча к кончику пальца,
 //! на подъёме крыло чуть складывается, вниз идёт раскрытым: так летает всё, у чего крыло из руки.
-use crate::{Drive, Walker, about, follow};
+use crate::{Drive, Walker, follow};
 use creature::form::smooth;
-use creature::glam::{Affine3A, Quat, Vec3};
+use creature::glam::{Affine3A, Mat3, Quat, Vec3};
+use creature::plan::End;
 use creature::rig::{LIMB, PER_LIMB, RestLimb};
 
 #[derive(Clone, Copy, Debug)]
@@ -56,6 +57,7 @@ impl Walker {
     pub(crate) fn wing_beat(&mut self, dt: f32, d: &Drive) {
         let grab = self.flight.reach && d.air && !d.desk;
         follow(&mut self.flight.grip, f32::from(grab), if grab { 9.0 } else { 6.0 }, dt);
+        let dash = self.speeds().2;
         let wide = self.rest.limbs.iter().filter(|l| l.wing()).map(span).fold(0.0, f32::max);
         if wide == 0.0 {
             self.flight = Flight { reach: self.flight.reach, grip: self.flight.grip, ..Flight::default() };
@@ -69,7 +71,9 @@ impl Walker {
         let work = if fly { (0.12 + 0.88 * smooth(-1.2, 2.2, d.vel.y)).max(0.75 * smooth(5.0, 1.5, flat)) } else { 0.0 };
         let dive = smooth(-4.0, -8.0, d.vel.y);
         follow(&mut f.effort, work * (1.0 - dive), 4.0, dt);
-        let open = if d.desk { 1.0 } else if fly { 1.0 - 0.55 * dive } else if d.air { 0.55 } else { 0.0 };
+        // на земле раскрывает их, только когда пугает, поёт или бежит со всех ног
+        let show = (0.80 * self.mien.bristle()).max(0.55 * self.mien.singing()).max(0.35 * smooth(0.62, 0.95, flat / dash.max(0.1)));
+        let open = if d.desk { 1.0 } else if fly { 1.0 - 0.55 * dive } else if d.air { 0.55 } else { show * (1.0 - self.mien.legs()) };
         let rate = if d.desk { 20.0 } else if open > f.spread { 9.0 } else { 6.0 };
         follow(&mut f.spread, open, rate, dt);
         // большое крыло машет реже
@@ -92,22 +96,38 @@ impl Walker {
         // на подъёме локоть подбирается
         let tuck = 0.26 * f.effort * f.much * (f.beat - 0.3).cos().max(0.0);
         let idle = 0.02 * (self.time * 1.3).sin();
+        // перепонка складывается гармошкой над спиной, а перья ложатся вдоль бока внахлёст: крыло повёрнуто ребром вниз,
+        // предплечье и кисть укорочены, будто подобраны под перья, и все перья глядят назад
+        let plume = l.end == End::Plume;
+        // кто валяется на боку, у того крыло просто сложено плашмя
+        let flat = if plume { self.mien.limp() } else { 1.0 };
+        let mix = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * flat);
+        let (drop, bend) = if plume { ([-1.58, 0.0, 0.0], [0.60, -0.28, 0.40]) } else { ([0.0; 3], [0.0; 3]) };
+        let (drop, bend) = (mix(drop, [-0.42, -0.25, 0.62]), mix(bend, [1.12, -2.05, 2.45]));
+        let short = [0.62, 0.72, 0.45].map(|k| 1.0 - k * fold * (1.0 - flat));
         let up = [
-            f.much * 0.12 + amp * wave(0.0) + idle - 0.42 * fold,
-            0.55 * amp * wave(0.75) - 0.25 * fold,
-            0.75 * amp * wave(1.45) + 0.62 * fold,
+            f.much * 0.12 + amp * wave(0.0) + idle + drop[0] * fold,
+            0.55 * amp * wave(0.75) + drop[1] * fold,
+            0.75 * amp * wave(1.45) + drop[2] * fold,
         ];
-        let back = [1.12 * fold + 0.9 * tuck, -2.05 * fold - 1.7 * tuck, 2.45 * fold + 1.4 * tuck];
+        let back = [bend[0] * fold + 0.9 * tuck, bend[1] * fold - 1.7 * tuck, bend[2] * fold + 1.4 * tuck];
+        let hug = Quat::from_rotation_y(s * 0.36 * fold * (1.0 - flat));
+        // кость, сжатая вдоль размаха
+        let near = |k: usize, v: Vec3| v * Vec3::new(short[k], 1.0, 1.0);
+        let set = |k: usize, at: Vec3, q: Quat, to: Vec3| {
+            let m = Mat3::from_quat(q) * Mat3::from_diagonal(Vec3::new(short[k], 1.0, 1.0));
+            Affine3A::from_mat3_translation(m, to - m * at)
+        };
         // мах вниз идёт с опущенной передней кромкой: он толкает вперёд
         let pitch = 0.20 * amp * f.much * -(f.beat).cos();
         let pose = |rise: f32| -> ([Affine3A; PER_LIMB], Vec3) {
             let turn = |k: usize| {
                 let (u, b): (f32, f32) = (up[..=k].iter().sum::<f32>() + rise, back[..=k].iter().sum());
-                trunk * Quat::from_rotation_z(s * u) * Quat::from_rotation_y(s * b) * Quat::from_rotation_x(pitch * (k + 1) as f32 * 0.5)
+                trunk * hug * Quat::from_rotation_z(s * u) * Quat::from_rotation_y(s * b) * Quat::from_rotation_x(pitch * (k + 1) as f32 * 0.5)
             };
             let (q0, q1, q3) = (turn(0), turn(1), turn(2));
             let q2 = q1.slerp(q3, 0.18 + 0.75 * fold);
-            let knee = hip + q0 * (l.knee - l.hip);
+            let knee = hip + q0 * near(0, l.knee - l.hip);
             // лишние суставы предплечья в полёте подхватывают волну, а сложенное крыло держат прямым
             let joints = l.joints();
             let parts = joints.len() - 1;
@@ -116,19 +136,19 @@ impl Walker {
             for k in 0..parts {
                 let (_, bone, at) = joints[k];
                 let q = q1.slerp(q3, 0.35 * (1.0 - fold) * k as f32 / parts as f32);
-                bones[bone] = about(at, q, ankle);
-                ankle += q * (joints[k + 1].2 - at);
+                bones[bone] = set(1, at, q, ankle);
+                ankle += q * near(1, joints[k + 1].2 - at);
             }
-            let ball = ankle + q2 * (l.ball - l.ankle);
-            (bones[0], bones[2], bones[3]) = (about(l.hip, q0, hip), about(l.ankle, q2, ankle), about(l.ball, q3, ball));
+            let ball = ankle + q2 * near(2, l.ball - l.ankle);
+            (bones[0], bones[2], bones[3]) = (set(0, l.hip, q0, hip), set(2, l.ankle, q2, ankle), set(2, l.ball, q3, ball));
             // костей, которых у этого крыла нет, никто не держится, но стоят они вместе с ним
             for k in 4 + l.extra as usize..PER_LIMB {
                 bones[k] = bones[1];
             }
-            (bones, ball + q3 * (l.toe - l.ball))
+            (bones, ball + q3 * near(2, l.toe - l.ball))
         };
         let (mut b, tip) = pose(0.0);
-        let low = |b: &[Affine3A; PER_LIMB], tip: Vec3| [tip, b[3].transform_point3(l.ball), b[0].transform_point3(l.knee)].iter().map(|p| p.y).fold(f32::MAX, f32::min) - 0.04;
+        let low = |b: &[Affine3A; PER_LIMB], tip: Vec3| [tip, b[3].transform_point3(l.ball), b[2].transform_point3(l.ankle), b[0].transform_point3(l.knee)].iter().map(|p| p.y).fold(f32::MAX, f32::min) - 0.04;
         // кончик пальца не чертит по земле
         if low(&b, tip) < floor {
             let (mut lo, mut hi) = (0.0f32, 1.3f32);

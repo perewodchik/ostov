@@ -14,6 +14,8 @@ pub struct Ask {
     /// Рот опущен до высоты `stoop_y` над землёй и остаётся там: пасётся, пьёт, ест с куста.
     pub stoop: f32,
     pub stoop_y: f32,
+    /// Не усердствует: зад вверх не задирает, а если шеи не хватило, берёт траву там, куда достал.
+    pub easy: f32,
     /// Лежит на брюхе.
     pub lie: f32,
     /// Спит: глаза закрыты, дышит глубоко. Ложиться просят отдельно.
@@ -163,16 +165,21 @@ impl Build {
     }
 
     /// Как тело тянется ртом вниз: сперва шея, потом грудь, потом сгибаются все ноги. Меньше нуля тянется вверх.
-    fn reach(&self, t: f32) -> Shape {
+    /// `easy`: грудь клонится чуть-чуть, а круто только на последней доле пути, когда иначе совсем не достать.
+    fn reach(&self, t: f32, easy: f32) -> Shape {
         if t < 0.0 {
             return Shape { neck: -t * (1.35 - self.rise).clamp(0.1, 0.9), face: 0.25 * t, tip: 0.10 * t, ..Shape::default() };
         }
-        let tip = self.tip * smooth(0.30, 1.0, t);
+        let some = self.tip.min(if self.two { 0.42 } else { 0.20 });
+        let calm = some * smooth(0.25, EASY, t) + (self.tip - some) * smooth(EASY, 1.0, t);
+        let tip = self.tip * smooth(0.30, 1.0, t) * (1.0 - easy) + calm * easy;
         // круче отвеса шея не свисает: дальше рот пошёл бы назад и вверх
         // а короткая и толстая сильно и не гнётся: такому помогают грудь и ноги
         let lithe = smooth(0.5, 1.5, self.curl);
         let most = (self.rise + 0.62 + 0.60 * lithe - 0.8 * tip).clamp(0.2, 2.5);
         let low = if self.two { smooth(0.25, 0.9, t) } else { smooth(0.55, 1.0, t) };
+        // неусердный и приседает вполсилы: на согнутых ногах не пасутся
+        let low = low * (1.0 - easy) + easy * (0.40 * smooth(0.3, EASY, t) + 0.60 * smooth(EASY, 1.0, t));
         Shape { neck: -most * smooth(0.0, 0.75, t), tip, face: (0.62 + 0.38 * lithe) * smooth(0.0, 0.65, t), low: self.low * low, tail: if self.two { -0.45 } else { 0.35 } * tip, ..Shape::default() }
     }
 
@@ -225,6 +232,11 @@ impl Build {
     }
 }
 
+/// До этой доли пути [`Build::reach`] нагибается без усердия.
+const EASY: f32 = 0.8;
+/// Насколько выше земли рот неусердного: трава это прячет.
+const SHORT: f32 = 0.20;
+
 const LONG: [f32; 6] = [1.60, 1.50, 1.20, 1.15, 1.50, 1.00];
 
 /// Всё, что поза помнит между кадрами.
@@ -232,6 +244,7 @@ const LONG: [f32; 6] = [1.60, 1.50, 1.20, 1.15, 1.50, 1.00];
 pub struct Mien {
     stoop: Ease,
     height: Ease,
+    easy: Ease,
     down: Ease,
     sleep: Ease,
     limp: Ease,
@@ -290,6 +303,7 @@ impl Mien {
         self.bristle.go(on(a.bristle) * (1.0 - down), 9.0, dt);
         self.sleep.go(on(a.sleep), 4.0, dt);
         self.chew.go(on(a.chew) * (1.0 - limp), 8.0, dt);
+        self.easy.go(on(a.easy), 5.0, dt);
         let y = if a.stoop_y.is_finite() { a.stoop_y.clamp(0.0, 6.0) } else { 0.0 };
         if self.stoop.x < 1e-3 { self.height = Ease { x: y, v: 0.0 } } else { self.height.go(y, 6.5, dt) }
 
@@ -409,6 +423,11 @@ impl Mien {
         (0.42 * self.chew.x * work * work).max(self.shown.jaw).max(0.30 * self.limp()).max(0.0)
     }
 
+    /// Насколько он сейчас в песне: от 0 до 1.
+    pub(crate) fn singing(&self) -> f32 {
+        if self.act.is_some_and(|a| a.0 == 0) { smooth(0.1, 0.8, self.shown.jaw) } else { 0.0 }
+    }
+
     /// Крен позвонка `u`, когда зверь отряхивается.
     pub(crate) fn shiver(&self, u: f32) -> f32 {
         self.shown.shake * (self.beat - 0.5 * u).sin()
@@ -444,22 +463,30 @@ impl Mien {
     }
 
     pub(crate) fn bow(&self, t: f32) -> Shape {
-        if t.abs() < 1e-5 { Shape::default() } else { self.build.reach(t) }
+        if t.abs() < 1e-5 { Shape::default() } else { self.build.reach(t, self.easy.x.clamp(0.0, 1.0)) }
     }
 
     /// Ищет, насколько нагнуться, чтобы рот пришёл на высоту `goal`. `mouth`: где он при таком наклоне.
     pub(crate) fn seek(&mut self, goal: f32, dt: f32, mouth: &dyn Fn(f32) -> f32) {
-        let (mut lo, mut hi) = if mouth(0.0) < goal { (-1.0f32, 0.0f32) } else { (0.0, 1.0) };
-        if mouth(hi) > goal {
-            lo = hi;
-        }
-        for _ in 0..9 {
-            let t = (lo + hi) * 0.5;
-            if mouth(t) > goal { lo = t } else { hi = t }
+        let find = |goal: f32| {
+            let (mut lo, mut hi) = if mouth(0.0) < goal { (-1.0f32, 0.0f32) } else { (0.0, 1.0) };
+            if mouth(hi) > goal {
+                lo = hi;
+            }
+            for _ in 0..9 {
+                let t = (lo + hi) * 0.5;
+                if mouth(t) > goal { lo = t } else { hi = t }
+            }
+            (lo + hi) * 0.5
+        };
+        let mut to = find(goal);
+        let easy = self.easy.x.clamp(0.0, 1.0);
+        if to > EASY && easy > 0.0 {
+            to += (find(goal + SHORT).max(EASY) - to) * easy;
         }
         // пока только начал нагибаться, искать можно сразу
         let rate = if self.stoop() < 0.05 { 60.0 } else { 11.0 };
-        self.reach += ((lo + hi) * 0.5 - self.reach) * (1.0 - (-rate * dt).exp());
+        self.reach += (to - self.reach) * (1.0 - (-rate * dt).exp());
     }
 
     /// На сколько раздулась грудь.

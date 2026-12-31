@@ -184,18 +184,29 @@ pub fn unplea(d: &VarDictionary) -> Option<Plea> {
 #[derive(GodotClass)]
 #[class(base = RefCounted)]
 struct Fauna {
-    wild: Wild,
+    wild: Option<Wild>,
+    /// Берег обмеряется секунду-другую, поэтому мир рождается в стороне от кадров.
+    birth: Option<std::thread::JoinHandle<Wild>>,
 }
 
 #[godot_api]
 impl IRefCounted for Fauna {
     fn init(_: Base<RefCounted>) -> Self {
-        Fauna { wild: Wild::new(1) }
+        Fauna { wild: None, birth: Some(std::thread::spawn(|| Wild::new(1))) }
     }
 }
 
 #[godot_api]
 impl Fauna {
+    /// Готов ли мир. Пока нет, остальное молчит и ничего не меняет.
+    #[func]
+    fn ready(&mut self) -> bool {
+        if self.wild.is_none() && self.birth.as_ref().is_some_and(|b| b.is_finished()) {
+            self.wild = self.birth.take().and_then(|b| b.join().ok());
+        }
+        self.wild.is_some()
+    }
+
     /// Шаг. `folk`: по 14 чисел на игрока: на берегу ли, x, y, z, поворот, скорость x, y, z, летит ли, вес, высота спины, полуширина, рот, острота.
     #[func]
     fn step(&mut self, dt: f32, folk: PackedFloat32Array, hour: f32, rain: f32) {
@@ -209,20 +220,24 @@ impl Fauna {
                 kilos: c[9], high: c[10], wide: c[11], mouth: c[12] as u8, sharp: c[13].clamp(0.0, 1.0),
             };
         }
-        self.wild.step(dt, &all, hour, rain);
+        if let Some(w) = &mut self.wild {
+            w.step(dt, &all, hour, rain);
+        }
     }
 
     #[func]
     fn plea(&mut self, slot: i64, p: VarDictionary) {
-        if let Some(p) = unplea(&p) {
-            self.wild.plea(slot.clamp(0, 3) as u8, &p);
+        if let (Some(p), Some(w)) = (unplea(&p), &mut self.wild) {
+            w.plea(slot.clamp(0, 3) as u8, &p);
         }
     }
 
     /// Игрок ушёл из игры: его друзья и здоровье следующему не достанутся.
     #[func]
     fn left(&mut self, slot: i64) {
-        self.wild.left(slot.clamp(0, 3) as u8);
+        if let Some(w) = &mut self.wild {
+            w.left(slot.clamp(0, 3) as u8);
+        }
     }
 
     /// Сколько сытости даёт порция такому рту: 0 не по зубам.
@@ -235,14 +250,15 @@ impl Fauna {
     /// Снимок для игрока, готовый к отправке.
     #[func]
     fn shot(&self, slot: i64) -> PackedByteArray {
-        pack(Message::Herd { shot: self.wild.shot(Some(slot.clamp(0, 3) as u8)) })
+        self.wild.as_ref().map_or_else(PackedByteArray::new, |w| pack(Message::Herd { shot: w.shot(Some(slot.clamp(0, 3) as u8)) }))
     }
 
     /// Он же числами, для себя: см. [`flat`]. Меньше нуля: все звери разом, для проверок.
     #[func]
     fn seen(&self, slot: i64) -> VarDictionary {
-        let s = self.wild.shot(u8::try_from(slot).ok().filter(|s| *s < 4));
         let mut d = VarDictionary::new();
+        let Some(w) = &self.wild else { return d };
+        let s = w.shot(u8::try_from(slot).ok().filter(|s| *s < 4));
         d.set("ms", s.ms as i64);
         d.set("seen", &flat(&s));
         d
@@ -250,18 +266,18 @@ impl Fauna {
 
     #[func]
     fn rev(&self) -> i64 {
-        self.wild.foods().0 as i64
+        self.wild.as_ref().map_or(0, |w| w.foods().0 as i64)
     }
 
     #[func]
     fn foods(&self) -> VarArray {
-        larder(self.wild.foods().1)
+        larder(self.wild.as_ref().map_or(&[], |w| w.foods().1))
     }
 
     /// Список еды, готовый к отправке.
     #[func]
     fn larder(&self) -> PackedByteArray {
-        let (rev, foods) = self.wild.foods();
+        let Some((rev, foods)) = self.wild.as_ref().map(|w| w.foods()) else { return PackedByteArray::new() };
         pack(Message::Larder { rev, foods: foods.to_vec() })
     }
 
@@ -269,8 +285,8 @@ impl Fauna {
     #[func]
     fn deeds(&mut self) -> VarArray {
         self.wild
-            .deeds()
-            .into_iter()
+            .iter_mut()
+            .flat_map(|w| w.deeds())
             .map(|e| {
                 // толчок сильнее положенного гость бы выбросил целиком
                 let e = match e {

@@ -12,6 +12,8 @@ const H: usize = 250;
 fn who(s: &str) -> Genome {
     let n: usize = s[1..].parse().unwrap();
     let mut g = match (&s[..1], n) {
+        ("k", _) => creature::species::species(n).clone(),
+        ("c", _) => creature::species::cub(n).clone(),
         ("s", _) => Genome::surprise(n as u64),
         ("w", _) => Genome::wild(n as u64),
         (_, 3) => zoo::blob(),
@@ -28,6 +30,7 @@ pub fn ask(pose: &str) -> Ask {
     let z = Ask::default();
     match pose {
         "stoop" => Ask { stoop: 1.0, chew: 1.0, ..z },
+        "graze" => Ask { stoop: 1.0, chew: 1.0, easy: 1.0, ..z },
         "bush" => Ask { stoop: 1.0, stoop_y: 0.7, ..z },
         "lie" => Ask { lie: 1.0, ..z },
         "sleep" => Ask { lie: 1.0, sleep: 1.0, ..z },
