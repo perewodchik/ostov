@@ -714,14 +714,17 @@ func _feet() -> void:
 ##   FPS=24 SIZE=960x540 tools/robot.sh fauna=папка reel=herd,feed,hunt,friend [secs=5] [hour=9]
 func _reel() -> void:
 	DirAccess.make_dir_recursive_absolute(args.fauna)
-	RenderingServer.render_loop_enabled = false
+	# кадры идут, но без мира: совсем без кадров видеопамять не успевает принимать новое, и всё стоит
+	get_viewport().disable_3d = true
 	main.go(true)
 	w.puppet = Vector4.ZERO
 	main.hud.visible = "ui" in args
 	main.hud._keys_left = 0.0
 	var many := int(float(args.get("secs", "5")) * 24.0)
 	for scene: String in args.reel.split(","):
-		main.weather.set_now(float(args.get("hour", {hunt = "17.6"}.get(scene, "9"))), 0)
+		print(">> сцена ", scene, " часы ", Time.get_ticks_msec())
+		get_viewport().disable_3d = true
+		main.weather.set_now(float(args.get("hour", {hunt = "17.6", friend = "17.8"}.get(scene, "9"))), 0)
 		match scene:
 			"herd": await _reel_herd(many)
 			"feed": await _reel_feed(many)
@@ -729,10 +732,15 @@ func _reel() -> void:
 			"friend": await _reel_friend(many)
 
 
+## `every=12` снимает каждый двенадцатый кадр: взглянуть на сцену перед настоящей съёмкой.
 func _snap(scene: String, n: int) -> void:
-	RenderingServer.render_loop_enabled = true
+	if n % int(args.get("every", "1")): return
+	if get_viewport().disable_3d:
+		get_viewport().disable_3d = false
+		await RenderingServer.frame_post_draw
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_jpg("%s/%s_%04d.jpg" % [args.fauna, scene, n], 0.94)
+	get_viewport().disable_3d = "every" in args
 	if n % 24 == 0: print("кадр ", scene, " ", n)
 
 
@@ -757,22 +765,61 @@ func _behind(at: Vector3, to: Vector3, side := 0.0) -> void:
 	main.camera.snap()
 
 
-## Проходит мимо пасущегося стада.
+## Стадо пасётся, камера медленно идёт вдоль него.
 func _reel_herd(many: int) -> void:
-	await visit(int(args.get("kind", "0")))
-	await wait(20.0)
+	var kind := int(args.get("kind", "0"))
+	await visit(kind)
+	stand(w.position, 0.1)
+	await wait(float(args.get("warm", "12")))
+	var ok := func(o: Beast) -> bool: return kind_of(o) == kind and not cub(o)
+	var b := nearest(ok)
+	if b == null: return
+	main.mine.visible = false
+	var cam: Camera3D = main.camera
+	cam.set_process(false)
+	cam.fov = 34
+	cam.attributes.dof_blur_far_enabled = false
 	var mid := Vector3.ZERO
-	var some := life.near(12, 30.0).filter(func(b: Beast) -> bool: return kind_of(b) == int(args.get("kind", "0")))
-	for b: Beast in some: mid += b.position / some.size()
-	print(">> в стаде ", some.size(), " середина ", mid)
-	var ang := float(args.get("from", "2.2"))
-	var from := mid + Vector3(sin(ang), 0, cos(ang)) * 13.0
-	var past := mid + Vector3(sin(ang + 1.1), 0, cos(ang + 1.1)) * 4.0
-	_behind(from, past, 0.25)
-	for i in 30: await _steer(past, 0.0, 1.5, 0.25)
+	var some := life.near(20, 60.0).filter(func(o: Beast) -> bool: return kind_of(o) == kind and o.position.distance_to(b.position) < 14.0)
+	for o: Beast in some: mid += o.position / some.size()
+	print(">> в стаде ", some.size())
+	main.shore.arrive(b.position)
+	var look := b.position.lerp(mid, 0.4)
+	# откуда видно больше всех: без стволов на пути и не снизу
+	var best := -INF
+	var at := Vector3.ZERO
+	var along := Vector3.ZERO
+	var tall := float(args.get("high", "1.35"))
+	var space := main.get_world_3d().direct_space_state as PhysicsDirectSpaceState3D
+	for k in 48:
+		var out := Vector3(sin(k * TAU / 48), 0, cos(k * TAU / 48))
+		var side := out.cross(Vector3.UP)
+		var score := 0.0
+		for far: float in [-1.3, 0.0, 1.3]:
+			var eye := look + out * (5.5 if some.size() < 5 else 7.0) + side * far
+			eye.y = Land.height(eye.x, eye.z) + tall
+			if eye.y < Land.water() + 0.4: score -= 50.0
+			score += 0.5 * clampf(eye.y - look.y, -2.0, 2.5)
+			for o: Beast in some:
+				var to := o.position + Vector3.UP * 0.6
+				var turn := absf(Vector2(to.x - eye.x, to.z - eye.z).angle_to(Vector2(look.x - eye.x, look.z - eye.z)))
+				if turn < 0.55 and eye.distance_to(to) > 2.5 and space.intersect_ray(PhysicsRayQueryParameters3D.create(eye, to)).is_empty(): score += 1.0
+			for a in 9:
+				var ray := (look - eye).rotated(Vector3.UP, (a - 4) * 0.12).normalized() * 5.0
+				if not space.intersect_ray(PhysicsRayQueryParameters3D.create(eye, eye + ray + Vector3.UP * 0.2)).is_empty(): score -= 1.5
+		if score > best:
+			best = score
+			at = look + out * (5.5 if some.size() < 5 else 7.0)
+			along = side
+	at -= along * 0.011 * many
 	for i in many:
-		await _steer(past, 0.0, 1.5, 0.25 + 0.004 * i)
+		at += along * 0.022
+		at.y = Land.height(at.x, at.z) + tall
+		cam.look_at_from_position(at, look + Vector3.UP * 0.55)
+		await get_tree().process_frame
 		await _snap("herd", i)
+	cam.set_process(true)
+	main.mine.visible = true
 
 
 ## Срывает ягоды и угощает того, кто не убежал.
@@ -794,46 +841,55 @@ func _reel_feed(many: int) -> void:
 	print(">> угостил на кадре ", gave)
 
 
-## Ждёт, пока хищники сорвутся на добычу, и ведёт камеру за погоней.
+## Ждёт, пока хищники сорвутся на добычу там, где трава их не прячет, и ведёт камеру за погоней.
+##   off=x,z: где стоять и ждать; scan: только записать все погони за patience секунд, это можно и без картинки
 func _reel_hunt(many: int) -> void:
 	main.mine.visible = false
-	var hunter := int(args.get("kind", "4"))
-	await visit(hunter)
+	var spot := Fauna.nests().filter(func(d: Dictionary) -> bool: return d.kind == int(args.get("kind", "4")))[0].at as Vector3
+	if "off" in args:
+		var xz: PackedFloat64Array = args.off.split_floats(",")
+		spot = Vector3(xz[0], 0, xz[1])
+	stand(spot, 0.1)
 	var cam: Camera3D = main.camera
 	cam.set_process(false)
-	var chase_ := func() -> Array:
-		for h: Beast in life.beasts.values():
-			if kind_of(h) != hunter or life._tracks[life.id_of(h)].vel.length() < 3.0: continue
-			for p: Beast in life.beasts.values():
-				if kind_of(p) not in [4, 5] and life.act_of(p) == Life.FLEE and p.position.distance_to(h.position) < 14.0: return [h, p]
-		return []
 	var pair := []
+	var seen := {}
 	var t := 0.0
-	while t < float(args.get("patience", "600")) and pair.is_empty():
-		# держимся поодаль от стаи, чтобы её не спугнуть
-		var h := nearest(func(o: Beast) -> bool: return kind_of(o) == hunter and not cub(o))
-		if h and (h.position.distance_to(w.position) > 70.0 or h.position.distance_to(w.position) < 30.0): stand(h.position, 45.0)
-		for i in 5:
-			await get_tree().process_frame
-			t += get_process_delta_time()
-		pair = chase_.call()
-	print(">> охота через ", t, " с: ", pair)
+	while t < float(args.get("patience", "900")) and pair.is_empty():
+		await get_tree().process_frame
+		t += get_process_delta_time()
+		for h: Beast in life.beasts.values():
+			if kind_of(h) not in [4, 5] or life._tracks[life.id_of(h)].vel.length() < 3.0: continue
+			for p: Beast in life.beasts.values():
+				if kind_of(p) in [4, 5] or life.act_of(p) != Life.FLEE or p.position.distance_to(h.position) > 12.0: continue
+				var key_ := Vector2i(life.id_of(p), int(t / 20.0))
+				if key_ in seen: continue
+				seen[key_] = true
+				var on := h.position.lerp(p.position, 0.5)
+				var run: Vector3 = life._tracks[life.id_of(p)].vel
+				var high := 0.0
+				for k in 4: high = maxf(high, Land.grass(on.x + run.x * k * 0.7, on.z + run.z * k * 0.7))
+				print(">> %.0f с: %s за %s, до них %.0f м, место %s, трава %.2f, свет %.1f ч" % [t, life.kinds[kind_of(h)].name, life.kinds[kind_of(p)].name, on.distance_to(w.position), on, high, main.weather.hour])
+				if "scan" not in args and high < float(args.get("grass", "0.45")) and on.y > Land.water(): pair = [h, p]
 	if pair.is_empty(): return
-	var mid: Vector3 = pair[0].position.lerp(pair[1].position, 0.6)
+	var mid: Vector3 = pair[0].position.lerp(pair[1].position, 0.55)
 	var ran: Vector3 = (pair[1].position - pair[0].position).normalized()
-	var eye := mid + ran.cross(Vector3.UP) * 7.0 + ran * 5.0
+	var eye := mid + ran.cross(Vector3.UP) * 5.5 + ran * 4.0
 	main.shore.arrive(mid)
 	cam.fov = 45
 	cam.attributes.dof_blur_far_enabled = false
+	var tall := float(args.get("high", "2.0"))
 	for i in many * 2:
 		var goal := mid
-		if is_instance_valid(pair[0]) and is_instance_valid(pair[1]): goal = pair[0].position.lerp(pair[1].position, 0.6)
-		mid = mid.lerp(goal, 0.16)
+		if is_instance_valid(pair[0]):
+			goal = pair[0].position
+			if is_instance_valid(pair[1]) and pair[1].position.distance_to(goal) < 9.0: goal = goal.lerp(pair[1].position, 0.55)
+		mid = mid.lerp(goal, 0.22)
 		var off := eye - mid
 		off.y = 0.0
-		eye = eye.lerp(mid + off.normalized() * clampf(off.length(), 5.5, 9.0), 0.10)
-		eye.y = lerpf(eye.y, maxf(Land.height(eye.x, eye.z), Land.water()) + 1.7, 1.0 if i == 0 else 0.15)
-		cam.look_at_from_position(eye, mid + Vector3.UP * 0.5)
+		eye = eye.lerp(mid + off.normalized() * clampf(off.length(), 4.5, 7.0), 0.16)
+		eye.y = lerpf(eye.y, maxf(Land.height(eye.x, eye.z), Land.water()) + tall, 1.0 if i == 0 else 0.15)
+		cam.look_at_from_position(eye, mid + Vector3.UP * 0.4)
 		await get_tree().process_frame
 		await _snap("hunt", i)
 	cam.set_process(true)
@@ -845,18 +901,36 @@ func _reel_friend(many: int) -> void:
 	var home: Vector3 = main.mine.home
 	_behind(home, Vector3(4, 0, 6))
 	await wait(1.0)
-	for k: String in args.get("pals", "0,3").split(","):
+	for k: String in args.get("pals", "0,6,3").split(","):
 		life._ask({plea = "old", kind = int(k)})
 		await wait(1.0)
 	await until(func() -> bool: return life.near(20, 20.0).filter(func(b: Beast) -> bool: return life.is_friend(b)).all(func(b: Beast) -> bool: return b.is_ready()), 20.0)
 	life.summon()
-	var s: PackedFloat64Array = args.get("way", "4,6,8,52").split_floats(",")
+	var s: PackedFloat64Array = args.get("way", "1,18,-7,-14").split_floats(",")
 	var from := Vector3(s[0], 0, s[1])
 	var to := Vector3(s[2], 0, s[3])
 	for i in 200:
 		if w.position.distance_to(from) < 2.0: break
 		await _steer(from, 0.0)
-	for i in 40: await _steer(to, 0.0, 1.5, 0.6)
+	for i in 60: await _steer(to, 0.0)
+	var cam: Camera3D = main.camera
+	cam.set_process(false)
+	cam.fov = 45
+	cam.attributes.dof_blur_far_enabled = false
+	var eye := Vector3.ZERO
+	var look := Vector3.ZERO
 	for i in many * 2:
-		await _steer(to, 0.0 if i < many else 1.0, 1.5, 0.9 - 0.5 * smoothstep(0.0, many * 1.5, i))
+		await _steer(to, 0.0)
+		var pals := life.near(20, 25.0).filter(func(b: Beast) -> bool: return life.is_friend(b))
+		var mid := Vector3.ZERO
+		for b: Beast in pals: mid += b.position / pals.size()
+		var fore := Vector3(to.x - w.position.x, 0, to.z - w.position.z).normalized()
+		# сбоку и чуть впереди, чтобы было видно всех
+		var see := w.position.lerp(mid, 0.5) if pals else w.position
+		var goal := see + fore * lerpf(3.4, 1.6, float(i) / (many * 2)) + fore.cross(Vector3.UP) * 5.6
+		eye = goal if i == 0 else eye.lerp(goal, 0.12)
+		look = see if i == 0 else look.lerp(see, 0.12)
+		eye.y = maxf(Land.height(eye.x, eye.z), Land.water()) + 1.15
+		cam.look_at_from_position(eye, look + Vector3.UP * 0.55)
 		await _snap("friend", i)
+	cam.set_process(true)
