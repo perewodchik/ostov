@@ -48,7 +48,7 @@ var _up := PackedByteArray() # какие лапы сейчас в воздух�
 var _way := Vector3.ZERO
 var _brisk := 0.0
 var _fall := 0.0
-var _layers: Array[Layer] = [Layer.new(), Layer.new()]
+var _layers: Array[Layer] = []
 var _skeletons: Array[RID] = []
 var _furry := false
 var _eyes := MultiMeshInstance3D.new()
@@ -63,6 +63,12 @@ var _much := 0.0
 
 
 func _init() -> void:
+	_make()
+
+
+## Своё тело: два слоя, краски и глаза. У дикого зверя (`Beast`) всё это общее на вид.
+func _make() -> void:
+	_layers = [Layer.new(), Layer.new()]
 	for l in _layers:
 		RenderingServer.skeleton_allocate_data(l.bones, Sculptor.bone_count())
 		add_child(l.node)
@@ -148,7 +154,8 @@ func _wear(l: Layer) -> void:
 	l.coming.clear()
 
 
-func _live(dt: float) -> void:
+## Водит взглядом: куда велели, а без дела по сторонам.
+func _glance(dt: float) -> void:
 	_wander_in -= dt
 	if _wander_in <= 0.0:
 		_wander_in = randf_range(1.5, 4.0)
@@ -157,6 +164,10 @@ func _live(dt: float) -> void:
 	_look = _look.lerp(to, 1.0 - exp(-dt * (4.0 if _walks else 12.0)))
 	body.look_at(_look)
 	body.feel(anger, fear)
+
+
+func _live(dt: float) -> void:
+	_glance(dt)
 	_mats.eye.set_shader_parameter("mood", body.mood())
 	_mats.hard.set_shader_parameter("bare", body.mood().x)
 	if not _walks:
@@ -215,10 +226,7 @@ func stride(dt: float, at: Vector3, yaw: float, vel: Vector3, air: bool) -> void
 	_sag = 0.0
 	position = at
 	rotation = Vector3(0, yaw, 0)
-	var ground := PackedFloat32Array()
-	for p in body.probes(at, yaw, vel):
-		ground.append(_ground(p, at.y))
-	body.stride(dt, at, yaw, vel, air, ground, _skeletons)
+	_step(dt, at, yaw, vel, air)
 	var flaps := body.flaps()
 	if flaps != _flaps:
 		_flaps = flaps
@@ -232,6 +240,14 @@ func stride(dt: float, at: Vector3, yaw: float, vel: Vector3, air: bool) -> void
 		if _fall > 1.5:
 			fell.emit(at, _fall, body.frame().x, _way)
 		_fall = 0.0
+
+
+## Сам шаг: земля под лапами и кости.
+func _step(dt: float, at: Vector3, yaw: float, vel: Vector3, air: bool) -> void:
+	var ground := PackedFloat32Array()
+	for p in body.probes(at, yaw, vel):
+		ground.append(_ground(p, at.y))
+	body.stride(dt, at, yaw, vel, air, ground, _skeletons)
 
 
 func at_home() -> void:

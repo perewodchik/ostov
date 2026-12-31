@@ -1,6 +1,7 @@
 //! Земля у лагуны: высота, где растёт трава и где что стоит.
 use crate::{fbm, hash, map, noise};
 use glam::{Vec2, Vec3};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -213,6 +214,7 @@ fn tread(p: Vec2, mut h: f32, tracks: &[Track]) -> f32 {
     h
 }
 
+<<<<<<< HEAD
 /// Земля без троп.
 fn lay(p: Vec2) -> f32 {
     let d = inland(p);
@@ -315,6 +317,33 @@ fn lay(p: Vec2) -> f32 {
         h += (low.min(h) - h) * smooth(1.5, -2.5, e);
     }
     h
+=======
+/// Почти то же, что [`height`], но в десятки раз быстрее: высоты через четверть метра посчитаны один раз и помнятся
+/// плитками, между ними ровный скат. Расходится на сантиметр-другой: для диких зверей, у которых сотни точек на кадр.
+pub fn about(p: Vec2) -> f32 {
+    const STEP: f32 = 0.25;
+    const N: usize = 8;
+    thread_local!(static TILES: RefCell<HashMap<(i32, i32), [f32; (N + 1) * (N + 1)]>> = RefCell::default());
+    let q = p / STEP;
+    if !q.is_finite() || q.abs().max_element() > 1e6 {
+        return height(p);
+    }
+    let cell = q.floor().as_ivec2();
+    let (n, f) = (N as i32, q - q.floor());
+    let tile = (cell.x.div_euclid(n), cell.y.div_euclid(n));
+    let (i, j) = (cell.x.rem_euclid(n) as usize, cell.y.rem_euclid(n) as usize);
+    TILES.with_borrow_mut(|all| {
+        let t = all.entry(tile).or_insert_with(|| std::array::from_fn(|k| height(Vec2::new((tile.0 * n + (k % (N + 1)) as i32) as f32, (tile.1 * n + (k / (N + 1)) as i32) as f32) * STEP)));
+        let at = |i: usize, j: usize| t[i + j * (N + 1)];
+        let (a, b) = (at(i, j) + (at(i + 1, j) - at(i, j)) * f.x, at(i, j + 1) + (at(i + 1, j + 1) - at(i, j + 1)) * f.x);
+        a + (b - a) * f.y
+    })
+}
+
+/// Сколько метров до края мира: внутри плюс. Дальше края ни игрок, ни звери не ходят.
+pub fn edge(p: Vec2) -> f32 {
+    58.0 - p.distance(Vec2::new(-1.0, -4.0))
+>>>>>>> tela
 }
 
 /// Горы вокруг мира: ходить туда нельзя, их видно отовсюду.
@@ -765,6 +794,21 @@ pub fn stones() -> Vec<(Vec3, Vec3, f32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_quick_height_is_close_to_the_true_one() {
+        let mut worst = 0.0f32;
+        for i in 0..20_000 {
+            let p = Vec2::new(hash(i, 1, 2, 7) - 0.5, hash(i, 3, 4, 7) - 0.5) * 120.0;
+            worst = worst.max((about(p) - height(p)).abs());
+        }
+        assert!(worst < 0.03, "расходится на {worst} м");
+        // через границу плитки без ступеньки
+        for i in 0..400 {
+            let z = i as f32 * 0.07 - 14.0;
+            assert!((about(Vec2::new(-1e-4, z)) - about(Vec2::new(1e-4, z))).abs() < 1e-3);
+        }
+    }
 
     #[test]
     fn players_stand_on_flat_dry_ground() {

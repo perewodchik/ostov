@@ -26,7 +26,7 @@ func _ready() -> void:
 	tray = main.hud.tray
 	b = main.mine.body
 	# эти проверки снимают на берегу, а не в студии редактора
-	if ["effects", "bumps", "flight", "exit", "mood", "fists", "looks", "shots", "prey", "seams", "chase", "pan", "cost", "world", "round", "ears", "group"].any(func(k: String) -> bool: return k in args):
+	if ["effects", "bumps", "flight", "exit", "mood", "fists", "looks", "shots", "prey", "seams", "chase", "pan", "cost", "world", "round", "ears", "group", "crowd"].any(func(k: String) -> bool: return k in args):
 		main._studio(false)
 	if "count" in args:
 		# подбор качества: дорого, дёшево, не туда-сюда
@@ -91,6 +91,11 @@ func _ready() -> void:
 		add_child(f)
 	elif "bumps" in args:
 		var n: Node = load("res://dev/bumps.gd").new()
+		n.main = main
+		n.args = args
+		add_child(n)
+	elif "crowd" in args:
+		var n: Node = load("res://dev/crowd.gd").new()
 		n.main = main
 		n.args = args
 		add_child(n)
@@ -1275,7 +1280,14 @@ func _group() -> void:
 			v.body.preset(int(who[i].substr(1)))
 		else:
 			v.body.surprise(int(who[i]))
-		v.rotation.y = float(args.get("turn", "0.55,0.30,0.05,0.2").split(",")[i])
+		var turns: PackedStringArray = args.get("turn", "0.55,0.30,0.05,0.2").split(",")
+		v.rotation.y = float(turns[i % turns.size()])
+		if "spots" in args: # spots=x/z,x/z: кто где стоит, если не на местах игроков
+			var spot: String = args.spots.split(",")[i]
+			var x := float(spot.get_slice("/", 0))
+			var z := float(spot.get_slice("/", 1))
+			v.home = Vector3(x, Land.height(x, z), z)
+			v.at_home()
 	for i in who.size():
 		await settle(main.views[i])
 	var at: PackedStringArray = args.get("cam", "9.0,1.2,3.5,0.9,1.22,-2.4").split(",")

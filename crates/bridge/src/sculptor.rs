@@ -1,6 +1,7 @@
 //! Одно существо для Godot: описание, лепка, история и показ. Пока тело тянут, готовая сетка
 //! переезжает на него костями (`creature::fit`), изменившиеся части строятся отдельно, а точное тело
 //! целиком считается в рабочем потоке, когда рука остановилась.
+use crate::pack::Surface;
 use crate::layer::{Kind, Layer, SHAPE, Whose, moved, posed, turned};
 use creature::creature::{Creature, Owner, flip};
 use creature::design::{Family, Group, count, design};
@@ -17,7 +18,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Насколько часть в руке сама тянется к телу: около тридцати точек экрана.
 const REACH: f32 = 0.02;
@@ -81,6 +82,74 @@ fn worker(jobs: Receiver<Job>, done: Sender<Done>, wanted: Arc<AtomicU64>) {
     }
 }
 
+/// Тело дикого зверя: сетки и то, что считается с формы, чтобы главному потоку не пришлось.
+struct Brood {
+    genome: Genome,
+    layer: Layer,
+    shape: Creature,
+    frames: Frames,
+}
+
+/// Готовый зверь под номером, см. `Sculptor::preset`.
+fn ready_made(i: i64) -> Genome {
+    match i {
+        3 => zoo::blob(),
+        4..=8 => creature::wild::more()[i as usize - 4].clone(),
+        9 => creature::wild::flyer().clone(),
+        10..=12 => creature::wild::dressed()[i as usize - 10].clone(),
+        20..=27 => creature::species::species(i as usize - 20).clone(),
+        40..=47 => creature::species::cub(i as usize - 40).clone(),
+        _ => zoo::all()[i.rem_euclid(3) as usize].clone(),
+    }
+}
+
+/// Тела диких зверей строит один поток на всю игру, по одному: спешить некуда, а кадру нужны ядра.
+fn brood(preset: i64) -> Receiver<Brood> {
+    static QUEUE: OnceLock<Mutex<Sender<(i64, Sender<Brood>)>>> = OnceLock::new();
+    let queue = QUEUE.get_or_init(|| {
+        let (jobs, inbox) = channel::<(i64, Sender<Brood>)>();
+        std::thread::Builder::new().name("стадо".into()).spawn(move || {
+            let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+            let pool = rayon::ThreadPoolBuilder::new().num_threads((cores / 2).max(1)).build().expect("потоки");
+            while let Ok((i, to)) = inbox.recv() {
+                let made = pool.install(|| {
+                    // и сами описания считаются здесь: в первый раз это долго
+                    let mut g = ready_made(i);
+                    g.name();
+                    let shape = Creature::like(&g, SHAPE, None);
+                    Brood { frames: shape.frames(), shape, layer: Layer::wild(&g), genome: g }
+                });
+                // зверя могли убрать, пока он строился
+                let _ = to.send(made);
+            }
+        }).expect("поток");
+        Mutex::new(jobs)
+    });
+    let (to, from) = channel();
+    let _ = queue.lock().unwrap().send((preset, to));
+    from
+}
+
+/// Потоки одного тела. Появляются с первой работой: диким зверям они не нужны никогда.
+struct Crew {
+    whole: Sender<Job>,
+    some: Sender<Job>,
+    done: Receiver<Done>,
+}
+
+impl Crew {
+    fn new(wanted: &Arc<AtomicU64>) -> Crew {
+        let (outbox, done) = channel();
+        let run = |name: &str| {
+            let (jobs, inbox) = channel();
+            let (outbox, wanted) = (outbox.clone(), wanted.clone());
+            std::thread::Builder::new().name(name.into()).spawn(move || worker(inbox, outbox, wanted)).expect("поток");
+            jobs
+        };
+        Crew { whole: run("тело"), some: run("части"), done }
+    }
+}
+
 /// Что под мышью: место в покое и в нынешней позе.
 struct Struck {
     rest: Vec3,
@@ -112,6 +181,7 @@ struct Carry {
 }
 
 /// Тело, которое сейчас показано: по нему ходят кости, ручки и мышь.
+#[derive(Clone)]
 struct Shown {
     genome: Genome,
     shape: Rc<Creature>,
@@ -130,9 +200,11 @@ impl Shown {
 #[class(base = RefCounted)]
 struct Sculptor {
     studio: Studio,
-    whole_jobs: Sender<Job>,
-    some_jobs: Sender<Job>,
-    done: Receiver<Done>,
+    crew: Option<Crew>,
+    /// Заказанное тело дикого зверя.
+    brood: Option<Receiver<Brood>>,
+    /// Живёт на чужой готовой сетке: свою строить не надо, пока его не начали лепить.
+    twin: bool,
     /// Номер последнего заказа на всё тело: остальные брошены.
     wanted: Arc<AtomicU64>,
     /// Тело, которое сейчас строится целиком.
@@ -167,19 +239,12 @@ struct Sculptor {
 #[godot_api]
 impl IRefCounted for Sculptor {
     fn init(_: Base<RefCounted>) -> Self {
-        let (outbox, done) = channel();
-        let wanted = Arc::new(AtomicU64::new(0));
-        let run = |name: &str| {
-            let (jobs, inbox) = channel();
-            let (outbox, wanted) = (outbox.clone(), wanted.clone());
-            std::thread::Builder::new().name(name.into()).spawn(move || worker(inbox, outbox, wanted)).expect("поток");
-            jobs
-        };
-        let (whole_jobs, some_jobs) = (run("тело"), run("части"));
+        thread_local!(static FIRST: Shown = Shown::new(Studio::default().genome(), None));
         let studio = Studio::default();
-        let now = Shown::new(studio.genome(), None);
+        // первое тело у всех одно, и считать его каждому заново незачем
+        let now = FIRST.with(Shown::clone);
         Sculptor {
-            studio, whole_jobs, some_jobs, done, wanted, building: None, busy_some: false, layers: [None, None], coming: [None, None], holds: [vec![], vec![]], dirty: vec![], moved: vec![],
+            studio, crew: None, brood: None, twin: false, wanted: Arc::new(AtomicU64::new(0)), building: None, busy_some: false, layers: [None, None], coming: [None, None], holds: [vec![], vec![]], dirty: vec![], moved: vec![],
             now, frozen: true, quiet: 1.0, wet_paint: Cell::new(true), walker: Walker::new(Rest::default()), carry: None, held: 0, strain: 0.0, gaze: Vec2::ZERO, start: RefCell::new(None),
         }
     }
@@ -188,6 +253,11 @@ impl IRefCounted for Sculptor {
 impl Sculptor {
     fn bones(&self) -> &[Affine3A] {
         &self.walker.bones
+    }
+
+    fn crew(&mut self) -> &Crew {
+        let wanted = &self.wanted;
+        self.crew.get_or_insert_with(|| Crew::new(wanted))
     }
 
     fn after(&mut self, changed: bool) -> bool {
@@ -205,6 +275,7 @@ impl Sculptor {
     /// Тело стало другим: сетка, которая есть, сразу переезжает на него.
     fn changed(&mut self) {
         self.wet_paint.set(true);
+        self.twin = false;
         self.quiet = 0.0;
         // то, что строилось для прежнего тела, больше не нужно
         let want = self.carry.as_ref().map_or(self.studio.genome(), |c| &c.bare);
@@ -331,7 +402,8 @@ impl Sculptor {
         }
         let id = self.wanted.fetch_add(1, Ordering::Relaxed) + 1;
         self.building = Some((g.clone(), draft));
-        let _ = self.whole_jobs.send(Job::Whole(g.clone(), draft, id));
+        let job = Job::Whole(g.clone(), draft, id);
+        let _ = self.crew().whole.send(job);
     }
 
     fn order_some(&mut self) {
@@ -363,7 +435,8 @@ impl Sculptor {
         let sewn = cling == Cling::Sewn && need == Change::Moved;
         if need == Change::Reshaped || other || sewn || need == Change::Moved && long || (need == Change::Moved || drift) && self.quiet > STILL && self.carry.as_ref().is_none_or(|c| c.now.is_some()) {
             self.busy_some = true;
-            let _ = self.some_jobs.send(Job::Some(g.clone(), here, base.per, cling));
+            let job = Job::Some(g.clone(), here, base.per, cling);
+            let _ = self.crew().some.send(job);
         }
     }
 
@@ -591,11 +664,11 @@ impl Sculptor {
         c
     }
 
-    /// Ставит готового зверя: 0 пушистый, 1 чешуйчатый, 2 голенастый, 3 голый комочек, 4..8 многоног, толстокожий, бегун, прыгун, змей, 9 птеродактиль, 10 жар-птица, 11 гривастый, 12 панцирник.
+    /// Ставит готового зверя: 0 пушистый, 1 чешуйчатый, 2 голенастый, 3 голый комочек, 4..8 многоног, толстокожий, бегун, прыгун, змей, 9 птеродактиль, 10 жар-птица, 11 гривастый, 12 панцирник, 20..27 дикие виды из `species`, 40..47 их детёныши.
     #[func]
     fn preset(&mut self, i: i64) -> bool {
         self.studio.release();
-        let c = self.studio.change(|_| match i { 3 => zoo::blob(), 4..=8 => creature::wild::more()[i as usize - 4].clone(), 9 => creature::wild::flyer().clone(), 10..=12 => creature::wild::dressed()[i as usize - 10].clone(), _ => zoo::all()[i.rem_euclid(3) as usize].clone() });
+        let c = self.studio.change(|_| ready_made(i));
         self.swapped();
         c
     }
@@ -1259,7 +1332,10 @@ impl Sculptor {
     #[func]
     fn tick(&mut self, dt: f32) {
         self.quiet += dt;
-        while let Ok(d) = self.done.try_recv() {
+        if self.twin {
+            return;
+        }
+        while let Some(d) = self.crew.as_ref().and_then(|c| c.done.try_recv().ok()) {
             if d.whole {
                 // брошенная работа отчитывается уже после того, как заказана новая: та ещё идёт,
                 // и заказать её второй раз значит бросить и её, и так без конца
@@ -1287,6 +1363,9 @@ impl Sculptor {
     #[func]
     fn next_piece(&mut self) -> VarDictionary {
         let mut d = VarDictionary::new();
+        if self.twin {
+            return d;
+        }
         // изменившиеся части важнее: на них сейчас смотрят
         for k in [1, 0] {
             let Some(l) = &self.coming[k] else { continue };
@@ -1302,18 +1381,7 @@ impl Sculptor {
             d.set("box", Aabb::from_position_end(out(l.lo), out(l.hi)));
             if let Some((kind, s)) = next {
                 d.set("kind", match kind { Kind::Skin => 0, Kind::Hard => 1, Kind::Fur => 2 });
-                let mut v = VarDictionary::new();
-                v.set("primitive", 3);
-                v.set("format", s.format as i64);
-                v.set("vertex_data", &PackedByteArray::from(s.vertex.as_slice()));
-                v.set("vertex_count", s.count as i64);
-                v.set("attribute_data", &PackedByteArray::from(s.attribute.as_slice()));
-                v.set("skin_data", &PackedByteArray::from(s.skin.as_slice()));
-                v.set("index_data", &PackedByteArray::from(s.index.as_slice()));
-                v.set("index_count", (s.index.len() / 2) as i64);
-                v.set("aabb", Aabb::from_position_end(out(s.lo), out(s.hi)));
-                v.set("uv_scale", Vector4::ZERO);
-                d.set("surface", &v);
+                d.set("surface", &surface(&s));
             }
             return d;
         }
@@ -1338,6 +1406,101 @@ impl Sculptor {
         self.layers[1].as_ref().is_some_and(|l| l.tags.iter().any(|t| self.moved.contains(t)))
     }
 
+    /// Заказывает тело для диких зверей, номер как у `preset`: подробную сетку, среднюю и дальнюю разом. Куски отдаёт `litter`.
+    #[func]
+    fn breed(&mut self, preset: i64) {
+        self.brood = Some(brood(preset));
+        self.twin = true;
+    }
+
+    /// Следующий кусок заказанного тела: `kind` как у `next_piece`, `level` 0 вблизи, 1 средний, 2 дальний, `last`.
+    /// Пусто, если ещё не построено или уже всё отдано. С первым куском тело готово к `twin_of`.
+    #[func]
+    fn litter(&mut self) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        if let Some(b) = self.brood.as_ref().and_then(|b| b.try_recv().ok()) {
+            self.brood = None;
+            // не `show`: тот переименовал бы части под прежнее тело, и сетка перестала бы их узнавать
+            self.studio.change(|_| b.genome.clone());
+            (self.layers, self.twin) = ([Some(Arc::new(b.layer)), None], true);
+            self.now = Shown { genome: b.genome, shape: Rc::new(b.shape), frames: Rc::new(b.frames) };
+            self.frozen = false;
+            self.settle();
+        }
+        let Some(l) = &self.layers[0] else { return d };
+        // сперва простые: зверя уже можно показать вдали
+        let (next, left) = {
+            let (mut far, mut near) = (l.coarse.lock().unwrap(), l.ready.lock().unwrap());
+            let next = far.pop().or_else(|| near.pop().map(|(k, s)| (0, k, s)));
+            (next, far.len() + near.len())
+        };
+        let Some((level, kind, s)) = next else { return d };
+        d.set("level", level as i64);
+        d.set("kind", match kind { Kind::Skin => 0, Kind::Hard => 1, Kind::Fur => 2 });
+        d.set("last", left == 0);
+        d.set("box", Aabb::from_position_end(out(l.lo), out(l.hi)));
+        d.set("surface", &surface(&s));
+        d
+    }
+
+    /// Становится близнецом: сетка, форма и рамки общие, а ходит сам по себе, не в ногу. Сам себе близнецом быть не может. `false`, если у того тела ещё нет.
+    #[func]
+    fn twin_of(&mut self, other: Gd<Sculptor>) -> bool {
+        let o = other.bind();
+        let Some(l) = &o.layers[0] else { return false };
+        if o.frozen {
+            return false;
+        }
+        self.studio = Studio::default();
+        self.studio.change(|_| l.genome.clone());
+        self.layers = [Some(l.clone()), None];
+        (self.coming, self.dirty, self.moved, self.carry, self.building, self.held) = ([None, None], vec![], vec![], None, None, 0);
+        self.now = o.now.clone();
+        self.holds = [o.holds[0].clone(), vec![]];
+        self.strain = 0.0;
+        (self.frozen, self.twin) = (false, true);
+        self.wet_paint.set(true);
+        let mut w = Walker::new(o.walker.rest.clone());
+        static BORN: AtomicU64 = AtomicU64::new(0);
+        w.stagger((BORN.fetch_add(1, Ordering::Relaxed) % 1000) as f32 * 0.618_034);
+        self.walker = w;
+        true
+    }
+
+    /// Шаг дикого зверя одним вызовом: землю под лапами берёт из карты высот, без лучей.
+    #[func]
+    fn stride_wild(&mut self, dt: f32, pos: Vector3, yaw: f32, vel: Vector3, air: bool, skeletons: Array<Rid>) {
+        let d = Drive { pos: inn(pos), yaw, vel: inn(vel), air, look: self.gaze, desk: false, calm: false };
+        let ground = self.lie_of_land(&d);
+        self.walker.step(dt, &d, &ground);
+        self.pose(skeletons);
+    }
+
+    /// Земля под точками `probes` из карты высот. Где под точкой может быть камень, там к высоте прибавлено 10000: туда нужен луч.
+    #[func]
+    fn lie(&self, pos: Vector3, yaw: f32, vel: Vector3) -> PackedFloat32Array {
+        let d = Drive { pos: inn(pos), yaw, vel: inn(vel), ..Default::default() };
+        // камни стоят на месте всегда: круги вокруг них считаем один раз
+        static ROUND: OnceLock<Vec<(Vec2, f32)>> = OnceLock::new();
+        let all = ROUND.get_or_init(|| world::land::stones().into_iter().map(|(p, size, ..)| (Vec2::new(p.x, p.z), size.x.max(size.z) * 0.62 + 0.03)).collect());
+        let mid = Vec2::new(pos.x, pos.z);
+        let here: Vec<_> = all.iter().filter(|(c, r)| c.distance_squared(mid) < (r + 4.0).powi(2)).collect();
+        let near = |p: &Vec3| here.iter().any(|(c, r)| c.distance_squared(Vec2::new(p.x, p.z)) < r * r);
+        self.lie_of_land(&d).into_iter().zip(self.walker.probes(&d)).map(|(y, p)| if near(&p) { y + 10_000.0 } else { y }).collect()
+    }
+
+    /// Его давно не считали или переставили: лапы встают под него, и пара шагов уже сделана.
+    #[func]
+    fn rouse(&mut self, pos: Vector3, yaw: f32, vel: Vector3) {
+        self.walker.wake();
+        for k in (1..=4).rev() {
+            let (pos, vel) = (inn(pos), inn(vel));
+            let d = Drive { pos: pos - vel * 0.08 * k as f32, yaw, vel, look: self.gaze, ..Default::default() };
+            let ground = self.lie_of_land(&d);
+            self.walker.step(0.08, &d, &ground);
+        }
+    }
+
     fn pose(&self, skeletons: Array<Rid>) {
         // прямо серверу: узел скелета раскладывает кость на поворот и размер и теряет перекос
         let mut server = RenderingServer::singleton();
@@ -1345,6 +1508,10 @@ impl Sculptor {
             let (Some(l), Some(s)) = (&self.layers[k], skeletons.get(k)) else { continue };
             let used = creature::rig::OWN + l.rest.owns.len().min(creature::rig::OWNS);
             for (i, h) in hold.iter().enumerate().take(used) {
+                // близнец не гнётся под чужую сетку: лишних костей ему не ставим
+                if self.twin && l.used.binary_search(&(i as u8)).is_err() {
+                    continue;
+                }
                 let b = h.pose(self.bones());
                 let c = |v: creature::glam::Vec3A| Vector3::new(v.x, v.y, v.z);
                 server.skeleton_bone_set_transform(s, i as i32, Transform3D::new(Basis::from_cols(c(b.matrix3.x_axis), c(b.matrix3.y_axis), c(b.matrix3.z_axis)), c(b.translation)));
@@ -1647,6 +1814,15 @@ impl Sculptor {
 }
 
 impl Sculptor {
+    /// Высота земли под точками походки, как у `CreatureView._ground`, только без камней.
+    fn lie_of_land(&self, d: &Drive) -> Vec<f32> {
+        let step = (self.walker.clear() + 0.1).max(0.5);
+        self.walker.probes(d).into_iter().map(|p| {
+            let far = Vec2::new(p.x - d.pos.x, p.z - d.pos.z).length();
+            world::land::about(Vec2::new(p.x, p.z)).clamp(d.pos.y - 0.6 - far, d.pos.y + step + far)
+        }).collect()
+    }
+
     fn step_back(&mut self, f: impl FnOnce(&mut Studio) -> bool) -> bool {
         self.carry = None;
         let old = self.studio.genome().clone();
@@ -1658,6 +1834,22 @@ impl Sculptor {
         if kin == 0 && !g.pieces.is_empty() && !old.pieces.is_empty() { self.swapped() } else { self.changed() }
         true
     }
+}
+
+/// Кусок сетки в том виде, в каком его берёт `mesh_add_surface`.
+fn surface(s: &Surface) -> VarDictionary {
+    let mut v = VarDictionary::new();
+    v.set("primitive", 3);
+    v.set("format", s.format as i64);
+    v.set("vertex_data", &PackedByteArray::from(s.vertex.as_slice()));
+    v.set("vertex_count", s.count as i64);
+    v.set("attribute_data", &PackedByteArray::from(s.attribute.as_slice()));
+    v.set("skin_data", &PackedByteArray::from(s.skin.as_slice()));
+    v.set("index_data", &PackedByteArray::from(s.index.as_slice()));
+    v.set("index_count", (s.index.len() / 2) as i64);
+    v.set("aabb", Aabb::from_position_end(out(s.lo), out(s.hi)));
+    v.set("uv_scale", Vector4::ZERO);
+    v
 }
 
 fn coat_range(c: Cover, k: i64) -> (f32, f32) {

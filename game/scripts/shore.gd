@@ -155,6 +155,7 @@ func _air() -> void:
 ## Качество картинки: 2 полное, 1 среднее, 0 простое. Подробность вдали, тени, туман и размер, в котором рисуем.
 func grade(level: int) -> void:
 	_level = level
+	Beast.grade = level
 	RenderingServer.global_shader_parameter_set("rich", 1.0 if level == 2 else 0.0)
 	_env.ssil_enabled = level == 2
 	_env.ssao_enabled = level >= 1

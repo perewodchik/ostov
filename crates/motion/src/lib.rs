@@ -318,6 +318,22 @@ impl Walker {
         self.rest = rest;
     }
 
+    /// Свои часы: стадо не идёт в ногу и не дышит разом.
+    pub fn stagger(&mut self, by: f32) {
+        self.phase = by.rem_euclid(1.0);
+        self.time = by.rem_euclid(1.0) * 40.0;
+        self.crawl = by.rem_euclid(1.0);
+    }
+
+    /// Стоит на новом месте: стопы заново встают под тело, а мягкое не тянется с прежнего.
+    pub fn wake(&mut self) {
+        self.fresh = true;
+        (self.bed, self.muzzle) = (vec![], f32::NAN);
+        self.tail = [Bob::default(); 2];
+        self.loose.iter_mut().for_each(|b| *b = Bob::default());
+        (self.surge, self.surge_v, self.tilt, self.tilt_v) = (0.0, 0.0, 0.0, 0.0);
+    }
+
     fn legs(&self) -> impl Iterator<Item = (usize, &RestLimb)> {
         self.rest.limbs.iter().enumerate().filter(|(_, l)| l.stand)
     }
@@ -1389,6 +1405,6 @@ impl Walker {
 
     /// Где сейчас подушечка стопы `i` и стоит ли она: для проверок и следов.
     pub fn sole(&self, i: usize) -> (Vec3, bool) {
-        (self.bones[LIMB + i * PER_LIMB + 3].transform_point3(self.rest.limbs[i].ball), self.feet[i].swing.is_none())
+        (self.bones[LIMB + i * PER_LIMB + 3].transform_point3(self.rest.limbs[i].ball), self.feet.get(i).is_none_or(|f| f.swing.is_none()))
     }
 }
