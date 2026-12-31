@@ -1,11 +1,37 @@
 extends Node
 # Кадры мира с любой точки, без зверя или со зверем.
-#   tools/robot.sh world=папка at=x,z,выше земли,куда x,куда z,куда выше земли,угол[;ещё] [sky=час/погода,...] [grade=2] [who=0]
+#   tools/robot.sh world=папка at=x,z,выше земли,куда x,куда z,куда выше земли,угол[;ещё] [sky=час/погода,...] [grade=2] [who=0 stand=x,z,поворот[;ещё]]
 var main: Node3D
 var args := {}
 
 
+## Твёрдая земля там же, где нарисована и посчитана, и на все места можно взойти.
+#   tools/robot.sh world=check
+func _check() -> void:
+	main.set_process(false)
+	var sites := Land.sites()
+	for name_: String in sites:
+		var at: Vector3 = sites[name_][0]
+		main.shore.arrive(at)
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		var worst := 0.0
+		var missed := 0
+		for i in 200:
+			var p := at + Vector3(randf_range(-20, 20), 0, randf_range(-20, 20))
+			var h := Land.height(p.x, p.z)
+			var ray := PhysicsRayQueryParameters3D.create(Vector3(p.x, h + 0.6, p.z), Vector3(p.x, h - 1.5, p.z), 1)
+			var hit := main.get_world_3d().direct_space_state.intersect_ray(ray)
+			if hit.is_empty(): missed += 1
+			elif hit.collider.get_child(0) is CollisionShape3D and hit.collider.get_child(0).shape is HeightMapShape3D: worst = maxf(worst, absf(hit.position.y - h) * hit.normal.y)
+		print("верно   " if worst < 0.20 and missed < 6 else "НЕВЕРНО ", name_, ": твёрдое расходится с нарисованным до ", snappedf(worst, 0.001), " м, пусто под ", missed, " из 200")
+	get_tree().quit()
+
+
 func _ready() -> void:
+	if args.world == "check":
+		_check()
+		return
 	DirAccess.make_dir_recursive_absolute(args.world)
 	main.hud.visible = false
 	main.set_process(false)
@@ -26,7 +52,14 @@ func _ready() -> void:
 		var to := Vector3(n[3], maxf(Land.height(n[3], n[4]), Land.water()) + n[5], n[4])
 		c.fov = n[6] if n.size() > 6 else 55.0
 		c.look_at_from_position(from, to)
-		if main.shore.has_method("arrive"): main.shore.arrive(from)
+		main.shore.arrive(from)
+		if "stand" in args:
+			var all: PackedStringArray = args.stand.split(";")
+			var m := all[mini(shot, all.size() - 1)].split_floats(",")
+			var at := Vector3(m[0], Land.height(m[0], m[1]), m[1])
+			main.mine.set_process(true)
+			for i in 60: main.mine.stride(0.03, at, m[2], Vector3.ZERO, false)
+			main.shore.trample([main.mine.footing()] as Array[PackedVector4Array])
 		for i in int(args.get("frames", "16")): await get_tree().process_frame
 		for sky: String in args.get("sky", "").split(","):
 			if sky:

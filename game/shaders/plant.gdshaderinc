@@ -19,6 +19,9 @@ uniform vec4 trunk[40];
 // от камеры к зверю: листья пальм на этой дороге тают (palm.gdshader). w у камеры: включено ли
 uniform vec4 eye = vec4(0.0);
 uniform vec3 prey = vec3(0.0);
+// докуда видно (0: отовсюду); у трав вдали меньше стеблей, но каждый крупнее, как в Valley.crowd
+uniform float reach = 0.0;
+uniform float thin = 0.0;
 varying vec3 place;
 varying vec3 tint;
 varying float leaf;
@@ -59,6 +62,18 @@ vec3 yield_to(vec3 p, float ground) {
 
 void vertex() {
 	vec3 root = MODEL_MATRIX[3].xyz;
+	if (reach > 0.0) {
+		float off = distance(root.xz, MAIN_CAM_INV_VIEW_MATRIX[3].xz);
+		float grow = smoothstep(reach, reach * 0.8, off);
+		if (thin > 0.5) {
+			float crowd = smoothstep(7.0, 22.0, off);
+			// лишний стебель уходит в землю, а не пропадает разом
+			grow *= smoothstep(0.0, 0.05, mix(1.04, 0.26, crowd) - INSTANCE_CUSTOM.z);
+			VERTEX.xz *= mix(1.0, 1.9, crowd);
+			VERTEX.y *= mix(1.0, 1.35, crowd);
+		}
+		VERTEX *= grow;
+	}
 	vec3 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	float t = UV.x, seed = INSTANCE_CUSTOM.x;
 	float gust = vnoise(vec3(root.xz * 0.35 - vec2(TIME * 0.9, TIME * 0.4), 0.0)) + 0.35 * sin(TIME * 2.6 + seed * 20.0 + w.x * 2.0);

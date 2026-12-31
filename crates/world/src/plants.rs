@@ -118,6 +118,35 @@ pub fn sedge(rough: bool) -> Leafy {
     l
 }
 
+/// Высокая трава луга: жёсткие стебли по грудь зверю, наверху метёлка.
+pub fn tall(rough: bool) -> Leafy {
+    let mut l = Leafy { rough, ..Default::default() };
+    for i in 0..if rough { 6 } else { 11 } {
+        let r = |k: i32| hash(i, k, 6, 45);
+        let a = r(1) * TAU;
+        let out = Vec3::new(a.cos(), 0.0, a.sin());
+        let dir = Vec3::Y + out * (0.06 + 0.26 * r(3));
+        let side = out.cross(Vec3::Y).normalize();
+        let len = 0.55 + 0.55 * r(5);
+        let wide = (0.0065 + 0.004 * r(6)) * if rough { 2.3 } else { 1.0 };
+        let kind = if i % 3 == 1 { DRY } else { 0.0 };
+        l.blade(out * 0.09 * r(2) - Vec3::Y * 0.04, dir, side, len, wide, 0.25 + 0.7 * r(7) * r(7), 5, kind);
+        if i % 3 != 1 {
+            continue;
+        }
+        // метёлка: короткие ости в разные стороны, клонятся вбок
+        let d = dir.normalize();
+        let top = d * len * 0.93 + out * 0.03;
+        for k in 0..if rough { 3 } else { 9 } {
+            let q = |m: i32| hash(i * 17 + k, m, 6, 46);
+            let b = k as f32 * 2.4;
+            let o = (d * 0.9 + Vec3::new(b.cos(), 0.0, b.sin()) * (0.35 + 0.4 * q(1)) + out * 0.4).normalize();
+            l.blade(top - d * 0.02 * k as f32, o, o.cross(Vec3::Y).normalize_or(Vec3::X), 0.07 + 0.05 * q(2), if rough { 0.024 } else { 0.009 }, 0.9, 2, DRY);
+        }
+    }
+    l
+}
+
 pub fn flower(rough: bool) -> Leafy {
     let mut l = Leafy { rough, ..Default::default() };
     for i in 0..4 {

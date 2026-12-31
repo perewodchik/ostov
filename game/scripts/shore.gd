@@ -6,6 +6,8 @@ extends Node3D
 var _env := Environment.new()
 var _sun := DirectionalLight3D.new()
 var traces := Traces.new()
+## Земля и растения: рядом подробно, вдали просто.
+var valley: Valley
 var _motes := MultiMeshInstance3D.new()
 var _shafts := MeshInstance3D.new()
 ## Подробное вблизи и простое вдали: [узел вблизи, узел вдали, узел для тени, граница, докуда тень].
@@ -21,10 +23,11 @@ static func place(slot: int) -> Vector3:
 
 func _ready() -> void:
 	_light()
-	_solid(Land.terrain(300), _material("land"))
 	_water()
 	_stones()
-	_plants()
+	valley = Valley.new(_material("land"))
+	add_child(valley)
+	_green = valley.green
 	_air()
 	add_child(traces)
 
@@ -170,7 +173,13 @@ func grade(level: int) -> void:
 		p[1].visibility_range_begin = p[3] * near
 		if p[2]:
 			p[2].visibility_range_end = p[4] * [0.4, 0.7, 1.0][level]
+	valley.grade(level)
 	_sharpen()
+
+
+## Перенести мир туда, где сейчас окажется камера: всё вокруг готово до первого кадра.
+func arrive(at: Vector3) -> void:
+	valley.arrive(at)
 
 
 ## За лепкой картинка всегда в полном размере: рисовать там мало, а зверь крупный, и на мехе видно каждую точку.
@@ -253,10 +262,10 @@ func _pair(near: GeometryInstance3D, far: GeometryInstance3D, shade: GeometryIns
 
 func _water() -> void:
 	var p := PlaneMesh.new()
-	p.size = Vector2(520, 520)
+	p.size = Vector2(1500, 1500)
 	var s := MeshInstance3D.new()
 	s.mesh = p
-	s.position.y = Land.water()
+	s.position = Vector3(Land.bounds().x, Land.water(), Land.bounds().z)
 	s.material_override = _material("water")
 	traces.water = s.material_override
 	s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -277,7 +286,8 @@ func trample(who: Array[PackedVector4Array]) -> void:
 	pads.resize(32)
 	trunks.resize(40)
 	# стволы и листва пальм высоко, их зверь не гнёт
-	for m: ShaderMaterial in _green.slice(0, 4):
+	for i in [0, 1, 2, 3, 6]:
+		var m := _green[i]
 		m.set_shader_parameter("beasts", mini(who.size(), 4))
 		m.set_shader_parameter("beast", near)
 		m.set_shader_parameter("pad", pads)
@@ -286,7 +296,8 @@ func trample(who: Array[PackedVector4Array]) -> void:
 
 ## Листва пальм тает между камерой и зверем: иначе лист у самого объектива закрывает весь экран.
 func part_leaves(from: Vector3, to: Vector3, much: float) -> void:
-	for m: ShaderMaterial in _green.slice(3):
+	for i in [3, 4, 5]:
+		var m := _green[i]
 		m.set_shader_parameter("eye", Vector4(from.x, from.y, from.z, much))
 		m.set_shader_parameter("prey", to)
 
@@ -309,12 +320,6 @@ func _process(dt: float) -> void:
 	for m in _green:
 		m.set_shader_parameter("knocks", _knocks.size())
 		m.set_shader_parameter("knock", all)
-
-
-func _solid(arrays: Array, material: Material) -> Node3D:
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	return _body(mesh, mesh.create_trimesh_shape(), material)
 
 
 func _body(mesh: Mesh, form: Shape3D, material: Material) -> StaticBody3D:
@@ -371,81 +376,36 @@ func _stones() -> void:
 			b.collision_layer = 4 # через такой зверь перешагивает: о нём знают только лапы
 			b.transform = Transform3D(Basis(Vector3.UP, s[2]).scaled(Vector3.ONE * size.z), s[0])
 		else:
-			var far := _mesh(Land.rock(key, size, 22))
-			b = _stone(_mesh(Land.rock(key, size, 60)), far, far.create_trimesh_shape(), m, 5.0 + size.x * 2.5)
+			# камни у лагуны вылеплены каждый сам, по долине лежат десять форм разного размера
+			var shared: bool = key >= 60 and key < 100
+			var grow := size.z if shared else 1.0
+			var far: ArrayMesh
+			var whole := CollisionShape3D.new()
+			if shared:
+				if key not in made:
+					var form := Vector3(1.3, 0.95, 1.0)
+					var rough := _mesh(Land.rock(key, form, 11))
+					made[key] = [_mesh(Land.rock(key, form, 40)), rough, rough.create_trimesh_shape(), rough.create_convex_shape(true, true)]
+				far = made[key][1]
+				b = _stone(made[key][0], far, made[key][2], m, 7.0 + size.x * 2.5)
+				whole.shape = made[key][3]
+				(b.get_child(2) as MeshInstance3D).visibility_range_end = 50.0 + 90.0 * size.x
+			else:
+				far = _mesh(Land.rock(key, size, 22))
+				b = _stone(_mesh(Land.rock(key, size, 60)), far, far.create_trimesh_shape(), m, 5.0 + size.x * 2.5)
+				whole.shape = far.create_convex_shape(true, true)
 			# лапы стоят на настоящей поверхности, а бок и лоб упираются в выпуклую глыбу: из неё есть только один выход, наружу
 			var lump := StaticBody3D.new()
 			lump.collision_layer = Hull.ROCK
-			var whole := CollisionShape3D.new()
-			whole.shape = far.create_convex_shape(true, true)
 			lump.add_child(whole)
 			b.add_child(lump)
-			b.transform = Transform3D(Basis(Vector3.UP, s[2]), s[0])
+			b.transform = Transform3D(Basis(Vector3.UP, s[2]).scaled(Vector3.ONE * grow), s[0])
 			# насколько он торчит из земли: считаем от самого низкого места вокруг, оттуда он выше всего
 			var ground: float = Land.height(s[0].x, s[0].z)
 			for k in 8:
 				var rim: Vector3 = s[0] + Vector3(sin(TAU * k / 8.0), 0, cos(TAU * k / 8.0)) * size.x * 0.5
 				ground = minf(ground, Land.height(rim.x, rim.z))
-			boulders.append({body = b, lump = lump, high = s[0].y + far.get_aabb().end.y - ground})
+			boulders.append({body = b, lump = lump, high = s[0].y + far.get_aabb().end.y * grow - ground})
 		for n in b.get_children():
 			if n is MeshInstance3D:
 				n.set_instance_shader_parameter("ground", Land.height(s[0].x, s[0].z))
-
-
-## Растения посажены квадратами: чего не видно, то и не рисуется, а вдали и в тени стоят простые.
-func _plants() -> void:
-	#         квадрат, м; до скольких метров подробные; докуда тень
-	var how := [[6.0, 9.0, 0.0], [12.0, 14.0, 26.0], [12.0, 11.0, 0.0], [12.0, 17.0, 32.0], [14.0, 22.0, 75.0], [14.0, 17.0, 60.0]]
-	for i in 6:
-		var near := _mesh(Land.plant_mesh(i, false))
-		var far := _mesh(Land.plant_mesh(i, true))
-		var m := _material("palm" if i >= 3 else "plant")
-		_green.append(m)
-		if i == 1:
-			m.set_shader_parameter("light", Color(0.385, 0.440, 0.210))
-		elif i >= 3:
-			m.set_shader_parameter("dark", Color(0.022, 0.066, 0.024))
-			m.set_shader_parameter("light", Color(0.215, 0.310, 0.095))
-			m.set_shader_parameter("stiff", 1.0)
-			m.set_shader_parameter("sway", 0.05 if i == 3 else 0.010)
-		var buffer := Land.plant(i)
-		var cells := {}
-		for k in range(0, buffer.size(), 16):
-			var c := Vector2i(floori(buffer[k + 3] / how[i][0]), floori(buffer[k + 11] / how[i][0]))
-			if c not in cells: cells[c] = PackedFloat32Array()
-			cells[c].append_array(buffer.slice(k, k + 16))
-		for c: Vector2i in cells:
-			var beds: Array[MultiMeshInstance3D] = []
-			for mesh: Mesh in [near, far] + ([far] if how[i][2] > 0.0 else []):
-				var mm := MultiMesh.new()
-				mm.transform_format = MultiMesh.TRANSFORM_3D
-				mm.use_custom_data = true
-				mm.mesh = mesh
-				mm.instance_count = cells[c].size() / 16
-				mm.buffer = cells[c]
-				var node := MultiMeshInstance3D.new()
-				node.name = "g%d_%d_%d_%d" % [i, c.x, c.y, beds.size()]
-				node.multimesh = mm
-				node.material_override = m
-				add_child(node)
-				beds.append(node)
-			_pair(beds[0], beds[1], beds[2] if beds.size() > 2 else null, how[i][1] + how[i][0] * 0.5, how[i][2])
-	_trunks()
-
-
-## Стволы твёрдые и гнутся так же, как нарисованы. Камера их не боится: они тонкие, и сквозь них не страшно пролететь.
-func _trunks() -> void:
-	var body := StaticBody3D.new()
-	body.collision_layer = Hull.TREE
-	var t := Land.trunks()
-	for k in range(0, t.size(), 7):
-		var a := Vector3(t[k], t[k + 1], t[k + 2])
-		var b := Vector3(t[k + 3], t[k + 4], t[k + 5])
-		var c := CapsuleShape3D.new()
-		c.radius = t[k + 6]
-		c.height = a.distance_to(b) + c.radius * 2.0
-		var s := CollisionShape3D.new()
-		s.shape = c
-		s.transform = Transform3D(Basis(Quaternion(Vector3.UP, (b - a).normalized())), (a + b) * 0.5)
-		body.add_child(s)
-	add_child(body)

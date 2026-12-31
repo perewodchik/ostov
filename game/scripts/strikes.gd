@@ -29,17 +29,6 @@ var _rest := 9.0
 var _count := 0
 var _live := {} # кто бьёт прямо сейчас -> что уже задел
 var _late: Array[Dictionary] = [] # попадания, до которых рука соседа на моём экране ещё не дошла
-var _bushes := {} # клетка 2 на 2 м -> [место и размер]
-
-
-func _ready() -> void:
-	for kind in [1, 3]:
-		var b := Land.plant(kind)
-		for k in range(0, b.size(), 16):
-			var c := Vector2i(floori(b[k + 3] * 0.5), floori(b[k + 11] * 0.5))
-			if c not in _bushes:
-				_bushes[c] = []
-			_bushes[c].append(Vector4(b[k + 3], b[k + 7], b[k + 11], b[k + 13] * (0.75 if kind == 3 else 0.35)))
 
 
 ## `bite`: кусает, а не бьёт рукой.
@@ -307,7 +296,7 @@ func _things(v: CreatureView, e: Dictionary, limb: int, root: Vector3, to: Vecto
 	if "bush" not in e:
 		var c := Vector2i(floori(to.x * 0.5), floori(to.z * 0.5))
 		for i in 9:
-			for b: Vector4 in _bushes.get(c + Vector2i(i % 3 - 1, i / 3 - 1), []):
+			for b: Vector4 in main.shore.valley.bushes.get(c + Vector2i(i % 3 - 1, i / 3 - 1), []):
 				if Vector2(b.x - to.x, b.z - to.z).length() < b.w * 0.8 + r and to.y < b.y + b.w * 1.2:
 					e.bush = true
 					var p := Vector3(b.x, b.y + b.w * 0.6, b.z)

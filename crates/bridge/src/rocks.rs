@@ -18,7 +18,7 @@ fn arrays(pos: &[Vec3], normal: &[Vec3], uv: Option<Vec<Vector2>>, index: &[u32]
 }
 
 fn kind(i: i64) -> Kind {
-    [Kind::Meadow, Kind::Sedge, Kind::Flower, Kind::Fern, Kind::Tree, Kind::TreeFern][i.clamp(0, 5) as usize]
+    land::KINDS[(i.max(0) as usize).min(land::KINDS.len() - 1)]
 }
 
 /// Земля, камни и растения массивами для Godot.
@@ -45,16 +45,29 @@ impl Land {
             .collect()
     }
 
-    /// Твёрдые куски стволов: низ, верх, толщина, по 7 чисел.
+    /// Все твёрдые куски стволов в мире: низ, верх, толщина, по 7 чисел.
     #[func]
     fn trunks() -> PackedFloat32Array {
-        land::trunks().into_iter().flat_map(|(a, b, r)| [a.x, a.y, a.z, b.x, b.y, b.z, r]).collect()
+        [Kind::Tree, Kind::TreeFern].into_iter().flat_map(|k| land::trunks(k, &land::plant(k))).flat_map(|(a, b, r)| [a.x, a.y, a.z, b.x, b.y, b.z, r]).collect()
     }
 
+    /// Все растения вида в мире: 12 чисел места и 4 своих на каждую копию. Для кустов и деревьев, у травы их миллионы.
     #[func]
-    fn terrain(n: i64) -> VarArray {
-        let t = land::terrain(n.clamp(16, 600) as usize);
-        arrays(&t.pos, &t.normal, Some(t.kind.iter().map(|k| Vector2::new(k.x, k.y)).collect()), &t.index)
+    fn plant(i: i64) -> PackedFloat32Array {
+        land::plant(kind(i)).iter().flat_map(|p| placed(p, 0.0)).collect()
+    }
+
+    /// Горы вокруг мира одной крупной сеткой.
+    #[func]
+    fn rim() -> VarArray {
+        ground(&land::rim())
+    }
+
+    /// Середина куска земли.
+    #[func]
+    fn patch_middle(cx: i32, cz: i32) -> Vector2 {
+        let p = land::patch_middle(cx, cz);
+        Vector2::new(p.x, p.y)
     }
 
     #[func]
@@ -115,20 +128,157 @@ impl Land {
             Kind::Fern => plants::fern(rough),
             Kind::Tree => plants::tree(rough),
             Kind::TreeFern => plants::tree_fern(rough),
+            Kind::Tall => plants::tall(rough),
         };
         arrays(&l.pos, &l.normal, Some(l.uv.iter().map(|u| Vector2::new(u[0], u[1])).collect()), &l.index)
     }
+}
 
-    /// Посадка для MultiMesh: 12 чисел места и 4 своих на каждую копию.
+fn ground(t: &land::Terrain) -> VarArray {
+    let two = |v: &[creature::glam::Vec2]| v.iter().map(|k| Vector2::new(k.x, k.y)).collect::<PackedVector2Array>();
+    let mut a = arrays(&t.pos, &t.normal, Some(vec![]), &t.index);
+    a.set(ArrayType::TEX_UV.ord() as usize, &two(&t.kind).to_variant());
+    a.set(ArrayType::TEX_UV2.ord() as usize, &two(&t.way).to_variant());
+    a.set(ArrayType::COLOR.ord() as usize, &t.cover.iter().map(|c| Color::from_rgba(c[0], c[1], c[2], c[3])).collect::<PackedColorArray>().to_variant());
+    a
+}
+
+/// Копия растения для MultiMesh: 12 чисел места и 4 своих.
+fn placed(p: &land::Plant, rank: f32) -> [f32; 16] {
+    let (s, c) = p.turn.sin_cos();
+    let k = p.size;
+    [c * k, 0.0, s * k, p.at.x, 0.0, k, 0.0, p.at.y, -s * k, 0.0, c * k, p.at.z, p.seed, k, rank, 0.0]
+}
+
+/// Что попросить у садовника.
+#[derive(Clone, Copy, PartialEq)]
+enum Job {
+    /// Растения вида в квадрате.
+    Bed(i32, i32, i32, f32),
+    /// Земля: кусок и подробность.
+    Soil(i32, i32, i32),
+}
+
+enum Done {
+    /// 12 чисел места и 4 своих: случайное число, рост, очередь. Кто дальше в очереди, того вдали не рисуют.
+    Bed(Vec<f32>, Vec<f32>),
+    Soil(Box<land::Terrain>),
+    Hard(Vec<f32>),
+}
+
+type Queue = std::sync::Arc<(std::sync::Mutex<std::collections::VecDeque<Job>>, std::sync::Condvar)>;
+
+/// Готовит куски мира в своих потоках: игра только забирает готовое.
+#[derive(GodotClass)]
+#[class(base = RefCounted)]
+struct Gardener {
+    todo: Queue,
+    done: std::sync::mpsc::Receiver<(Job, Done)>,
+    waiting: i64,
+}
+
+fn work(job: Job) -> Done {
+    match job {
+        Job::Bed(k, cx, cz, side) => {
+            let k = kind(k as i64);
+            let mut all = land::plant_in(k, cx, cz, side);
+            let rank = |p: &land::Plant| (p.seed * 7919.0).fract();
+            all.sort_by(|a, b| rank(a).total_cmp(&rank(b)));
+            let hard = land::trunks(k, &all).into_iter().flat_map(|(a, b, r)| [a.x, a.y, a.z, b.x, b.y, b.z, r]).collect();
+            let look = all.iter().flat_map(|p| placed(p, rank(p))).collect();
+            Done::Bed(look, hard)
+        }
+        Job::Soil(cx, cz, level) if level < 0 => Done::Hard(land::solid(cx, cz)),
+        Job::Soil(cx, cz, level) => Done::Soil(Box::new(land::patch(cx, cz, level as usize))),
+    }
+}
+
+#[godot_api]
+impl IRefCounted for Gardener {
+    fn init(_: Base<RefCounted>) -> Self {
+        let todo = Queue::default();
+        let (send, done) = std::sync::mpsc::channel();
+        // одному ядру рисовать, остальным можно копать, но не всем сразу
+        let crew = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(1, 4);
+        for _ in 0..crew {
+            let (todo, send) = (todo.clone(), send.clone());
+            std::thread::spawn(move || loop {
+                let job = {
+                    let mut q = todo.0.lock().unwrap();
+                    loop {
+                        // хозяин ушёл: очередь держим только мы, помощники
+                        match q.pop_front() {
+                            Some(j) => break j,
+                            None => q = todo.1.wait(q).unwrap(),
+                        }
+                    }
+                };
+                if job == Job::Soil(0, 0, i32::MAX) || send.send((job, work(job))).is_err() {
+                    return;
+                }
+            });
+        }
+        Self { todo, done, waiting: 0 }
+    }
+}
+
+impl Drop for Gardener {
+    fn drop(&mut self) {
+        let mut q = self.todo.0.lock().unwrap();
+        q.clear();
+        q.extend([Job::Soil(0, 0, i32::MAX); 4]);
+        self.todo.1.notify_all();
+    }
+}
+
+impl Gardener {
+    fn push(&mut self, job: Job) {
+        self.waiting += 1;
+        self.todo.0.lock().unwrap().push_back(job);
+        self.todo.1.notify_one();
+    }
+
+    fn pack(job: Job, done: Done) -> VarArray {
+        let floats = |v: Vec<f32>| PackedFloat32Array::from(v.as_slice());
+        match (job, done) {
+            (Job::Bed(k, cx, cz, _), Done::Bed(look, hard)) => varray![k, cx, cz, &floats(look), &floats(hard)],
+            (Job::Soil(cx, cz, level), Done::Soil(t)) => varray![-1, cx, cz, level, &ground(&t)],
+            (Job::Soil(cx, cz, _), Done::Hard(v)) => varray![-2, cx, cz, &floats(v)],
+            _ => varray![],
+        }
+    }
+}
+
+#[godot_api]
+impl Gardener {
+    /// Растения вида `k` в квадрате (cx, cz) со стороной `side`.
     #[func]
-    fn plant(i: i64) -> PackedFloat32Array {
-        land::plant(kind(i))
-            .iter()
-            .flat_map(|p| {
-                let (s, c) = p.turn.sin_cos();
-                let k = p.size;
-                [c * k, 0.0, s * k, p.at.x, 0.0, k, 0.0, p.at.y, -s * k, 0.0, c * k, p.at.z, p.seed, k, 0.0, 0.0]
-            })
-            .collect()
+    fn bed(&mut self, k: i32, cx: i32, cz: i32, side: f32) {
+        self.push(Job::Bed(k, cx, cz, side));
+    }
+
+    /// Кусок земли: 0 самый подробный, 3 самый простой, -1 высоты для столкновений.
+    #[func]
+    fn soil(&mut self, cx: i32, cz: i32, level: i32) {
+        self.push(Job::Soil(cx, cz, level));
+    }
+
+    /// Сколько ещё не отдано.
+    #[func]
+    fn left(&self) -> i64 {
+        self.waiting
+    }
+
+    /// Готовый кусок: растения [вид, cx, cz, посадка, стволы], земля [-1, cx, cz, подробность, сетка] или [-2, cx, cz, высоты]. Пусто, если ещё не готово.
+    #[func]
+    fn take(&mut self, wait: bool) -> VarArray {
+        let got = if wait { self.done.recv_timeout(std::time::Duration::from_secs(20)).ok() } else { self.done.try_recv().ok() };
+        match got {
+            Some((job, done)) => {
+                self.waiting -= 1;
+                Self::pack(job, done)
+            }
+            None => VarArray::new(),
+        }
     }
 }

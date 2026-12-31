@@ -1104,8 +1104,7 @@ func _run() -> void:
 	await settle(main.mine)
 	main.go(true)
 	if "bald" in args: # без травы видно ноги
-		for p: Array in main.shore._pairs:
-			for n: Node3D in p.slice(0, 3): if n is MultiMeshInstance3D: n.visible = false
+		main.shore.valley.bald()
 	var w: Walk = main.walk
 	var c: Orbit = main.camera
 	if "film" in args:
@@ -1189,12 +1188,16 @@ func _run() -> void:
 	for way: Array in [[-PI * 0.5, "в озеро"], [PI * 0.5, "в холмы"]]:
 		w.start(Shore.place(0), way[0])
 		var goal: float = way[0]
+		if goal > 0.0: # к дальнему краю пешком минуту: начнём ближе к нему
+			var far := Land.bounds().x + Land.bounds().y - 20.0
+			main.shore.arrive(Vector3(far, 0, 0))
+			w.start(Vector3(far, Land.height(far, 0.0), 0.0), goal)
 		for i in 1500:
 			c.yaw = goal + PI
 			w.puppet = Vector4(0, 1, 1, 0)
 			await get_tree().process_frame
 		var deep := Land.water() - w.position.y
-		expect(deep < 1.7 and w.position.length() < 64.0, "%s: глубина %.1f м, от дома %.0f м" % [way[1], deep, w.position.length()])
+		expect(deep < 1.7 and Land.edge(w.position.x, w.position.z) > -2.0, "%s: глубина %.1f м, от дома %.0f м" % [way[1], deep, w.position.length()])
 	main.go(false)
 	await frames(3)
 	expect(main.mine.position.distance_to(Shore.place(0)) < 0.01 and tray.visible, "Tab возвращает к лепке")

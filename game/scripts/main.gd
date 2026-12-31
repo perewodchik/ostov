@@ -52,6 +52,10 @@ func _ready() -> void:
 			if f.view != prey.partner: all.append(f.hull)
 		return all
 	add_child(walk)
+	shore.valley.guests = func() -> Array[Vector3]:
+		var all: Array[Vector3] = []
+		if walk.on: all.append(walk.position)
+		return all
 	strikes.main = self
 	add_child(strikes)
 	updraft.weather = weather
