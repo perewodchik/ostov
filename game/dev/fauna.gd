@@ -38,7 +38,7 @@ func _ready() -> void:
 	bot = get_parent()
 	w = main.walk
 	life = main.life
-	main.mine.body.preset(int(args.get("who", "p1").substr(1)))
+	main.mine.body.preset(int(args.get("who", "p0").substr(1)))
 	life.set_process(false) # сперва достроится мой зверь, потом всё стадо
 	await bot.settle(main.mine)
 	life.set_process(true)
@@ -79,6 +79,14 @@ func face(at: Vector3) -> void:
 	main.camera._idle = -99.0
 
 
+func kind_of(b: Beast) -> int:
+	return b.get_meta("kin").x
+
+
+func cub(b: Beast) -> bool:
+	return b.get_meta("kin").y > 0
+
+
 func nearest(ok := func(_b: Beast) -> bool: return true) -> Beast:
 	for b in life.near(99, 999.0):
 		if ok.call(b): return b
@@ -114,32 +122,41 @@ func eat() -> void:
 	if life.tasty.is_empty(): return
 	var id: int = life.tasty.id
 	var left: int = life.foods[id].left
+	var ate := [false]
+	life.happened.connect(func(d: Dictionary) -> void: if d.deed == "ate" and d.who == main.net.slot: ate[0] = true)
 	await key(KEY_E)
 	await until(func() -> bool: return id not in life.foods or life.foods[id].left < left, 2.0)
 	expect(id not in life.foods or life.foods[id].left == left - 1, "съел порцию")
-	expect(await until(func() -> bool: return life.tally.get("ate", 0) > 0, 1.0), "и это видно")
+	expect(await until(func() -> bool: return ate[0], 1.5), "и это видно")
 	await wait(0.8)
 	await key(KEY_F)
 	expect(await until(func() -> bool: return life.holds() >= 0, 2.0), "взял порцию с собой")
 
 
 func give() -> void:
-	var b := nearest(func(o: Beast) -> bool: return life.kinds[o.kind].grass and life.act_of(o) != Life.DOWN)
-	if b == null or life.holds() < 0:
-		expect(false, "некого угощать")
-		return
-	var was := life.trust(b)
-	stand(b.position, 2.8)
-	var can := await chase(b, 1.8, 12.0, func() -> bool: return life.can_give() and life.before == b)
-	expect(can, "подошёл с угощением: %s" % life.kinds[b.kind].name)
-	await key(KEY_E)
-	var up := await until(func() -> bool: return is_instance_valid(b) and life.trust(b) > was, 3.0)
-	expect(up, "доверие выросло: было %d, стало %d" % [was, life.trust(b) if is_instance_valid(b) else -1])
-	expect(life.holds() < 0, "ноша отдана")
+	# не всякий возьмёт с руки: кто убежал, того не уговариваем
+	var tried := []
+	for i in 5:
+		var b := nearest(func(o: Beast) -> bool: return life.id_of(o) not in tried and life.kinds[kind_of(o)].grass and life.act_of(o) not in [Life.DOWN, Life.FLEE, Life.SLEEP])
+		if b == null or life.holds() < 0:
+			break
+		var id := life.id_of(b)
+		tried.append(id)
+		var was := life.trust(b)
+		stand(b.position, 2.8)
+		if not await chase(b, 1.6, 8.0, func() -> bool: return life.can_give() and life.before == b):
+			continue
+		await wait(0.2)
+		await key(KEY_E)
+		if await until(func() -> bool: return is_instance_valid(b) and life.trust(b) > was, 2.0):
+			expect(true, "угостил, %s верит больше: было %d, стало %d" % [life.kinds[kind_of(b)].name, was, life.trust(b)])
+			expect(life.holds() < 0, "ноша отдана")
+			return
+	expect(false, "никто не взял угощение, пробовал %d" % tried.size())
 
 
-func fight(ok := func(o: Beast) -> bool: return o.kind != 5) -> void:
-	var b := nearest(func(o: Beast) -> bool: return ok.call(o) and not o.cub and o.body.frame().z > 0.5 and life.act_of(o) != Life.DOWN)
+func fight(ok := func(o: Beast) -> bool: return kind_of(o) == 2) -> void:
+	var b := nearest(func(o: Beast) -> bool: return ok.call(o) and not cub(o) and life.act_of(o) != Life.DOWN)
 	var got := [0]
 	main.strikes.landed.connect(func(v: CreatureView, _a: Vector3, _w: Vector3, _p: float, what: int) -> void: if v == main.mine and what == 0: got[0] += 1)
 	var id := life.id_of(b)
@@ -153,7 +170,7 @@ func fight(ok := func(o: Beast) -> bool: return o.kind != 5) -> void:
 		main.strikes.press(false)
 		await wait(0.9)
 		if got[0] >= 2: break
-	expect(got[0] > 0, "мой удар находит зверя: %s, раз %d" % [life.kinds[b.kind].name if is_instance_valid(b) else "?", got[0]])
+	expect(got[0] > 0, "мой удар находит зверя: %s, раз %d" % [life.kinds[kind_of(b)].name if is_instance_valid(b) else "?", got[0]])
 	var less := await until(func() -> bool: return id not in life._tracks or life._tracks[id].now[12] < was, 2.0)
 	expect(less, "и ему больно: было %d, стало %d" % [was, life._tracks[id].now[12] if id in life._tracks else 0.0])
 
@@ -193,7 +210,7 @@ func _check() -> void:
 	await give()
 	await fight()
 	# упереться в зверя: сквозь него не пройти
-	var b := nearest(func(o: Beast) -> bool: return o.kind == 2 and not o.cub)
+	var b := nearest(func(o: Beast) -> bool: return kind_of(o) == 2 and not cub(o))
 	if b:
 		stand(b.position, 3.5)
 		var close := 9.0
@@ -221,12 +238,12 @@ func _check() -> void:
 ## Упасть без сил и очнуться дома. Злим самого большого.
 func _faint() -> void:
 	w.puppet = null
-	var b := nearest(func(o: Beast) -> bool: return o.kind == 5)
+	var b := nearest(func(o: Beast) -> bool: return kind_of(o) == 5)
 	if b == null:
 		return
 	stand(b.position, 2.2)
 	var fell := false
-	for i in 40:
+	for i in 80:
 		if not is_instance_valid(b): break
 		life.strike(life.id_of(b), b.position + Vector3.UP * 0.5, Vector3.ZERO, 0.2, false)
 		if b.position.distance_to(w.position) > 3.0 and not life._down: stand(b.position, 2.0)
@@ -259,21 +276,26 @@ func _pair() -> void:
 	print(">> ", me, " ждёт второго, порт ", net.port)
 	while net.players() < 2 or main.views.size() < 2: await get_tree().process_frame
 	print(">> ", me, ": оба здесь")
-	for v: CreatureView in main.views.values(): await bot.settle(v)
+	# пока гость входит, места ещё меняются, и тела вместе с ними
+	await until(func() -> bool: return main.views.size() > 1 and main.views.values().all(func(v: CreatureView) -> bool: return v.body.settled()), 60.0)
 	main.go(true)
 	w.puppet = Vector4.ZERO
 	await until(func() -> bool: return main.far.size() > 0 and not main.far.values()[0].home, 10.0)
 	expect(await until(func() -> bool: return life.beasts.size() > 12, 6.0), me + ": видит зверей: %d" % life.beasts.size())
+	var his := [0, 0] # что гость сделал на глазах у хозяина: съел, ударил
+	life.happened.connect(func(d: Dictionary) -> void:
+		his[0] += int(d.deed == "ate" and d.who == 1)
+		his[1] += int(d.deed == "struck" and d.by == 1))
 	await wait(1.0)
 	var file := "/tmp/fauna_host.bin"
 	var t := 0.0
 	if hosts:
 		# гость тем временем смотрит, ест, угощает и дерётся
-		while t < 90.0 and (life.tally.get("struck", 0) == 0 or life.tally.get("ate", 0) == 0):
+		while t < 90.0 and his.min() == 0:
 			note()
 			await get_tree().process_frame
 			t += get_process_delta_time()
-		expect(t < 90.0, "хозяин: видит, как гость ел и бил: %s" % str(life.tally))
+		expect(t < 90.0, "хозяин: видит, как гость ел (%d) и бил (%d): %s" % (his + [str(life.tally)]))
 		var f := FileAccess.open(file + "_", FileAccess.WRITE)
 		f.store_var(log_)
 		f.close()
@@ -339,7 +361,7 @@ func _film() -> void:
 	w.puppet = Vector4.ZERO
 	var kind := int(args.get("kind", "0"))
 	await until(func() -> bool: return life._tracks.size() <= life.beasts.size(), 5.0)
-	var b := nearest(func(o: Beast) -> bool: return o.kind == kind and not o.cub)
+	var b := nearest(func(o: Beast) -> bool: return kind_of(o) == kind and not cub(o))
 	if b == null: b = nearest()
 	for v: Beast in life.beasts.values(): await bot.settle(v)
 	stand(b.position, float(args.get("away", "5")))

@@ -11,7 +11,7 @@ static func make(k: int, small: bool) -> Beast:
 	b.kind = k
 	b.cub = small
 	# без картинки хватит комочков: каждый строит своё тело сам, и полсотни больших считались бы минуту
-	b.body.preset((1 if k in [5, 6] else 3) if DisplayServer.get_name() == "headless" else [1, 2, 5, 7, 4, 1, 6, 8][k])
+	b.body.preset((5 if k == 2 else 3) if DisplayServer.get_name() == "headless" else [1, 2, 5, 7, 4, 1, 6, 8][k])
 	return b
 
 

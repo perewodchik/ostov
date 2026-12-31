@@ -217,6 +217,7 @@ pub(crate) struct Stock {
     pub later: Vec<(f32, Dish)>,
 }
 
+/// Всё живое на берегу. Живёт у хозяина игры или у того, кто играет один.
 pub struct Wild {
     pub(crate) g: &'static Ground,
     pub(crate) rng: Dice,
@@ -288,11 +289,6 @@ impl Wild {
             for _ in 0..many {
                 w.scatter(dish);
             }
-        }
-        for i in 0..12u8 {
-            let p = glam::Vec2::new(4.0 + i as f32 * 1.7, 3.0 + (i % 3) as f32 * 2.0);
-            let dish = [Dish::Berry, Dish::Fruit, Dish::Shell, Dish::Meat, Dish::Bone][i as usize % 5];
-            w.foods.push(Food { id: i, dish, kind: if i % 5 > 2 { i % 8 } else { NOBODY }, at: Vec3::new(p.x, world::land::height(p), p.y), turn: i as f32, left: 3 });
         }
         w
     }

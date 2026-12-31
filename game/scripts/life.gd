@@ -87,6 +87,7 @@ func _ready() -> void:
 	main.net.deed_came.connect(_soon)
 	main.net.plea_came.connect(func(slot: int, p: Dictionary) -> void: _wild.plea(slot, p))
 	main.net.arrived.connect(func(slot: int) -> void: main.net.tell(_wild.larder(), slot))
+	main.net.player_gone.connect(func(slot: int) -> void: if main.net.rules(): _wild.left(slot))
 	main.net.joined.connect(func(slot: int) -> void: if slot > 0: _clear())
 	main.net.left.connect(func(_why: String) -> void: _clear())
 	_panel.life = self
@@ -439,7 +440,7 @@ func _pose(b: CreatureView, act: int) -> void:
 		DOWN: limp = 1.0
 	_hold(b, stoop, high, lie, limp, crouch, bristle)
 	if b.body.has_method("set_chew"): b.body.call("set_chew", chew)
-	if "doze" in b: b.set("doze", act in [SLEEP, DOWN])
+	if b.body.has_method("set_sleep"): b.body.call("set_sleep", float(act == SLEEP))
 
 
 func _hold(b: CreatureView, stoop: float, high: float, lie: float, limp: float, crouch: float, bristle: float) -> void:
@@ -507,6 +508,8 @@ func _deed(d: Dictionary) -> void:
 				if _ear(v, 25.0): Sounds.eat(v)
 		"trust":
 			if d.slot == me: _trusted(d)
+		"gift":
+			if d.slot == me and d.gift == 2: main.hud.tell("Это кость зверя по имени %s" % kinds[d.kind].name)
 		"fell":
 			if v and visible:
 				Sounds.cry(v, Sounds.PAIN)
@@ -645,7 +648,6 @@ func _health() -> void:
 		if fell != v.get_meta("limp", false):
 			v.set_meta("limp", fell)
 			_hold(v, 0.0, 0.0, 0.0, float(fell), 0.0, 0.0)
-			if "doze" in v: v.set("doze", fell)
 
 
 ## Очнулся: снова слушается. `home`: у своего гнезда.
@@ -694,26 +696,34 @@ func can_give() -> bool:
 	return holds() >= 0 and before != null and before.position.distance_to(main.walk.position) < 3.2 + 0.5 * main.mine.body.frame().z
 
 
+## По зубам ли мне такая еда.
+func can_eat(dish: int) -> bool:
+	return dish == BONE or Fauna.feeds(main.mine.body.mouth(), _sharp(main.mine), dish) > 0.0
+
+
 ## Что сейчас сделают E и F: пары для подсказки.
 func hints() -> Array[Array]:
 	var out: Array[Array] = []
 	if not main.walk.on or _down or main.walk.fly:
 		return out
 	if can_give(): out.append(["E", "угостить"])
-	elif tasty: out.append(["E", "изучить кость" if tasty.dish == BONE else "съесть: " + DISHES[tasty.dish]])
-	elif holds() >= 0 and holds() != BONE: out.append(["E", "съесть"])
+	elif tasty and can_eat(tasty.dish): out.append(["E", "изучить кость" if tasty.dish == BONE else "съесть: " + DISHES[tasty.dish]])
+	elif holds() >= 0 and not tasty and can_eat(holds()): out.append(["E", "съесть"])
 	if holds() >= 0: out.append(["F", "положить"])
-	elif tasty and tasty.dish != BONE: out.append(["F", "взять с собой"])
+	elif tasty and tasty.dish != BONE: out.append(["F", "взять с собой" if can_eat(tasty.dish) else "взять с собой, самому не по зубам"])
 	return out
 
 
 func use() -> void:
 	if can_give(): _ask({plea = "give", beast = id_of(before)})
 	elif tasty:
+		if not can_eat(tasty.dish):
+			main.hud.tell("Не по зубам: нужен другой рот")
+			return
 		_ask({plea = "eat", food = tasty.id})
 		if tasty.dish != BONE: main.strikes.press(true, true)
 		main.strikes.press(false, true)
-	elif holds() >= 0 and holds() != BONE:
+	elif holds() >= 0 and can_eat(holds()):
 		_ask({plea = "fed", what = SORT[holds()], much = 0.2})
 		Sounds.eat(main.mine)
 

@@ -219,6 +219,19 @@ impl Fauna {
         }
     }
 
+    /// Игрок ушёл из игры: его друзья и здоровье следующему не достанутся.
+    #[func]
+    fn left(&mut self, slot: i64) {
+        self.wild.left(slot.clamp(0, 3) as u8);
+    }
+
+    /// Сколько сытости даёт порция такому рту: 0 не по зубам.
+    #[func]
+    fn feeds(mouth: i64, sharp: f32, dish: i64) -> f32 {
+        let dish = [Dish::Berry, Dish::Fruit, Dish::Shell, Dish::Meat, Dish::Bone][dish.clamp(0, 4) as usize];
+        ::life::feeds(mouth as u8, sharp, dish)
+    }
+
     /// Снимок для игрока, готовый к отправке.
     #[func]
     fn shot(&self, slot: i64) -> PackedByteArray {
@@ -292,7 +305,7 @@ impl Fauna {
     /// Гнёзда: вид, место, поворот, радиус, яиц.
     #[func]
     fn nests() -> VarArray {
-        ::life::wild::nests()
+        ::life::nests()
             .iter()
             .map(|n| {
                 let mut d = VarDictionary::new();
