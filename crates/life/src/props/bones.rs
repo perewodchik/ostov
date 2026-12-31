@@ -42,7 +42,7 @@ impl Skull {
         d = join(d, (e.length() - 1.0) * w.min(h), 0.10);
         // нёбо плоское, вдоль края зубной валик
         let under = -0.055 - self.dip * t * t;
-        d = carve(d, q.y - under + 0.0 - (q.y - under) * 2.0, 0.03);
+        d = carve(d, q.y - under, 0.03);
         let rim = stick(q, v(self.snout[0] * 0.86, under + 0.012, 0.02), v(self.snout[1] * 0.80, under + 0.012, 0.43), 0.026, 0.022);
         d = join(d, rim, 0.035);
         // скуловая дуга: между ней и виском просвет
@@ -51,11 +51,18 @@ impl Skull {
         d = join(d, arch, 0.030);
         // надбровье и гребень
         let [ex, ey, ez, er] = self.eye;
-        d = join(d, stick(q, v(ex * 0.72, ey + er * 0.95, ez + er * 0.8), v(ex * 1.05, ey + er * 0.80, ez - er * 0.9), 0.022, 0.026), 0.045);
+        // у глазастого вместо брови кольцо вокруг всей глазницы
+        let huge = er > 0.12;
+        d = if huge { d } else { join(d, stick(q, v(ex * 0.72, ey + er * 0.95, ez + er * 0.8), v(ex * 1.05, ey + er * 0.80, ez - er * 0.9), 0.022, 0.026), 0.045) };
         if self.crest > 0.0 {
             d = join(d, egg(q, v(0.0, 0.05 + bh * 0.80, -0.30), v(0.020, self.crest + bh * 0.25, 0.20)), 0.05);
         }
         d = carve(d, egg(q, v(ex, ey, ez), v(er, er, er * 1.08)), 0.018);
+        if huge {
+            let e = q - v(ex * 0.90, ey, ez);
+            let ring = glam::Vec2::new(glam::Vec2::new(e.y, e.z).length() - er * 0.94, e.x + 0.35 * e.y.max(0.0) + 0.25 * e.z.max(0.0)).length() - 0.026;
+            d = join(d, ring, 0.055);
+        }
         // за глазницей височная яма
         d = carve(d, egg(q, v(bw * 1.12, 0.045, -0.13), v(bw * 0.52, bh * 0.62, 0.10)), 0.030);
         // ноздри: одна ямка сердечком
@@ -255,10 +262,10 @@ fn dome(rough: bool) -> Shape {
         let solid = carve(shell, egg(p, v(0.0, -0.05, 0.0), v(r - 0.034, high - 0.016, r * 1.18 - 0.034)), 0.006);
         // край отломан зубцами, спереди пролом
         let jag = 0.12 * lump(p, 3.4, 71) + 0.05 * lump(p, 9.0, 73);
-        let gap = egg(p, v(0.27, 0.05, 0.27), v(0.20, 0.20, 0.22)) + jag;
+        let gap = egg(p, v(0.30, 0.04, 0.30), v(0.15, 0.17, 0.17)) + jag;
         carve(solid, gap, 0.006)
     };
-    let cell = if rough { 0.062 } else { 0.0265 };
+    let cell = if rough { 0.062 } else { 0.0285 };
     let tone = |_: Vec3| ivory();
     let mut s = cast(&field, v(-r - 0.05, -0.06, -r * 1.18 - 0.05), v(r + 0.05, high + 0.08, r * 1.18 + 0.05), cell, -0.03, stuff::BONE, 0.9, &tone);
     for (p, uv) in s.pos.iter().zip(&mut s.uv) {
@@ -273,7 +280,7 @@ pub fn relic(kind: u8, rough: bool) -> Shape {
     let kind = kind.min(7);
     let mut s = Shape::default();
     let tilt = |x: f32, y: f32, z: f32| Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z);
-    let cells = |n: f32| if rough { n * 0.30 } else { n };
+    let cells = |n: f32| if rough { n * 0.30 } else { n * 0.86 };
     // нос задран, затылок в земле: видно и зубы, и глазницы
     let (long, n, pose, at) = match kind {
         LOPUH => (0.40, 46.0, tilt(-0.30, 0.0, 0.22), v(0.0, 0.055, 0.0)),
@@ -458,7 +465,7 @@ pub fn flesh(kind: u8, i: usize, rough: bool) -> Shape {
     let (sides, h) = if rough { (6, 4) } else { (16, 11) };
     let seed = kind as u32 * 17 + i as u32;
     let r = v(l.wide * k, l.deep * k * 0.92, long.max(l.deep * 0.34));
-    let dark = rgb(98.0, 34.0, 26.0).lerp(rgb(62.0, 26.0, 22.0), hash(i as i32, 3, 1, seed));
+    let dark = rgb(84.0, 36.0, 28.0).lerp(rgb(56.0, 30.0, 24.0), hash(i as i32, 3, 1, seed));
     for j in 0..=h {
         for q in 0..=sides {
             let (a, b) = (q as f32 / sides as f32 * TAU, j as f32 / h as f32 * PI);

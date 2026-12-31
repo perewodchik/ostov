@@ -286,7 +286,7 @@ mod tests {
     fn bones_hold() {
         for k in 0..8u8 {
             sound("находка", &relic(k, false), 0.75, 0.75, 11000);
-            sound("находка", &relic(k, true), 0.75, 0.75, 1400);
+            sound("находка", &relic(k, true), 0.75, 0.75, 1600);
             let kin = crate::kind(k);
             let far = kin.reach * 1.9 + 1.0;
             sound("туша", &carcass(k, false), far, 1.2, 13500);

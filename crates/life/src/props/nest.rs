@@ -118,7 +118,7 @@ fn wicker(s: &mut Shape, site: &Site, w: Weave, r: &mut Dice, rough: bool, tones
         // место на валике в разрезе: снаружи, сверху или внутри
         let phi = lerp(-0.35, PI + 0.25, (i as f32 + r.f()) / many as f32);
         let drift = r.both() * 0.9;
-        let deep = r.range(0.80, 1.08);
+        let deep = r.range(0.90, 1.14);
         let steps = if rough { 4 } else { 7 };
         let stick = r.f().powi(3) * w.wild;
         let wave = r.f() * TAU;
@@ -146,7 +146,7 @@ fn core(s: &mut Shape, site: &Site, w: Weave, rough: bool, c: Vec3) {
         for i in 0..=sides {
             let (q, a) = (lerp(-0.45, PI + 0.45, j as f32 / rings as f32), i as f32 / sides as f32 * TAU);
             let o = Vec3::new(a.cos(), 0.0, a.sin());
-            let bump = 0.88 + 0.35 * lump(o * 6.0 + Vec3::Y * q, 1.0, 77);
+            let bump = 0.80 + 0.35 * lump(o * 6.0 + Vec3::Y * q, 1.0, 77);
             let p = o * (w.ring * site.r + q.cos() * w.wide * bump) + Vec3::Y * q.sin() * w.high * bump;
             s.dot(site.lay(p), o * q.cos() / w.wide + Vec3::Y * q.sin() / w.high, [a * 1.9, q * 0.3], [stuff::STRAW, 0.9], c, 0.55);
         }
@@ -292,7 +292,7 @@ pub fn nest(n: &Nest, rough: bool) -> Bed {
     let soil = match n.kind {
         TONKONOG | SKOK | HOHLACH => {
             let high = match n.kind { TONKONOG => 0.20, HOHLACH => 0.17, _ => 0.12 };
-            let w = Weave { many: match n.kind { TONKONOG => 150, _ => 165 }, ring: 0.80, wide: n.r * 0.23, high, thick: if n.kind == SKOK { [0.0025, 0.0055] } else { [0.0040, 0.0105] }, span: [0.6, 1.9], wild: if n.kind == SKOK { 0.05 } else { 0.14 } };
+            let w = Weave { many: match n.kind { TONKONOG => 185, _ => 185 }, ring: 0.80, wide: n.r * 0.23, high, thick: if n.kind == SKOK { [0.0025, 0.0055] } else { [0.0050, 0.0125] }, span: [0.6, 1.9], wild: if n.kind == SKOK { 0.05 } else { 0.14 } };
             core(&mut s, &site, w, rough, rgb(86.0, 70.0, 46.0));
             let tones: &[Vec3] = if n.kind == SKOK { &straw } else { &bark };
             wicker(&mut s, &site, w, &mut r, rough, tones);
@@ -416,7 +416,7 @@ pub fn home(slot: usize, rough: bool) -> Bed {
     let mut s = Shape::default();
     let mut r = Dice::new(slot as u32 * 19 + 401);
     let straw = dry();
-    let w = Weave { many: 170, ring: 1.0, wide: 0.17, high: 0.105, thick: [0.0035, 0.0080], span: [0.25, 1.0], wild: 0.10 };
+    let w = Weave { many: 170, ring: 1.0, wide: 0.17, high: 0.105, thick: [0.0035, 0.0085], span: [0.25, 1.0], wild: 0.10 };
     core(&mut s, &site, w, rough, rgb(104.0, 88.0, 58.0));
     wicker(&mut s, &site, w, &mut r, rough, &[rgb(150.0, 122.0, 82.0), rgb(116.0, 92.0, 64.0), straw[0], straw[2]]);
     let top = |k: f32| 0.012 + 0.112 * (1.0 - ((k - 1.0) / 0.165).powi(2)).max(0.0).sqrt();
