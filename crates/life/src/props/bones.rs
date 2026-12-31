@@ -386,8 +386,9 @@ pub fn carcass(kind: u8, rough: bool) -> Shape {
     let tail = match kind { TONKONOG | HOHLACH | LOPUH => 4, SKOK => 9, _ => 8 };
     for i in 0..tail {
         let t = i as f32 / tail as f32;
-        let p = l.at(-1.32, 0.0, 1.0) + v(0.10 * r * (t * 5.0).sin(), 0.0, -bone * 2.2 * i as f32);
-        let y = lerp(p.y, bone * 0.4, smooth(0.0, 0.6, t));
+        // звенья к кончику мельчают и ложатся на песок вплотную друг к другу
+        let p = l.at(-1.32, 0.0, 1.0) + v(0.10 * r * (t * 5.0).sin(), 0.0, -bone * 1.75 * i as f32 * (1.0 - 0.32 * t));
+        let y = lerp(p.y, bone * (0.55 - 0.35 * t), smooth(-0.1, 0.30, t));
         vertebra(&mut s, v(p.x, y, p.z), Vec3::Z, l.q * Vec3::Y, bone * (0.8 - 0.5 * t), bone * 0.5 * (1.0 - t), rough);
     }
     // рёбра: верхний бок дугой к небу, нижний почти весь в песке

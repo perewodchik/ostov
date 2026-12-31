@@ -65,7 +65,7 @@ void fragment() {
 		// вяленое мясо: тёмное, волокна тянутся вдоль, плёнки светлее, края засохли
 		vec4 a = dnoise(vec3(x * 9.0, t * 3.0, seed * 30.0)), b = dnoise(vec3(x * 46.0 + a.x * 0.5, t * 7.0, seed * 30.0)), g = dnoise(at * 120.0);
 		float f = 1.0 - smoothstep(0.004, 0.02, px);
-		c *= 0.55 + 0.55 * a.w + 0.75 * (b.w - 0.35) * f;
+		c *= vec3(0.62, 0.74, 0.74) * (0.55 + 0.55 * a.w + 0.75 * (b.w - 0.35) * f);
 		float film = smoothstep(0.62, 0.80, b.w * 0.6 + a.w * 0.4);
 		c = mix(c, vec3(0.30, 0.165, 0.105), film * 0.45);
 		slope = (dnoise(at * 34.0).xyz * 0.16 + g.xyz * 0.10) * f;
