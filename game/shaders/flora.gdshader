@@ -66,11 +66,11 @@ vec3 sprig(vec2 uv, float pairs) {
 	float row = floor(y), f = fract(y) - 0.5;
 	float own = hash13(vec3(row, sign(uv.x) + 3.0, floor(place.x * 0.8) + floor(place.y * 0.8) * 7.0 + floor(place.z * 0.8) * 13.0));
 	float body = (row + 0.5) / pairs;
-	float len = (0.50 + 0.50 * sin(PI * clamp(body * 0.85 + 0.12, 0.0, 1.0))) * (0.78 + 0.24 * own);
+	float len = (0.50 + 0.50 * sin(PI * clamp(body * 0.85 + 0.12, 0.0, 1.0))) * (0.62 + 0.42 * own);
 	float a = x / max(len, 0.05);
 	float w = a < 1.0 ? 1.04 * sqrt(a + 0.02) * pow(1.0 - a, 0.62) : -1.0;
 	// вдали листья сливаются, иначе крона рябит и редеет
-	w += 0.45 * smoothstep(0.15, 0.9, fwidth(uv.y) * pairs) * step(a, 1.0);
+	w += 0.26 * smoothstep(0.2, 0.9, fwidth(uv.y) * pairs) * step(a, 1.0);
 	float in_ = (row < 0.0 || row >= pairs) ? -1.0 : w - abs(f);
 	in_ = max(in_, 0.05 - x * 2.0); // сам прутик
 	return vec3(in_, f, own);
@@ -130,7 +130,7 @@ void fragment() {
 		} else if (tissue == 5.0) {
 			// сочная мякоть: сизый налёт, рёбра с колючками
 			float ridge = COLOR.a > 0.5 ? pow(abs(sin(UV.x * 4.0)), 6.0) : 0.0;
-			c = mix(vec3(0.060, 0.095, 0.050), vec3(0.235, 0.300, 0.165), tone) * own_tone;
+			c = mix(vec3(0.060, 0.095, 0.050), vec3(0.175, 0.235, 0.120), tone) * own_tone;
 			c = mix(c, vec3(0.38, 0.42, 0.33), 0.35 * smoothstep(0.4, 0.7, vnoise(place * 5.0)));
 			float spine = ridge * smoothstep(0.32, 0.5, abs(fract(UV.y * 17.0) - 0.5)) * (1.0 - smoothstep(6.0, 14.0, far));
 			c = mix(c, vec3(0.70, 0.60, 0.42), spine);
@@ -166,17 +166,20 @@ void fragment() {
 			shade = 1.0;
 		} else {
 			// кора: продольные борозды, пятна лишайника и мох там, где сыро и куда не светит солнце
-			vec3 q = vec3(cos(UV.x) * 2.2, UV.y * 0.55, sin(UV.x) * 2.2);
+			// вдоль ветки борозды петляют и рвутся, иначе кора полосатая
+			float bend = UV.x + 0.55 * (vnoise(vec3(UV.y * 1.7, UV.x * 0.8, seed)) - 0.5);
+			vec3 q = vec3(cos(bend) * 2.2, UV.y * 1.1, sin(bend) * 2.2);
 			vec4 deep = dnoise(q * vec3(3.0, 1.6, 3.0));
 			float near = 1.0 - smoothstep(16.0, 46.0, far);
-			float crack = smoothstep(0.10, 0.45, abs(deep.w - 0.5) * 2.0);
+			float crack = smoothstep(0.02, 0.36, abs(deep.w - 0.5) * 2.0);
 			float fibre = vnoise(q * vec3(11.0, 3.5, 11.0));
-			c = bark * mix(1.0, mix(0.42, 1.12, crack) * (0.70 + 0.6 * fibre), near) * mix(0.85, 1.15, fract(seed * 13.0));
+			c = bark * mix(1.0, mix(0.50, 1.08, crack) * (0.62 + 0.55 * fibre + 0.25 * vnoise(place * 60.0)), near) * mix(0.85, 1.15, fract(seed * 13.0));
 			c = mix(c, vec3(0.36, 0.37, 0.31), smoothstep(0.60, 0.74, fbm(place * vec3(1.7, 0.9, 1.7))) * 0.45);
 			float damp = COLOR.a * 0.85 + 0.45 * out_.y - 0.18 * out_.z - 0.30;
 			float grown = fbm(place * vec3(2.6, 1.6, 2.6) + 4.0);
-			float moss = smoothstep(0.62, 0.40, grown + 0.10 * fibre - damp * 0.42) * smoothstep(0.12, 0.35, COLOR.a);
-			vec3 green = mix(vec3(0.040, 0.060, 0.014), vec3(0.150, 0.190, 0.045), smoothstep(0.2, 0.8, vnoise(place * 38.0)) * near + 0.4 * (1.0 - near));
+			float fluff = fbm(place * 21.0);
+			float moss = smoothstep(0.60, 0.44, grown + 0.12 * fibre + 0.30 * (fluff - 0.5) - damp * 0.42) * smoothstep(0.12, 0.35, COLOR.a);
+			vec3 green = mix(vec3(0.040, 0.060, 0.014), vec3(0.150, 0.190, 0.045), mix(0.4, smoothstep(0.25, 0.75, 0.6 * fluff + 0.4 * vnoise(place * 95.0)), near));
 			c = mix(c, green, moss * 0.92);
 			n = normalize(n - (VIEW_MATRIX * vec4(cross(out_, vec3(0.0, 1.0, 0.0)) * deep.x * 0.35 + vec3(0.0, deep.y * 0.10, 0.0), 0.0)).xyz * near * (1.0 - 0.6 * moss));
 			rough_ = mix(0.86, 0.97, moss) - 0.25 * soaked * (1.0 - moss);
@@ -187,7 +190,7 @@ void fragment() {
 	ALBEDO = c * (1.0 - 0.62 * under);
 	NORMAL = n;
 	ROUGHNESS = rough_;
-	SPECULAR = 0.30;
+	SPECULAR = mix(0.28, 0.14, gloom);
 	AO = shade * (1.0 - 0.5 * under);
 	AO_LIGHT_AFFECT = 0.35;
 	BACKLIGHT = c * vec3(1.15, 1.20, 0.45) * thin * (1.0 - 0.6 * under);

@@ -23,11 +23,11 @@ const BEDS := [
 	{side = 20.0, near = 16.0, mid = 62.0, reach = 0.0, dark = 65.0, look = "palm", own = {}},
 	{side = 8.0, near = 11.0, reach = 64.0, dark = 22.0, look = "plant", own = {dark = Color(0.10, 0.115, 0.045), light = Color(0.50, 0.46, 0.25), sway = 0.11}},
 	# лес: с досками корней, стройные, корявые, поваленные
-	{side = 20.0, near = 20.0, mid = 68.0, reach = 0.0, dark = 90.0, look = "flora", own = {wide = 3.4, gloom = 1.0, sway = 0.45, bark = Color(0.47, 0.43, 0.38), dark = Color(0.10, 0.19, 0.09), light = Color(0.45, 0.55, 0.26)}},
-	{side = 20.0, near = 18.0, mid = 62.0, reach = 0.0, dark = 90.0, look = "flora", own = {wide = 2.6, gloom = 1.0, sway = 0.55, bark = Color(0.40, 0.33, 0.27), dark = Color(0.11, 0.22, 0.12), light = Color(0.42, 0.56, 0.32)}},
-	{side = 20.0, near = 18.0, mid = 62.0, reach = 0.0, dark = 90.0, look = "flora", own = {wide = 3.0, gloom = 1.0, sway = 0.35, bark = Color(0.33, 0.27, 0.23), dark = Color(0.09, 0.16, 0.10), light = Color(0.38, 0.47, 0.24)}},
+	{side = 20.0, near = 20.0, mid = 68.0, reach = 0.0, dark = 90.0, look = "flora", own = {wide = 3.4, gloom = 1.0, sway = 0.45, bark = Color(0.47, 0.43, 0.38), dark = Color(0.10, 0.19, 0.09), light = Color(0.36, 0.45, 0.21)}},
+	{side = 20.0, near = 18.0, mid = 62.0, reach = 0.0, dark = 90.0, look = "flora", own = {wide = 2.6, gloom = 1.0, sway = 0.55, bark = Color(0.40, 0.33, 0.27), dark = Color(0.11, 0.22, 0.12), light = Color(0.34, 0.46, 0.25)}},
+	{side = 20.0, near = 18.0, mid = 62.0, reach = 0.0, dark = 90.0, look = "flora", own = {wide = 3.0, gloom = 1.0, sway = 0.35, bark = Color(0.33, 0.27, 0.23), dark = Color(0.09, 0.16, 0.10), light = Color(0.31, 0.39, 0.20)}},
 	{side = 20.0, near = 14.0, mid = 45.0, reach = 0.0, dark = 60.0, look = "flora", own = {bark = Color(0.33, 0.26, 0.21), dark = Color(0.10, 0.18, 0.09)}},
-	{side = 20.0, near = 16.0, mid = 60.0, reach = 0.0, dark = 75.0, look = "flora", own = {wide = 2.4, sway = 0.22, bark = Color(0.42, 0.35, 0.30), dark = Color(0.13, 0.22, 0.10), light = Color(0.50, 0.58, 0.27)}},
+	{side = 20.0, near = 16.0, mid = 60.0, reach = 0.0, dark = 75.0, look = "flora", own = {wide = 2.4, sway = 0.22, bark = Color(0.42, 0.35, 0.30), dark = Color(0.13, 0.22, 0.10), light = Color(0.38, 0.46, 0.21)}},
 	{side = 10.0, near = 9.0, reach = 46.0, dark = 14.0, look = "flora", own = {bark = Color(0.36, 0.30, 0.25)}},
 	{side = 10.0, near = 13.0, reach = 72.0, dark = 34.0, look = "flora", own = {low = 1.0, gloom = 1.0, sway = 0.10, dark = Color(0.07, 0.17, 0.08), light = Color(0.33, 0.47, 0.19)}},
 	{side = 10.0, near = 7.0, reach = 40.0, dark = 14.0, look = "flora", own = {}},
@@ -35,7 +35,7 @@ const BEDS := [
 	{side = 20.0, near = 12.0, mid = 40.0, reach = 110.0, dark = 40.0, look = "flora", own = {}},
 	{side = 10.0, near = 8.0, reach = 60.0, dark = 24.0, look = "flora", own = {}},
 	{side = 10.0, near = 8.0, reach = 56.0, dark = 24.0, look = "flora", own = {low = 1.0, sway = 0.06, bark = Color(0.42, 0.34, 0.27), dark = Color(0.22, 0.22, 0.12), light = Color(0.52, 0.50, 0.32)}},
-	{side = 20.0, near = 14.0, mid = 50.0, reach = 0.0, dark = 50.0, look = "flora", own = {low = 1.0, sway = 0.12, bark = Color(0.40, 0.32, 0.26), dark = Color(0.13, 0.23, 0.08), light = Color(0.46, 0.60, 0.22)}},
+	{side = 20.0, near = 14.0, mid = 50.0, reach = 0.0, dark = 50.0, look = "flora", own = {low = 1.0, sway = 0.12, bark = Color(0.40, 0.32, 0.26), dark = Color(0.13, 0.23, 0.08), light = Color(0.38, 0.48, 0.20)}},
 ]
 const PALMS := [4, 5]
 const BERRY := 19
@@ -385,7 +385,7 @@ func _stand_giant() -> void:
 	var at: Vector3 = Land.sites()["дерево"][0]
 	var m := ShaderMaterial.new()
 	m.shader = load("res://shaders/flora.gdshader")
-	for p: Array in [["wide", 6.0], ["sway", 0.5], ["bark", Color(0.46, 0.41, 0.35)], ["dark", Color(0.12, 0.19, 0.08)], ["light", Color(0.50, 0.56, 0.25)]]:
+	for p: Array in [["wide", 6.0], ["sway", 0.5], ["bark", Color(0.46, 0.41, 0.35)], ["dark", Color(0.12, 0.19, 0.08)], ["light", Color(0.40, 0.46, 0.21)]]:
 		m.set_shader_parameter(p[0], p[1])
 	green.append(m)
 	melting.append(m)
@@ -433,7 +433,7 @@ func _grove() -> void:
 	_mist.size = Vector3(r * 2.3, 20.0, r * 2.3)
 	_mist.position = s[0] + Vector3.UP * 3.0
 	var f := FogMaterial.new()
-	f.density = 0.020
+	f.density = 0.030
 	f.albedo = Color(0.80, 0.90, 0.88)
 	f.height_falloff = 0.10
 	f.edge_fade = 0.6
@@ -447,7 +447,7 @@ func paint(s: Dictionary) -> void:
 	var up: Color = s.middle.lerp(s.haze, 0.35)
 	_dusk.ambient_color = up.lerp(Color(0.42, 0.55, 0.30) * up.get_luminance() * 1.7, 0.55)
 	_dusk.ambient_color_energy = s.ambient * 0.42
-	(_mist.material as FogMaterial).density = lerpf(0.020, 0.008, s.night)
+	(_mist.material as FogMaterial).density = lerpf(0.030, 0.010, s.night)
 
 
 # ---- отклик на зверя ----

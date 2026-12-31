@@ -224,13 +224,16 @@ impl Grown {
         let base = self.pos.len() as u32;
         let (mut p, mut d) = (root, dir.normalize());
         let side = (side - d * side.dot(d)).normalize_or(d.any_orthonormal_vector());
+        // на крупной дальней ленте листьев больше, поэтому сам лист почти не растёт
+        let pairs = (f.pairs * self.pick([1.0, 1.35, 2.0])).round().min(15.0);
+        let tone = tone * self.pick([1.0, 0.94, 0.86]);
         for j in 0..=n {
             let v = j as f32 / n as f32;
             for s in [-1.0f32, 1.0] {
                 self.pos.push(p + side * s * f.wide * 0.5 * scale);
                 self.normal.push((out + side * s * 0.25).normalize_or(Vec3::Y));
                 self.uv.push([s, v]);
-                self.tint.push([(tone + 0.12 * v).min(1.0), flex, SPRAY / 15.0, f.pairs / 16.0]);
+                self.tint.push([(tone + 0.12 * v).min(1.0), flex, SPRAY / 15.0, pairs / 16.0]);
             }
             p += d * f.long * scale / n as f32;
             d = (d + Vec3::NEG_Y * f.droop / n as f32).normalize();
@@ -285,7 +288,7 @@ impl Grown {
             return;
         }
         let n = self.pick([8, 4, 1]);
-        let at = |k: f32| from.lerp(to, k) - Vec3::Y * sag * 4.0 * k * (1.0 - k) + Vec3::new((k * 7.0 + seed as f32).sin(), 0.0, (k * 6.0 + seed as f32).cos()) * 0.10 * (k * 9.0).min(1.0);
+        let at = |k: f32| from.lerp(to, k) - Vec3::Y * sag * 4.0 * k * (1.0 - k) + Vec3::new((k * 6.0 + seed as f32).sin() + 0.4 * (k * 15.0).sin(), 0.0, (k * 5.0 + seed as f32).cos() + 0.4 * (k * 13.0).cos()) * 0.24 * (k * 5.0).min(1.0);
         let path: Vec<_> = (0..=n).map(|i| (at(i as f32 / n as f32), thick)).collect();
         self.tube(&path, self.pick([4, 3, 3]), 0.35, (0.35, 0.9), BARK);
         if leafy {
@@ -442,7 +445,7 @@ fn kapok(level: usize) -> Grown {
     for i in 0..7 {
         let q = |k| rnd(71, i, k);
         let from = tips[(q(1) * tips.len() as f32) as usize % tips.len()];
-        g.vine(from, Vec3::new(from.x + q(2) - 0.5, 1.6 + 7.0 * q(3), from.z + q(4) - 0.5), 0.0, 0.028, i, i % 2 == 0);
+        g.vine(from, Vec3::new(from.x + q(2) - 0.5, 2.4 + 7.0 * q(3), from.z + q(4) - 0.5), 0.0, 0.022, i, i % 2 == 0);
     }
     // плеть, обвившая ствол
     let wind = |k: f32| s.mid(k * 0.55) + around(k * 9.0) * (s.thick(k * 0.55) * 1.08);
@@ -508,8 +511,8 @@ fn gnarl(level: usize) -> Grown {
     // воздушные корни спускаются до земли, лианы не до конца
     for i in 0..9 {
         let from = tips[i as usize * 2 % tips.len()];
-        let low = if i % 3 == 0 { -0.1 } else { 1.8 + 3.0 * rnd(77, i, 1) };
-        g.vine(from, Vec3::new(from.x * 0.97, low, from.z * 0.97), 0.0, 0.03, 60 + i, i % 3 == 1);
+        let (from, low) = if i % 3 == 0 { (s.mid(0.72).lerp(from, 0.35), -0.1) } else { (from, 2.6 + 3.0 * rnd(77, i, 1)) };
+        g.vine(from, Vec3::new(from.x * 0.97, low, from.z * 0.97), 0.0, 0.022, 60 + i, i % 3 == 1);
     }
     if level < 2 {
         ivy(&mut g, 46, 0.6, |k| (s.mid(k * 0.8) + around(k * 47.0) * s.thick(k * 0.8), around(k * 47.0)));
@@ -546,7 +549,7 @@ fn mangrove(level: usize) -> Grown {
         let path: Vec<_> = (0..=n).map(|j| j as f32 / n as f32).map(|k| (stilt(a, b, k), r * (1.0 - 0.35 * k) * g.pick([1.0, 1.0, 1.5]))).collect();
         g.tube(&path, g.pick([6, 4, 3]), 0.15, (0.0, 0.0), BARK);
     }
-    let f = Foliage { long: 0.66, wide: 0.60, pairs: 4.0, many: 24, droop: 0.4 };
+    let f = Foliage { long: 0.58, wide: 0.46, pairs: 5.0, many: 32, droop: 0.4 };
     g.crown(s, &Crown { low: 0.42, boughs: 9, long: (2.5, 1.2), slope: (0.35, 1.0), up: 0.7, clump: 0.95, flat: 0.60, twigs: 2 }, &f, 0.2);
     g
 }
@@ -704,7 +707,7 @@ fn twigs(level: usize) -> Grown {
 /// Плодовый куст: несколько стеблей и круглая листва. Плоды отдельно, см. `fruit_spots`.
 fn berry(level: usize) -> Grown {
     let mut g = Grown::new(level);
-    let f = Foliage { long: 0.40, wide: 0.34, pairs: 3.0, many: 22, droop: 0.7 };
+    let f = Foliage { long: 0.36, wide: 0.27, pairs: 5.0, many: 34, droop: 0.7 };
     for (i, (from, to, r)) in berry_tufts().enumerate() {
         let i = i as i32;
         g.tube(&[(from, 0.032), (from.lerp(to, 0.5) + Vec3::new(0.03, 0.05, -0.02), 0.022), (to, 0.010)], g.pick([5, 3, 3]), 0.2, (0.0, 0.3), BARK);
@@ -733,7 +736,7 @@ pub fn fruit_spots() -> Vec<Vec3> {
             let (_, c, r) = tufts[1 + i as usize % 6];
             let o = Vec3::new(c.x, 0.0, c.z).normalize_or(Vec3::X);
             let o = Quat::from_rotation_y((q(1) - 0.5) * 1.9 + if i > 5 { 1.0 } else { 0.0 }) * o;
-            c + o * r * 0.98 + Vec3::Y * (r * (0.5 * q(2) - 0.45))
+            c + o * r * 1.10 + Vec3::Y * (r * (0.7 * q(2) - 0.55))
         })
         .collect();
     out.sort_by(|a, b| a.y.total_cmp(&b.y));
@@ -744,7 +747,7 @@ pub fn fruit_spots() -> Vec<Vec3> {
 pub fn fruit(sort: i64) -> Grown {
     let mut g = Grown::new(0);
     let (rows, sides) = (7, 10);
-    let (r, long) = if sort == 0 { (0.056, 1.12) } else { (0.095, 1.22) };
+    let (r, long) = if sort == 0 { (0.068, 1.12) } else { (0.095, 1.22) };
     g.sheet(rows, sides, true, |j, i| {
         let k = j as f32 / rows as f32;
         let a = i as f32 / sides as f32 * TAU;
@@ -823,38 +826,36 @@ pub fn giant(level: usize) -> Grown {
     for i in 0..11 {
         g.fin(1.5, giant_root(i), 0.24, 0.42, 510 + i, &giant_ground);
     }
-    let f = Foliage { long: 1.55, wide: 0.95, pairs: 9.0, many: 34, droop: 0.55 };
+    let f = Foliage { long: 1.05, wide: 0.72, pairs: 8.0, many: 62, droop: 0.5 };
     for i in 0..8 {
         let q = |k| rnd(521, i, k);
         let a = i as f32 / 8.0 * TAU + 0.5 * q(1);
-        let long = 13.5 + 4.0 * q(2);
-        let slope = 0.95 + 0.5 * q(3);
+        let long = 14.5 + 3.5 * q(2);
         // ветвь сперва взмывает, потом ложится: крона плоская, как зонт
         let n = 9;
-        let (mut p, mut d) = (giant_mid(GIANT_FORK - 0.7) + around(a) * 0.7, (around(a) + Vec3::Y * slope).normalize());
-        let mut path = vec![];
-        for j in 0..=n {
-            let k = j as f32 / n as f32;
-            path.push((p, 0.62 * (1.0 - 0.86 * k) + 0.03));
-            let jolt = (Vec3::new(rnd(530 + i, j, 1), 0.5, rnd(530 + i, j, 2)) - 0.5) * 0.6;
-            let rise = if k < 0.35 { 0.10 } else { -0.16 };
-            d = (d + jolt + Vec3::Y * rise).normalize();
-            d.y = d.y.max(0.10);
-            p += d * long / n as f32;
-        }
+        let top = 10.2 + 2.0 * q(3);
+        let path: Vec<_> = (0..=n)
+            .map(|j| {
+                let k = j as f32 / n as f32;
+                let wob = |m| (rnd(530 + i, j, m) - 0.5) * (k * 6.0).min(1.0);
+                let turn = a + 0.35 * wob(1) + 0.5 * (q(4) - 0.5) * k;
+                let p = giant_mid(GIANT_FORK - 0.7) + around(turn) * (0.7 + long * k.powf(1.12)) + Vec3::Y * (top * (1.0 - (1.0 - k).powf(2.7)) + 0.9 * wob(2));
+                (p, 0.60 * (1.0 - k).powf(0.9) + 0.06)
+            })
+            .collect();
         let thin: Vec<_> = if level == 0 { path.clone() } else { path.iter().step_by(3).copied().collect() };
         g.tube(&thin, g.pick([11, 6, 4]), 0.45, (0.0, 0.25), BARK);
         for t in 0..8 {
             let q = |k| rnd(540 + i, t, k);
             let from = path[3 + t as usize * 6 / 7];
             let side = if t % 2 == 0 { 1.0 } else { -1.0 } * (0.5 + 0.7 * q(1));
-            let o = around(a + side) + Vec3::Y * (0.55 + 0.4 * q(2));
+            let o = around(a + side) + Vec3::Y * (0.40 + 0.35 * q(2));
             let sub = g.bough(from.0, o, 3.0 + 2.6 * q(3), from.1 * 0.45, 0.1, 560 + i * 10 + t, 0.3, 0.35);
             for (m, k) in [(5usize, 1.0f32), (3, 0.8)] {
                 let c = sub[m].0;
                 // верх кроны почти ровный
-                let c = Vec3::new(c.x, c.y + (22.5 - 0.020 * (c.x * c.x + c.z * c.z) * 0.8 - c.y) * 0.45, c.z);
-                g.clump(c, 2.35 * k * (0.8 + 0.4 * q(4)), 0.40, &f, 700 + i * 40 + t * 2 + m as i32, 0.5);
+                let c = Vec3::new(c.x, c.y + (21.6 - 0.006 * (c.x * c.x + c.z * c.z) - c.y) * 0.5, c.z);
+                g.clump(c, 2.5 * k * (0.8 + 0.4 * q(4)), 0.36, &f, 700 + i * 40 + t * 2 + m as i32, 0.5);
             }
         }
         for t in 0..2 {
@@ -862,8 +863,12 @@ pub fn giant(level: usize) -> Grown {
             g.vine(from, Vec3::new(from.x + 0.4, 5.0 + 6.0 * rnd(551, i, t), from.z), 0.0, 0.05, 580 + i * 2 + t, t == 0);
         }
     }
-    for i in 0..5 {
-        g.clump(Vec3::new(3.0 * (i as f32 * 1.3).sin(), 22.0 + 0.4 * i as f32, 3.0 * (i as f32 * 2.1).cos()), 2.6, 0.45, &f, 690 + i, 0.5);
+    // середина зонта держится на своих ветках
+    for i in 0..7 {
+        let o = around(i as f32 * 2.3999);
+        let sub = g.bough(giant_mid(GIANT_FORK + 0.3), o * (0.25 + 0.05 * i as f32) + Vec3::Y, 11.5, 0.26, 0.0, 670 + i, 0.3, 0.3);
+        g.clump(Vec3::new(sub[5].0.x, 21.3, sub[5].0.z), 2.7, 0.36, &f, 690 + i, 0.5);
+        g.clump(sub[4].0, 1.8, 0.40, &f, 680 + i, 0.5);
     }
     g
 }

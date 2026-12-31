@@ -176,7 +176,7 @@ func drop(at: Vector3, v: Vector3, sort: int) -> void:
 	var slot := 0
 	while slot in busy: slot += 1
 	if slot >= LOOSE: return
-	_loose.append({sort = sort, slot = slot, at = at, v = v, turn = Basis.IDENTITY, age = 0.0, still = false, r = 0.056 if sort == 0 else 0.095})
+	_loose.append({sort = sort, slot = slot, at = at, v = v, turn = Basis.IDENTITY, age = 0.0, still = false, r = 0.068 if sort == 0 else 0.095})
 
 
 ## Ближайший плод на земле: {slot, sort, at} или пусто.
