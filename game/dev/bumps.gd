@@ -68,7 +68,8 @@ func _rocks() -> Array:
 ## Большие стволы: лес, мангры, поваленные и великан. У каждого первая капсула это сам ствол.
 func _woods() -> Array:
 	var out := []
-	for t: PackedFloat32Array in [Land.wood(), Land.giant_solid()]:
+	# only=giant: только великан
+	for t: PackedFloat32Array in ([Land.giant_solid().slice(0, 35)] if args.get("only") == "giant" else [Land.wood(), Land.giant_solid().slice(0, 35)]):
 		for k in range(0, t.size(), 7):
 			if t[k + 6] > 0.2: out.append([Vector3(t[k], Land.height(t[k], t[k + 2]), t[k + 2]), t[k + 6] + 0.4, "ствол"])
 	var step := maxi(1, out.size() / int(args.get("many", "60")))

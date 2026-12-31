@@ -96,7 +96,8 @@ impl Stem {
         for i in 0..self.fins {
             let (a, long, high) = self.fin(i);
             let o = around(a + 0.12);
-            out.push((o * self.foot * 0.5 + Vec3::Y * high * 0.55, o * (self.foot + long * 0.72) + Vec3::Y * 0.10, self.thick * 1.2));
+            // толще нарисованного: тонкую доску тело могло бы оседлать и застрять
+            out.push((o * self.foot * 0.4 + Vec3::Y * high * 0.60, o * (self.foot + long * 0.58) + Vec3::Y * 0.16, self.thick + 0.10));
         }
         out
     }
@@ -873,7 +874,7 @@ pub fn giant(level: usize) -> Grown {
     g
 }
 
-/// Твёрдое у великана, в мировых осях: ствол кусками и корни.
+/// Твёрдое у великана, в мировых осях: первые пять кусков это ствол, дальше корни. По корням ходят, как по земле.
 pub fn giant_solid() -> Vec<(Vec3, Vec3, f32)> {
     let o = Vec3::new(map::GIANT.x, land::height(map::GIANT), map::GIANT.y);
     let mut out = vec![];
@@ -884,12 +885,14 @@ pub fn giant_solid() -> Vec<(Vec3, Vec3, f32)> {
     }
     for i in 0..11 {
         let (a, long, high) = giant_root(i);
-        // дальний конец корня невысокий: через него перешагивают
         let at = |u: f32, y: f32| {
             let p = around(a + 0.12 * u) * (0.52 + (0.98 + long) * u);
             o + p + Vec3::Y * (giant_ground(Vec2::new(p.x, p.z)) + y)
         };
-        out.push((at(0.15, high * 0.60), at(0.48, high * 0.16 + 0.05), 0.24));
+        for w in [0.12f32, 0.34, 0.60, 0.86].windows(2) {
+            let crest = |u: f32| at(u, high * (1.0 - u).powi(2) + 0.30 * (1.0 - u) - 0.12);
+            out.push((crest(w[0]), crest(w[1]), 0.22));
+        }
     }
     out
 }
@@ -1039,10 +1042,11 @@ pub fn solid(kind: Kind, size: f32) -> Vec<(Vec3, Vec3, f32)> {
         Kind::Mangrove => {
             let mut v = MANGROVE.solid(top);
             v[0].0 = MANGROVE.mid(0.04);
-            // сквозь тонкие дуги зверь продерётся, толстые не пускают
             if size > 1.05 {
-                v.extend(stilts().filter(|s| s.2 > 0.055).map(|(a, b, r)| (stilt(a, b, 0.25), stilt(a, b, 0.88), r)));
+                // у толстых клубок корней твёрдый целиком: между отдельными дугами зверь застревал бы, как в клетке
+                v.push((Vec3::NEG_Y * 0.4, MANGROVE.mid(0.16), 0.52));
             } else {
+                // тонкие дуги не держат, только сам ствол
                 v[0].0 = Vec3::NEG_Y * 0.3;
             }
             v

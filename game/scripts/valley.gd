@@ -401,7 +401,10 @@ func _stand_giant() -> void:
 		add_child(node)
 		_giant.append(node)
 	_reach_giant()
-	_trunks(Land.giant_solid())
+	# в ствол упираются всем телом, а корни это земля: на них взбираются. Между ними, как в клине, тело застревало бы
+	var hard := Land.giant_solid()
+	_trunks(hard.slice(0, 35))
+	_trunks(hard.slice(35)).collision_layer = 1
 
 
 func _reach_giant() -> void:
@@ -446,7 +449,8 @@ func paint(s: Dictionary) -> void:
 	for m in green: m.set_shader_parameter("night", s.night)
 	var up: Color = s.middle.lerp(s.haze, 0.35)
 	_dusk.ambient_color = up.lerp(Color(0.42, 0.55, 0.30) * up.get_luminance() * 1.7, 0.55)
-	_dusk.ambient_color_energy = s.ambient * 0.42
+	# ночью под деревьями всё равно видно, куда идёшь
+	_dusk.ambient_color_energy = s.ambient * lerpf(0.42, 0.95, s.night)
 	(_mist.material as FogMaterial).density = lerpf(0.030, 0.010, s.night)
 
 
