@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx;
 #include "hide.gdshaderinc"
 #include "touch.gdshaderinc"
+#include "wild.gdshaderinc"
 
 varying vec4 rest;
 varying vec4 more;
@@ -23,6 +24,7 @@ void vertex() {
 }
 
 void fragment() {
+	if (gone(FRAGCOORD.xy, TIME)) discard;
 	vec3 p = rest.xyz;
 	if (only >= 0.0 && (owner < 0.5 || whole) && distance(p, crop.xyz) > crop.w) discard;
 	if (only >= 0.0 && dot(p, trim.xyz) < trim.w) discard;
@@ -126,7 +128,7 @@ void fragment() {
 		c = c * mix(0.52, 1.0, bare);
 		rough = mix(0.95, rough, bare);
 	}
-	ALBEDO = max(c, vec3(0.004));
+	ALBEDO = max(c * dye.rgb, vec3(0.004));
 	vec3 bent = normalize(n - (slope - dot(slope, n) * n));
 	NORMAL = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(bent, 0.0)).xyz);
 	ROUGHNESS = clamp(rough + 0.16 * (fold.w - 0.5), 0.12, 1.0);

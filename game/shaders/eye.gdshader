@@ -4,6 +4,7 @@ render_mode specular_schlick_ggx;
 uniform vec3 back : source_color = vec3(0.3, 0.4, 0.5);
 uniform float blink = 0.0;
 uniform vec2 mood = vec2(0.0); // злость и страх
+instance uniform vec4 lids = vec4(0.0); // то же у дикого зверя: веко, злость, страх, краска у них на вид одна
 varying flat vec4 own; // цвет радужки и зрачок: 0 круг, 1 щель, 2 полоса, плюс 4 или 8: с какой стороны переносица
 varying vec3 dir;
 varying vec3 eye;
@@ -22,14 +23,16 @@ void vertex() {
 }
 
 void fragment() {
+	vec2 mood_ = mood + lids.yz;
+	float blink_ = blink + lids.x;
 	vec3 d = normalize(dir);
 	vec3 iris = pow(own.rgb, vec3(2.2));
 	int pupil = int(own.a + 0.5) % 4;
 	int side = int(own.a + 0.5) / 4;
 	float inner = side == 0 ? 0.0 : side == 1 ? -d.x : d.x; // в плюс к переносице
 	// злой щурится, и веко косо садится к переносице, у испуганного глаз приоткрыт больше и опущен наружу
-	float squint = max(mood.x, 0.55 * mood.y);
-	float upper = mix(0.95, 0.30, squint) - inner * (0.42 * mood.x - 0.30 * mood.y * (1.0 - mood.x));
+	float squint = max(mood_.x, 0.55 * mood_.y);
+	float upper = mix(0.95, 0.30, squint) - inner * (0.42 * mood_.x - 0.30 * mood_.y * (1.0 - mood_.x));
 	float lower = mix(1.0, 0.34, squint);
 	// радужка лежит глубже роговицы: взгляд преломляется и доходит до неё со сдвигом
 	vec3 v = -normalize(eye);
@@ -43,7 +46,7 @@ void fragment() {
 	vec3 col = iris * (0.45 + 0.95 * fib);
 	col = mix(col, iris * vec3(1.35, 1.15, 0.7) + 0.05, smoothstep(0.48, 0.24, rad) * 0.7);
 	col *= 1.0 - 0.80 * smoothstep(R * 0.72, R, rad);
-	float wide = 1.0 - 0.30 * mood.x + 0.35 * mood.y; // со злости зрачок сужен, со страху во весь глаз
+	float wide = 1.0 - 0.30 * mood_.x + 0.35 * mood_.y; // со злости зрачок сужен, со страху во весь глаз
 	float hole = pupil == 0 ? length(q) / 0.43 : pupil == 1 ? length(q / vec2(0.105, 0.56)) : length(q / vec2(0.50, 0.17));
 	hole /= wide;
 	col = mix(vec3(0.004), col, smoothstep(0.92, 1.06, hole));
@@ -52,8 +55,8 @@ void fragment() {
 	// веко бросает тень на верх глаза
 	col *= mix(1.0, 0.35, smoothstep(0.10, 0.62, d.y));
 	// моргает: веко съезжает по шару
-	float lid = smoothstep(0.03, -0.03, mix(upper, -0.75, blink) - d.y) + smoothstep(0.03, -0.03, d.y + mix(lower, 0.72, blink));
-	lid = clamp(lid, 0.0, 1.0) * step(0.001, max(blink, squint));
+	float lid = smoothstep(0.03, -0.03, mix(upper, -0.75, blink_) - d.y) + smoothstep(0.03, -0.03, d.y + mix(lower, 0.72, blink_));
+	lid = clamp(lid, 0.0, 1.0) * step(0.001, max(blink_, squint));
 	// под прищуренным веком тень
 	col *= 1.0 - 0.6 * smoothstep(0.16, 0.0, upper - d.y) * squint;
 	col = mix(col, back * 0.55, lid);

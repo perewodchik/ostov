@@ -8,11 +8,20 @@ use creature::plan::Cover;
 use creature::rig::{Bind, LIMB, LOOSE, OWN, Rest};
 use creature::{Genome, Mesh, mesh::{Cache, Cling, Stop, cell_for}};
 use rayon::prelude::*;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 /// Пучков шерсти на зверя и в одном куске: куски берут пучки вразброс, поэтому любой их набор лежит ровно.
 const TUFTS: usize = 150_000;
 const LOT: usize = MOST / POINTS;
+/// У диких зверей пучков меньше, зато они шире: зверей много, а под мехом у них не голая кожа, а нарисованная шерсть.
+const WILD_TUFTS: f32 = 40_000.0;
+const WILD_LOT: usize = 5_000;
+const WILD_WIDE: f32 = 1.7;
+/// Во сколько раз крупнее клетка у средней и у дальней сетки дикого зверя.
+const COARSE: [f32; 2] = [3.4, 7.0];
+/// И насколько грубее, чем у игрока, их подробная сетка: зверей рядом бывает дюжина.
+const WILD_CELL: f32 = 1.4;
 /// Треугольников в горсти, которую мышь проверяет целиком.
 const HANDFUL: usize = 96;
 
@@ -68,6 +77,56 @@ pub struct Layer {
     pub ready: Mutex<Vec<(Kind, Surface)>>,
     /// Сколько кусков было вначале.
     pub lots: usize,
+    /// Дикому зверю: средняя (1) и дальняя (2) сетка на тех же костях.
+    pub coarse: Mutex<Vec<(u8, Kind, Surface)>>,
+    /// Кости, за которые держится хоть одна точка.
+    pub used: Vec<u8>,
+}
+
+/// Прореживает сетку: точки одной клетки, которые смотрят в одну сторону, сходятся в одну из них.
+/// Точки остаются прежние, поэтому кости и краска вдали те же, что вблизи, а тонкая нога не слипается в плоскость.
+fn thin_skin(m: &Mesh, index: &[u32], cell: f32) -> Vec<u32> {
+    let key: Vec<[i32; 5]> = m.pos.iter().zip(&m.normal).zip(&m.skin).map(|((p, n), k)| {
+        // морде и лапам клетка мельче: по ним зверя и узнают
+        let (kind, c) = if k.part > 0.5 { (0, cell * 0.55) } else if k.part < -0.5 { (1, cell * 0.75) } else { (2, cell) };
+        let a = n.abs();
+        let side = if a.x > a.y.max(a.z) { 0 } else if a.y > a.z { 1 } else { 2 };
+        let q = (*p / c).floor();
+        [q.x as i32, q.y as i32, q.z as i32, kind, side * 2 + i32::from(n[side as usize] > 0.0)]
+    }).collect();
+    thin_out(&m.pos, &key, index)
+}
+
+/// То же для рогов, когтей и перьев. Каждый сходится только сам с собой, а перо остаётся пером: у него в счёт и место на нём.
+fn thin_hard(m: &Net, uv: &[[f32; 2]], own: impl Fn(usize) -> i32, index: &[u32], cell: f32, steps: f32) -> Vec<u32> {
+    let key: Vec<[i32; 5]> = (0..m.pos.len()).map(|i| {
+        let q = (m.pos[i] / cell).floor();
+        let (t, y) = ((uv[i][0] * steps).round() as i32, (uv[i][1] * (steps * 0.5).max(2.0)).round() as i32);
+        [q.x as i32, q.y as i32, q.z as i32, t * 64 + y, own(i)]
+    }).collect();
+    thin_out(&m.pos, &key, index)
+}
+
+fn thin_out(pos: &[Vec3], key: &[[i32; 5]], index: &[u32]) -> Vec<u32> {
+    let mut mid: HashMap<[i32; 5], (Vec3, f32, u32, f32)> = HashMap::new();
+    let mut live = vec![false; pos.len()];
+    index.iter().for_each(|i| live[*i as usize] = true);
+    for i in (0..key.len()).filter(|i| live[*i]) {
+        let e = mid.entry(key[i]).or_insert((Vec3::ZERO, 0.0, 0, f32::MAX));
+        (e.0, e.1) = (e.0 + pos[i], e.1 + 1.0);
+    }
+    for i in (0..key.len()).filter(|i| live[*i]) {
+        let e = mid.get_mut(&key[i]).unwrap();
+        let far = pos[i].distance_squared(e.0 / e.1);
+        if far < e.3 {
+            (e.2, e.3) = (i as u32, far);
+        }
+    }
+    let mut seen = HashSet::new();
+    index.chunks(3).map(|t| [0, 1, 2].map(|k| mid[&key[t[k] as usize]].2)).filter(|t| {
+        let first = (0..3).min_by_key(|k| t[*k]).unwrap();
+        t[0] != t[1] && t[1] != t[2] && t[0] != t[2] && seen.insert([t[first], t[(first + 1) % 3], t[(first + 2) % 3]])
+    }).flatten().collect()
 }
 
 fn whose(c: &Creature, o: Owner) -> Whose {
@@ -278,7 +337,19 @@ impl Layer {
         let furry = g.hide.cover == Cover::Fur;
         let count = if draft { TUFTS / 3 } else { TUFTS };
         let (fur, per) = if furry { (grow(&m, g.hide.grain, count), thick(&m, TUFTS)) } else { (vec![], 0.0) };
-        (!stop()).then(|| Layer::pack(g, c, m, fur, per, draft, None, Cling::Sewn))
+        (!stop()).then(|| Layer::pack(g, c, m, fur, per, draft, None, Cling::Sewn, false))
+    }
+
+    /// Дикий зверь: точная кожа, редкий широкий мех и две сетки попроще для тех, кто дальше.
+    pub fn wild(g: &Genome) -> Layer {
+        let cell = cell_for(g.length(), false) * WILD_CELL;
+        let c = Creature::new(g, cell);
+        let m = Mesh::rebuild(&c, cell, true, &mut Cache::default(), creature::mesh::NEVER);
+        let count = WILD_TUFTS * (g.length() / 1.6).clamp(0.4, 1.0);
+        let mut fur = if g.hide.cover == Cover::Fur { grow(&m, g.hide.grain, count as usize) } else { vec![] };
+        fur.iter_mut().for_each(|t| t.wide *= WILD_WIDE);
+        let per = if fur.is_empty() { 0.0 } else { thick(&m, TUFTS) };
+        Layer::pack(g, c, m, fur, per, false, None, Cling::Sewn, true)
     }
 
     /// Только части с этими бирками.
@@ -289,14 +360,14 @@ impl Layer {
         let furry = g.hide.cover == Cover::Fur && per > 0.0 && !m.pos.is_empty();
         let fur = if furry { grow_like(&m, g.hide.grain, per) } else { vec![] };
         (!stop()).then(|| {
-            let mut l = Layer::pack(g, c, m, fur, per, false, Some(tags), cling);
+            let mut l = Layer::pack(g, c, m, fur, per, false, Some(tags), cling, false);
             l.tags.retain(|t| tags.contains(t));
             l
         })
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn pack(g: &Genome, mut c: Creature, mut m: Mesh, fur: Vec<Tuft>, per: f32, draft: bool, only: Option<&[u16]>, cling: Cling) -> Layer {
+    fn pack(g: &Genome, mut c: Creature, mut m: Mesh, fur: Vec<Tuft>, per: f32, draft: bool, only: Option<&[u16]>, cling: Cling, wild: bool) -> Layer {
         let parts = only.is_some();
         // рамки всегда с одной и той же грубой формы: у одинаковых тел они совпадут точно
         let plain = Creature::new(g, SHAPE);
@@ -326,28 +397,48 @@ impl Layer {
         let who: Vec<Whose> = m.skin.iter().map(|k| whose(&c, k.owner)).collect();
         let skin = Net::new(m.pos.clone(), m.normal.clone(), m.skin.iter().map(|k| k.bind).collect(), who, &m.index);
         let coat = Coat { m: &m, whose: &skin.whose };
-        ready.extend(cut(SKIN, &skin.index, m.pos.len(), lo, hi, &|p, i| {
+        let put = |p: &mut Packer, i: usize| {
             let (at, n) = (m.pos[i], m.normal[i]);
             p.point(at, n, &skin.bind[i]);
             p.color(coat.paint(i));
             p.float(&[at.x, at.y, at.z, m.skin[i].part]);
-            p.half(&[n.x, n.y, n.z, coat.whose[i].tag as f32]);
+            // бирка нужна только в мастерской, а дикому зверю на её месте длина меха
+            p.half(&[n.x, n.y, n.z, if wild { m.skin[i].fur * g.hide.grain } else { coat.whose[i].tag as f32 }]);
             p.half(&coat.more(i));
-        }).into_iter().map(|s| (Kind::Skin, s)));
+        };
+        ready.extend(cut(SKIN, &skin.index, m.pos.len(), lo, hi, &put).into_iter().map(|s| (Kind::Skin, s)));
+        let mut coarse = vec![];
+        if wild {
+            let cell = cell_for(g.length(), false);
+            for (k, big) in COARSE.iter().enumerate() {
+                let index = thin_skin(&m, &skin.index, cell * big);
+                coarse.extend(cut(SKIN, &index, m.pos.len(), lo, hi, &put).into_iter().map(|s| (k as u8 + 1, Kind::Skin, s)));
+            }
+        }
 
         let who: Vec<Whose> = hard_owner.drain(..).map(|o| whose(&c, o)).collect();
         let index = std::mem::take(&mut hard.index);
         let hard_net = Net::new(std::mem::take(&mut hard.pos), std::mem::take(&mut hard.normal), std::mem::take(&mut hard_bind), who, &index);
-        ready.extend(cut(HARD, &hard_net.index, hard_net.pos.len(), lo, hi, &|p, i| {
+        let put = |p: &mut Packer, i: usize| {
             p.point(hard_net.pos[i], hard_net.normal[i], &hard_net.bind[i]);
             p.color([hard.kind[i] * 0.25, hard.seed[i], 0.0, 1.0]);
             p.float(&hard.uv[i]);
             p.float(&[hard_net.whose[i].tag as f32, 0.0]);
-        }).into_iter().map(|s| (Kind::Hard, s)));
+        };
+        ready.extend(cut(HARD, &hard_net.index, hard_net.pos.len(), lo, hi, &put).into_iter().map(|s| (Kind::Hard, s)));
+        if wild {
+            let own = |i: usize| hard.seed[i].to_bits() as i32 ^ (hard.kind[i] * 64.0) as i32 ^ (i32::from(hard_net.whose[i].tag) << 8) ^ i32::from(hard_net.whose[i].flip) << 7;
+            for (k, cell, steps) in [(1, 0.012, 6.0), (2, 0.030, 5.0)] {
+                let index = thin_hard(&hard_net, &hard.uv, own, &hard_net.index, cell, steps);
+                coarse.extend(cut(HARD, &index, hard_net.pos.len(), lo, hi, &put).into_iter().map(|s| (k, Kind::Hard, s)));
+            }
+            coarse.reverse();
+        }
 
-        let lots = fur.len().div_ceil(LOT);
+        let lot = if wild { WILD_LOT } else { LOT };
+        let lots = fur.len().div_ceil(lot);
         ready.extend((0..lots).into_par_iter().map(|l| {
-            let mut p = Packer::new(FUR, LOT * POINTS, lo, hi);
+            let mut p = Packer::new(FUR, lot * POINTS, lo, hi);
             for (k, t) in fur.iter().skip(l).step_by(lots).enumerate() {
                 let i = t.at as usize;
                 let (paint, more, bind) = (coat.paint(i), coat.more(i), &skin.bind[i]);
@@ -365,7 +456,10 @@ impl Layer {
             (Kind::Fur, p.done())
         }).collect::<Vec<_>>());
         ready.reverse();
-        Layer { genome: g.clone(), frames: plain.frames(), rest, skin, hard: hard_net, draft, tags, cling, per, lo, hi, lots: ready.len(), ready: Mutex::new(ready) }
+        let mut used: Vec<u8> = [&skin, &hard_net].iter().flat_map(|n| &n.lots).flat_map(|l| l.bones.iter().copied()).collect();
+        used.sort_unstable();
+        used.dedup();
+        Layer { genome: g.clone(), frames: plain.frames(), rest, skin, hard: hard_net, draft, tags, cling, per, lo, hi, lots: ready.len(), ready: Mutex::new(ready), coarse: Mutex::new(coarse), used }
     }
 }
 

@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode cull_disabled, specular_schlick_ggx;
 #include "hide.gdshaderinc"
 #include "touch.gdshaderinc"
+#include "wild.gdshaderinc"
 uniform float wind = 1.0;
 varying vec3 tint;
 varying vec3 lit;
@@ -18,6 +19,7 @@ void vertex() {
 	tint = c * root * mix(0.6, 1.0, COLOR.r) * (1.0 + 0.22 * t * t);
 	lit = warm(CUSTOM1.x, clamp(dot(NORMAL, normalize((inverse(MODEL_MATRIX) * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz - VERTEX)), 0.0, 1.0), VERTEX) * (0.4 + 0.6 * t);
 	if (only >= 0.0 && CUSTOM1.x < 0.5 && distance(CUSTOM0.xyz, crop.xyz) > crop.w) VERTEX = vec3(0.0); // чужой пучок: стянут в точку и не виден
+	if (seed > dye.w) VERTEX = vec3(0.0); // пучки появляются по одному, пока дикий зверь подходит
 	VERTEX = plop(VERTEX, NORMAL);
 	vec3 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	// мокрый мех темнеет и слипается
@@ -27,7 +29,7 @@ void vertex() {
 }
 
 void fragment() {
-	ALBEDO = tint;
+	ALBEDO = tint * dye.rgb;
 	NORMAL = FRONT_FACING ? NORMAL : NORMAL;
 	ROUGHNESS = 0.62;
 	SPECULAR = 0.28;

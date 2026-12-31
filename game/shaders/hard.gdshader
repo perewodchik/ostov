@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode cull_disabled, specular_schlick_ggx;
 #include "noise.gdshaderinc"
 #include "touch.gdshaderinc"
+#include "wild.gdshaderinc"
 uniform vec3 accent : source_color = vec3(0.9, 0.4, 0.1);
 uniform vec3 mark : source_color = vec3(0.05, 0.05, 0.1);
 uniform vec3 belly : source_color = vec3(0.9, 0.85, 0.8);
@@ -21,11 +22,12 @@ void vertex() {
 }
 
 void fragment() {
+	if (gone(FRAGCOORD.xy, TIME)) discard;
 	float plume = COLOR.r * 4.0;
 	bool leaf = plume > 3.1 && plume < 3.5;
 	if (only >= 0.0 && ((UV.x < root && !leaf) || dot(at, trim.xyz) < trim.w)) discard;
 	float t = UV.x, kind = COLOR.r * 4.0;
-	if (kind > 1.2 && kind < 1.3 && t > bare * 1.6 - 0.15) discard;
+	if (kind > 1.2 && kind < 1.3 && t > max(bare, mien.x) * 1.6 - 0.15) discard;
 	float n1 = vnoise(vec3(UV.y * 22.0, t * 5.0, seed * 40.0));
 	// волокна вдоль: рог и шип растут, как ноготь, и нигде не гладкие, как пластик
 	float fib = vnoise(vec3(UV.y * 90.0, t * 7.0, seed * 40.0));
@@ -113,7 +115,7 @@ void fragment() {
 		BACKLIGHT = accent * 0.22 * smoothstep(0.2, 0.9, t);
 	}
 	if (kind < 0.5) { c *= 0.86 + 0.28 * fib; rough += 0.14 * (fib - 0.4); }
-	ALBEDO = c;
+	ALBEDO = c * dye.rgb;
 	ROUGHNESS = rough;
 	SPECULAR = leaf ? 0.18 : 0.5;
 	EMISSION = warm(owner, clamp(dot(NORMAL, VIEW), 0.0, 1.0), at);
