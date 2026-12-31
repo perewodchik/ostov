@@ -62,7 +62,9 @@ func _rocks() -> Array:
 	for s: Array in Land.stones():
 		if s[1].x >= 0.7:
 			out.append([s[0], s[1].x * 0.6, "камень"])
-	return out
+	# камней в долине сотни: берём каждый такой-то, чтобы проверка кончалась
+	var step := maxi(1, out.size() / int(args.get("many", "60")))
+	return range(0, out.size(), step).map(func(i: int) -> Array: return out[i])
 
 
 ## Большие стволы: лес, мангры, поваленные и великан. У каждого первая капсула это сам ствол.

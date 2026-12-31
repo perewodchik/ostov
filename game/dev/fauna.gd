@@ -167,7 +167,12 @@ func give() -> void:
 
 
 func fight(ok := func(o: Beast) -> bool: return kind_of(o) == 2) -> void:
-	var b := nearest(func(o: Beast) -> bool: return ok.call(o) and not cub(o) and life.act_of(o) != Life.DOWN)
+	var fit_ := func(o: Beast) -> bool: return ok.call(o) and not cub(o) and life.act_of(o) != Life.DOWN
+	var b := nearest(fit_)
+	if b == null: # долина большая, таких рядом может не быть: годится любой взрослый
+		b = nearest(func(o: Beast) -> bool: return kind_of(o) in [0, 6, 1] and not cub(o) and life.act_of(o) != Life.DOWN)
+	expect(b != null, "есть с кем подраться")
+	if b == null: return
 	var got := [0]
 	main.strikes.landed.connect(func(v: CreatureView, _a: Vector3, _w: Vector3, _p: float, what: int) -> void: if v == main.mine and what == 0: got[0] += 1)
 	var id := life.id_of(b)

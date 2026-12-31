@@ -63,7 +63,55 @@ func _dash() -> void:
 	get_tree().quit()
 
 
+## Ролик: зверь бежит по местам долины, камера за ним, как в игре.
+#   FPS=24 SIZE=960x540 tools/robot.sh world=film out=папка [scene=0,1,2,3] [who=1] [secs=4]
+const SCENES := [ # откуда, куда, который час
+	[Vector2(-3, 33), Vector2(8, 47), 10.0],
+	[Vector2(118, -99.5), Vector2(92, -97), 11.0],
+	[Vector2(58, 5), Vector2(100, 7), 16.5],
+	[Vector2(1, 18), Vector2(-7, -14), 18.7],
+]
+
+func _film() -> void:
+	DirAccess.make_dir_recursive_absolute(args.out)
+	main.hud.visible = false
+	main.mine.body.preset(int(args.get("who", "1")))
+	while not main.mine.body.settled(): await get_tree().process_frame
+	main.shore.grade(int(args.get("grade", "2")))
+	main.go(true)
+	var w: Walk = main.walk
+	for which: String in args.get("scene", "0,1,2,3").split(","):
+		var s: Array = SCENES[int(which)]
+		var from: Vector2 = s[0]
+		var to: Vector2 = s[1]
+		main.weather.set_now(s[2], 0)
+		var at := Vector3(from.x, Land.height(from.x, from.y), from.y)
+		var turn := atan2(to.x - from.x, to.y - from.y)
+		main.shore.arrive(at)
+		w.start(at, turn)
+		main.camera.start_chase(main.mine.body.frame(), turn, -main.mine.box().position.z)
+		main.camera.yaw = turn + PI + 0.35
+		main.camera.snap()
+		for i in 40:
+			w.puppet = Vector4.ZERO
+			await get_tree().process_frame
+		var shots := int(float(args.get("secs", "4")) * 24.0)
+		for i in shots:
+			var go := to - Vector2(w.position.x, w.position.z)
+			var aim := atan2(go.x, go.y)
+			main.camera.yaw = lerp_angle(main.camera.yaw, aim + PI + 0.35 * cos(i * 0.02), 0.08)
+			var off := angle_difference(main.camera.yaw + PI, aim)
+			w.puppet = Vector4(-sin(off), cos(off), float(i > shots / 2), 0.0) if go.length() > 1.5 else Vector4.ZERO
+			await get_tree().process_frame
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_jpg("%s/%s_%04d.jpg" % [args.out, which, i], 0.93)
+	get_tree().quit()
+
+
 func _ready() -> void:
+	if args.world == "film":
+		_film()
+		return
 	if args.world == "dash":
 		_dash()
 		return
