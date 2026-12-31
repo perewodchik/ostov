@@ -39,7 +39,9 @@ func _ready() -> void:
 	w = main.walk
 	life = main.life
 	main.mine.body.preset(int(args.get("who", "p1").substr(1)))
+	life.set_process(false) # сперва достроится мой зверь, потом всё стадо
 	await bot.settle(main.mine)
+	life.set_process(true)
 	if args.fauna == "check":
 		Engine.max_fps = 60
 		await _check()
@@ -254,34 +256,39 @@ func _pair() -> void:
 	var me := "хозяин" if hosts else "гость"
 	if hosts: net.host()
 	else: net.join(args.fauna)
+	print(">> ", me, " ждёт второго, порт ", net.port)
 	while net.players() < 2 or main.views.size() < 2: await get_tree().process_frame
+	print(">> ", me, ": оба здесь")
 	for v: CreatureView in main.views.values(): await bot.settle(v)
 	main.go(true)
 	w.puppet = Vector4.ZERO
 	await until(func() -> bool: return main.far.size() > 0 and not main.far.values()[0].home, 10.0)
 	expect(await until(func() -> bool: return life.beasts.size() > 12, 6.0), me + ": видит зверей: %d" % life.beasts.size())
-	await wait(2.0)
-	var t := 0.0
-	while t < 6.0:
-		note()
-		await get_tree().process_frame
-		t += get_process_delta_time()
+	await wait(1.0)
 	var file := "/tmp/fauna_host.bin"
+	var t := 0.0
 	if hosts:
+		# гость тем временем смотрит, ест, угощает и дерётся
+		while t < 90.0 and (life.tally.get("struck", 0) == 0 or life.tally.get("ate", 0) == 0):
+			note()
+			await get_tree().process_frame
+			t += get_process_delta_time()
+		expect(t < 90.0, "хозяин: видит, как гость ел и бил: %s" % str(life.tally))
 		var f := FileAccess.open(file + "_", FileAccess.WRITE)
 		f.store_var(log_)
 		f.close()
 		DirAccess.rename_absolute(file + "_", file)
-		# гость тем временем ест, угощает и дерётся
-		expect(await until(func() -> bool: return life.tally.get("struck", 0) > 0 and life.tally.get("ate", 0) > 0, 60.0), "хозяин: видит, как гость ел и бил: %s" % str(life.tally))
 		await until(func() -> bool: return net.players() < 2, 20.0)
 		return
-	await wait(1.5)
-	await _compare(file)
+	while t < 6.0:
+		note()
+		await get_tree().process_frame
+		t += get_process_delta_time()
 	expect(await until(func() -> bool: return life.tally.get("cry", 0) + life.tally.get("swing", 0) + life.tally.get("sign", 0) > 0, 8.0), "гость: случаи доходят: %s" % str(life.tally))
 	await eat()
 	await give()
 	await fight()
+	await _compare(file)
 	print(">> случаев у гостя: ", life.tally)
 	net.leave("")
 	expect(await until(func() -> bool: return life.beasts.size() > 5, 4.0), "гость: ушёл из игры, и ожил свой берег: %d" % life.beasts.size())
@@ -289,7 +296,10 @@ func _pair() -> void:
 
 ## Одно и то же ли видели оба в один и тот же миг хозяйских часов.
 func _compare(file: String) -> void:
-	expect(await until(func() -> bool: return FileAccess.file_exists(file), 10.0), "гость: хозяин записал своё")
+	if not await until(func() -> bool: return FileAccess.file_exists(file), 10.0):
+		expect(false, "гость: записи хозяина нет")
+		return
+	expect(true, "гость: хозяин записал своё")
 	var his: Dictionary = FileAccess.open(file, FileAccess.READ).get_var()
 	DirAccess.remove_absolute(file)
 	var times := his.keys()
