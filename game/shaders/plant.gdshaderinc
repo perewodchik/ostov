@@ -8,17 +8,7 @@ uniform vec3 bloom : source_color = vec3(0.86, 0.34, 0.52);
 uniform vec3 bark : source_color = vec3(0.20, 0.15, 0.12);
 uniform float sway = 0.06;
 uniform float stiff = 0.0;
-// удары рядом: место xz, сколько прошло и сила; без них считать нечего
-uniform int knocks = 0;
-uniform vec4 knock[4];
-// звери рядом: середина и докуда достают. У каждого восемь стоп и десять кусков туловища: место и радиус
-uniform int beasts = 0;
-uniform vec4 beast[4];
-uniform vec4 pad[32];
-uniform vec4 trunk[40];
-// от камеры к зверю: листья пальм на этой дороге тают (palm.gdshader). w у камеры: включено ли
-uniform vec4 eye = vec4(0.0);
-uniform vec3 prey = vec3(0.0);
+#include "stir.gdshaderinc"
 // докуда видно (0: отовсюду); у трав вдали меньше стеблей, но каждый крупнее, как в Valley.crowd
 uniform float reach = 0.0;
 uniform float thin = 0.0;
@@ -28,37 +18,6 @@ varying float leaf;
 varying float across; // поперёк листа: 0 и 1 края, середина это жилка
 varying vec3 at;
 varying vec3 lean;
-
-// Трава под лапой примята, а под животом пригнута: иначе стебли протыкали бы зверя насквозь.
-vec3 yield_to(vec3 p, float ground) {
-	for (int b = 0; b < beasts; b++) {
-		if (distance(p.xz, beast[b].xz) > beast[b].w) continue;
-		for (int i = b * 10; i < b * 10 + 10; i++) {
-			vec4 s = trunk[i];
-			vec2 off = p.xz - s.xz;
-			float q = length(off) / max(s.w, 0.001);
-			if (q >= 1.0) continue;
-			// снизу туловище круглое: у края под ним выше, чем посередине
-			float roof = max(s.y + s.w * (1.0 - sqrt(1.0 - q * q)) * 0.8, ground + 0.03);
-			float over = p.y - roof;
-			if (over <= 0.0) continue;
-			p.y = roof - min(over, 0.4) * 0.06;
-			p.xz += off / max(length(off), 0.01) * min(over, 0.5) * 0.35;
-		}
-		for (int i = b * 8; i < b * 8 + 8; i++) {
-			vec4 f = pad[i];
-			vec2 off = p.xz - f.xz;
-			float q = length(off) / max(f.w, 0.001);
-			if (q >= 1.0) continue;
-			// лапа в воздухе траву отпускает
-			float much = (1.0 - smoothstep(0.62, 1.0, q)) * smoothstep(0.16, 0.02, f.y - ground);
-			float high = max(p.y - ground, 0.0);
-			p.y -= high * 0.94 * much;
-			p.xz += off / max(length(off), 0.01) * min(high, f.w) * 0.6 * much;
-		}
-	}
-	return p;
-}
 
 void vertex() {
 	vec3 root = MODEL_MATRIX[3].xyz;
@@ -89,6 +48,10 @@ void vertex() {
 		float much = knock[i].w * exp(-t0 * 4.5 * slow) * sin(t0 * 26.0 * slow + 0.5) * smoothstep(1.5, 0.2, length(off));
 		vec3 go = vec3(off.x, 0.0, off.y) / max(length(off), 0.05);
 		VERTEX += (back * go) * much * mix(0.30 * min(h, 1.0), 0.030 * h * h * 0.5, stiff);
+	}
+	if (wakes > 0) {
+		vec2 go = wash(root.xz);
+		VERTEX += (back * vec3(go.x, -0.25 * length(go), go.y)) * mix(0.55 * min(h, 1.0), 0.012 * h * h, stiff);
 	}
 	if (beasts > 0) {
 		vec3 now = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -121,16 +84,7 @@ void vertex() {
 
 void fragment() {
 #ifdef PALM
-	if (eye.w > 0.0 && leaf > 0.5) {
-		vec3 way = prey - eye.xyz, to = place - eye.xyz;
-		float far = max(length(way), 0.01), along = dot(to, way / far);
-		// просвет вдоль всей дороги, а у самой камеры листа нет ни с какой стороны
-		float off = length(to - way / far * clamp(along, 0.0, far * 0.85));
-		float keep = min(smoothstep(0.45, 1.0, off), smoothstep(0.9, 2.2, length(to)));
-		// растворяется зерном, а не исчезает разом
-		float grain = fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715))));
-		if (keep < 0.999 && grain >= keep) discard;
-	}
+	if (leaf > 0.5 && melts(place, FRAGCOORD.xy, 1.0)) discard;
 #endif
 	// жилка и две половинки листа: лента без них выглядит вырезанной из бумаги
 	float rib = mix(0.70, 1.08, smoothstep(0.0, 0.45, abs(across - 0.5) * 2.0)) * mix(0.90, 1.06, step(0.5, across));

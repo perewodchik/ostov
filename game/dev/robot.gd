@@ -27,13 +27,19 @@ func _ready() -> void:
 	tray = main.hud.tray
 	b = main.mine.body
 	# эти проверки снимают на берегу, а не в студии редактора
-	if ["effects", "bumps", "flight", "exit", "mood", "poses", "fists", "looks", "shots", "prey", "fauna", "seams", "chase", "pan", "cost", "world", "round", "ears", "group", "crowd"].any(func(k: String) -> bool: return k in args):
+	if ["effects", "bumps", "flight", "exit", "mood", "poses", "fists", "looks", "shots", "prey", "fauna", "seams", "chase", "pan", "cost", "world", "round", "ears", "group", "crowd", "flora", "critters"].any(func(k: String) -> bool: return k in args):
 		main._studio(false)
 	if "count" in args:
 		# подбор качества: дорого, дёшево, не туда-сюда
 		for t: Array in [[2, 20.0, 0, 1], [1, 20.0, 4, 0], [0, 40.0, 6, 0], [1, 3.0, 4, 1], [0, 3.0, 4, 1], [1, 3.0, 0, 2], [2, 9.0, 0, 2]]:
 			print("верно   " if Meter.judge(t[0], t[1], t[2]) == t[3] else "НЕВЕРНО ", "качество ", t)
-	if "shots" in args:
+	var own := ["flora", "critters"].filter(func(k: String) -> bool: return k in args)
+	if own:
+		var n: Node = load("res://dev/%s.gd" % own[0]).new()
+		n.main = main
+		n.args = args
+		add_child(n)
+	elif "shots" in args:
 		_shots()
 	elif "make" in args:
 		get_tree().root.size = Vector2i(1600, 900)

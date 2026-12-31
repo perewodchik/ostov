@@ -1,5 +1,5 @@
 //! Земля у лагуны: высота, где растёт трава и где что стоит.
-use crate::{fbm, hash, landmarks, map, noise};
+use crate::{fbm, flora, hash, landmarks, map, noise};
 use glam::{Vec2, Vec3};
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -197,7 +197,7 @@ impl Track {
 }
 
 /// Метров до ближайшей тропы.
-fn trail(p: Vec2) -> f32 {
+pub(crate) fn trail(p: Vec2) -> f32 {
     tracks().iter().map(|t| t.near(p).0).fold(f32::MAX, f32::min)
 }
 
@@ -445,7 +445,7 @@ pub const PATCHES: i32 = 10;
 pub const STRIDES: [usize; 4] = [1, 2, 4, 10];
 
 /// Насколько близко камень: 1 у самой подошвы. Там земля темнее.
-fn shade(p: Vec2) -> f32 {
+pub(crate) fn shade(p: Vec2) -> f32 {
     static G: OnceLock<HashMap<(i32, i32), Vec<(Vec2, f32, f32)>>> = OnceLock::new();
     let grid = G.get_or_init(|| {
         let mut g: HashMap<(i32, i32), Vec<_>> = HashMap::new();
@@ -582,11 +582,40 @@ pub enum Kind {
     TreeFern,
     /// Высокая сухая трава луга.
     Tall,
+    /// Деревья леса: с досками корней, стройное, корявое на три ствола.
+    Kapok,
+    Slim,
+    Gnarl,
+    /// Поваленный ствол.
+    Log,
+    Mangrove,
+    /// Колышки мангровых корней в иле.
+    Pencil,
+    /// Подлесок с крупными листьями.
+    Shrub,
+    /// Грибы кучкой и большой гриб.
+    Caps,
+    Parasol,
+    /// Сочные столбики в оврагах.
+    Succulent,
+    /// Жёсткие подушки и сухие кустики наверху.
+    Cushion,
+    Twigs,
+    /// Плодовый куст.
+    Berry,
 }
 
-pub const KINDS: [Kind; 7] = [Kind::Meadow, Kind::Sedge, Kind::Flower, Kind::Fern, Kind::Tree, Kind::TreeFern, Kind::Tall];
+pub const KINDS: [Kind; 20] = [
+    Kind::Meadow, Kind::Sedge, Kind::Flower, Kind::Fern, Kind::Tree, Kind::TreeFern, Kind::Tall, Kind::Kapok, Kind::Slim, Kind::Gnarl, Kind::Log, Kind::Mangrove, Kind::Pencil,
+    Kind::Shrub, Kind::Caps, Kind::Parasol, Kind::Succulent, Kind::Cushion, Kind::Twigs, Kind::Berry,
+];
 
 impl Kind {
+    /// Стоит по общему списку `flora::woods`, а не рассыпано по клеткам.
+    pub fn placed(self) -> bool {
+        matches!(self, Kind::Kapok | Kind::Slim | Kind::Gnarl | Kind::Log | Kind::Mangrove | Kind::Berry)
+    }
+
     /// Шаг посадки, м.
     fn step(self) -> f32 {
         match self {
@@ -597,6 +626,14 @@ impl Kind {
             Kind::Tree => 4.6,
             Kind::TreeFern => 5.2,
             Kind::Tall => 0.24,
+            Kind::Pencil => 0.62,
+            Kind::Shrub => 1.45,
+            Kind::Caps => 1.3,
+            Kind::Parasol => 2.3,
+            Kind::Succulent => 2.1,
+            Kind::Cushion => 1.25,
+            Kind::Twigs => 1.9,
+            _ => 5.0,
         }
     }
 
@@ -629,11 +666,37 @@ impl Kind {
             Kind::TreeFern => {
                 let grove = 0.5 + fbm(Vec3::new(p.x * 0.07, 2.0, p.y * 0.07), 92) * 1.7;
                 let calm = (1.0 - 0.96 * c.meadow) * (1.0 - c.rock) * (1.0 - c.mud) * (1.0 - 0.95 * c.clay) * (1.0 - c.dune) * clear;
-                (smooth(8.0, 18.0, d) * smooth(10.0, 15.0, near) * (0.02 + 0.30 * smooth(0.45, 0.8, grove) + 0.28 * c.forest) * calm * below, 0.55 + 1.0 * r(5))
+                (smooth(8.0, 18.0, d) * smooth(10.0, 15.0, near) * (0.02 + 0.30 * smooth(0.45, 0.8, grove) + 0.28 * c.forest) * calm * below * room(p, c.forest), 0.55 + 1.0 * r(5))
             }
             Kind::Tall => (high_grass(p, &c) * g * (0.35 + 0.65 * smooth(0.25, 0.6, clump)), (0.70 + 0.55 * clump.clamp(0.0, 1.2)) * (0.8 + 0.4 * r(5))),
+            // колышки торчат из ила только вокруг мангров
+            Kind::Pencil => {
+                let h = height(p) - WATER;
+                (c.mud * smooth(-0.24, -0.10, h) * smooth(0.20, 0.08, h) * smooth(5.5, 2.0, flora::near(p, &[Kind::Mangrove])) * clear * 0.85, 0.75 + 0.6 * r(5))
+            }
+            Kind::Shrub => (c.forest * smooth(0.42, 0.62, clump) * 0.80 * clear * room(p, c.forest * 0.4), 0.70 + 0.75 * r(5)),
+            Kind::Caps => (c.forest * smooth(0.50, 0.72, clump) * 0.42 * clear, 0.7 + 0.7 * r(5)),
+            Kind::Parasol => (c.forest * smooth(0.52, 0.70, clump) * 0.30 * clear, 0.55 + 0.65 * r(5) * r(8)),
+            Kind::Succulent => (c.clay * smooth(0.42, 0.62, clump) * 0.62 * smooth(0.30, 0.14, steep(p)) * clear, 0.60 + 0.75 * r(5)),
+            Kind::Cushion => (dry(p, &c) * smooth(0.46, 0.66, clump) * 0.60 * clear, 0.60 + 1.0 * r(5)),
+            Kind::Twigs => ((dry(p, &c) * 0.40 + 0.22 * c.clay) * smooth(0.40, 0.62, clump) * smooth(0.30, 0.14, steep(p)) * clear, 0.70 + 0.7 * r(5)),
+            _ => (0.0, 1.0),
         }
     }
+}
+
+/// Мелким деревьям место там, где они не перекроют проход между большими: 1 свободно, 0 тесно.
+fn room(p: Vec2, wood: f32) -> f32 {
+    if wood < 0.02 && p.distance(map::GIANT) > 12.0 {
+        return 1.0;
+    }
+    let tight = flora::woods().all.iter().any(|(k, q)| Vec2::new(q.at.x, q.at.z).distance(p) < flora::girth(*k) * q.size + if wood > 0.45 { 1.9 } else { 0.4 });
+    if tight || p.distance(map::GIANT) < 11.0 { 0.0 } else { 1.0 }
+}
+
+/// Голое ветреное плоскогорье: камень, но не мокрая корка источников.
+fn dry(p: Vec2, c: &Cover) -> f32 {
+    smooth(3.0, 9.0, brow(p)) * (1.0 - c.mineral) * smooth(0.26, 0.12, steep(p))
 }
 
 /// Где на лугу трава по грудь: пятнами, а вокруг дерева и на полянах её нет.
@@ -650,6 +713,9 @@ pub fn plant_in(kind: Kind, cx: i32, cz: i32, side: f32) -> Vec<Plant> {
     let mid = Vec2::new(-1.0, -4.0);
     let low = Vec2::new(cx as f32, cz as f32) * side;
     let high = low + side;
+    if kind.placed() {
+        return flora::woods().of(kind).filter(|p| p.at.x >= low.x && p.at.z >= low.y && p.at.x < high.x && p.at.z < high.y).copied().collect();
+    }
     let from = ((low - mid) / step - loose).floor().as_ivec2();
     let to = ((high - mid) / step + loose).ceil().as_ivec2();
     let mut out = vec![];
@@ -661,7 +727,7 @@ pub fn plant_in(kind: Kind, cx: i32, cz: i32, side: f32) -> Vec<Plant> {
                 continue;
             }
             let y = height(p);
-            if kind != Kind::Sedge && y < WATER + 0.03 || y < WATER - 0.5 {
+            if !matches!(kind, Kind::Sedge | Kind::Pencil) && y < WATER + 0.03 || y < WATER - 0.5 {
                 continue;
             }
             let (chance, size) = kind.fits(p, &r);
@@ -688,7 +754,14 @@ pub fn trunks(kind: Kind, plants: &[Plant]) -> Vec<(Vec3, Vec3, f32)> {
     let t = match kind {
         Kind::Tree => crate::plants::PALM,
         Kind::TreeFern => crate::plants::FERN,
-        _ => return out,
+        _ => {
+            for p in plants {
+                let (s, c) = p.turn.sin_cos();
+                let at = |v: Vec3| p.at + Vec3::new(c * v.x + s * v.z, v.y, -s * v.x + c * v.z) * p.size;
+                out.extend(flora::solid(kind, p.size).into_iter().map(|(a, b, r)| (at(a), at(b), r * p.size)));
+            }
+            return out;
+        }
     };
     {
         for p in plants {
@@ -821,6 +894,14 @@ mod tests {
             if k != Kind::Sedge {
                 assert!(v.iter().all(|p| p.at.y > WATER), "{k:?} растёт в воде");
             }
+        }
+        // у каждого нового вида своё место
+        for (k, site) in [(Kind::Kapok, 4), (Kind::Shrub, 4), (Kind::Caps, 4), (Kind::Parasol, 4), (Kind::Mangrove, 2), (Kind::Pencil, 2), (Kind::Succulent, 9), (Kind::Cushion, 8), (Kind::Twigs, 8)] {
+            let v = plant(k);
+            let s = &map::SITES[site];
+            let near = v.iter().filter(|p| Vec2::new(p.at.x, p.at.z).distance(s.at) < s.round * 1.4).count();
+            println!("{k:?}: {} всего, {near} у «{}»", v.len(), s.name);
+            assert!(near >= 20, "{k:?}: {near}");
         }
     }
 }

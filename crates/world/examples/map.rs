@@ -11,7 +11,7 @@ fn main() {
     eprintln!("высоты за {:?}", t.elapsed());
     let n = 900;
     let stones = land::stones();
-    let trees: Vec<_> = [land::Kind::Tree, land::Kind::TreeFern].map(land::plant).into_iter().flatten().collect();
+    let trees: Vec<_> = [land::Kind::Tree, land::Kind::TreeFern, land::Kind::Kapok, land::Kind::Slim, land::Kind::Gnarl, land::Kind::Mangrove].map(land::plant).into_iter().flatten().collect();
     eprintln!("камней {}, деревьев {}, за {:?}", stones.len(), trees.len(), t.elapsed());
     let mut img = vec![0u8; n * n * 3];
     for j in 0..n {
@@ -52,6 +52,7 @@ fn main() {
     };
     for (c, s, ..) in &stones { dot(c.x, c.z, s.x * 0.5, [120, 120, 130]) }
     for t in &trees { dot(t.at.x, t.at.z, 1.0, [20, 70, 25]) }
+    for t in land::plant(land::Kind::Berry) { dot(t.at.x, t.at.z, 1.0, [235, 110, 20]) }
     let mut out = format!("P6 {n} {n} 255\n").into_bytes();
     out.extend(img);
     std::fs::write(&a[0], out).unwrap();

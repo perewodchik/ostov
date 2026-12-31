@@ -1,6 +1,6 @@
 extends Node
 # Кадры мира с любой точки, без зверя или со зверем.
-#   tools/robot.sh world=папка at=x,z,выше земли,куда x,куда z,куда выше земли,угол[;ещё] [sky=час/погода,...] [grade=2] [who=0 stand=x,z,поворот[;ещё]]
+#   tools/robot.sh world=папка at=x,z,выше земли,куда x,куда z,куда выше земли,угол[;ещё] [sky=час/погода,...] [grade=2] [melt=1] [who=0 stand=x,z,поворот[;ещё]]
 var main: Node3D
 var args := {}
 
@@ -60,6 +60,7 @@ func _ready() -> void:
 			main.mine.set_process(true)
 			for i in 60: main.mine.stride(0.03, at, m[2], Vector3.ZERO, false)
 			main.shore.trample([main.mine.footing()] as Array[PackedVector4Array])
+		if "melt" in args: main.shore.part_leaves(from, to, 1.0) # как в игре: между камерой и зверем листва и стволы тают
 		for i in int(args.get("frames", "16")): await get_tree().process_frame
 		for sky: String in args.get("sky", "").split(","):
 			if sky:

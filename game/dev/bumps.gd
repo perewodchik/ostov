@@ -28,6 +28,7 @@ func _ready() -> void:
 	match args.bumps:
 		"rocks": await _all(_rocks(), int(args.get("ways", "8")))
 		"trees": await _all(_trees(), int(args.get("ways", "4")))
+		"woods": await _all(_woods(), int(args.get("ways", "4")))
 		"odd": await _odd()
 		"pair": await _pair()
 		"one": await _one()
@@ -62,6 +63,17 @@ func _rocks() -> Array:
 		if s[1].x >= 0.7:
 			out.append([s[0], s[1].x * 0.6, "камень"])
 	return out
+
+
+## Большие стволы: лес, мангры, поваленные и великан. У каждого первая капсула это сам ствол.
+func _woods() -> Array:
+	var out := []
+	# only=giant: только великан
+	for t: PackedFloat32Array in ([Land.giant_solid().slice(0, 35)] if args.get("only") == "giant" else [Land.wood(), Land.giant_solid().slice(0, 35)]):
+		for k in range(0, t.size(), 7):
+			if t[k + 6] > 0.2: out.append([Vector3(t[k], Land.height(t[k], t[k + 2]), t[k + 2]), t[k + 6] + 0.4, "ствол"])
+	var step := maxi(1, out.size() / int(args.get("many", "60")))
+	return range(0, out.size(), step).map(func(i: int) -> Array: return out[i])
 
 
 func _trees() -> Array:
@@ -119,11 +131,12 @@ func _all(what: Array, ways: int) -> void:
 	var t0 := Time.get_ticks_msec()
 	var reach := w.hull.reach
 	for r: Array in what:
+		if (r[0] as Vector3).length() > 48.0: main.shore.arrive(r[0])
 		for k in ways:
 			var a := TAU * k / ways + 0.2
 			var from: Vector3 = r[0] + Vector3(sin(a), 0, cos(a)) * (r[1] + reach + 1.2)
 			from.y = Land.height(from.x, from.z)
-			if from.y < Land.water() - 0.6 * b.frame().y or Vector2(from.x + 1.0, from.z + 4.0).length() > 50.0:
+			if from.y < Land.water() - 0.6 * b.frame().y or (r[0] as Vector3).length() < 48.0 and Vector2(from.x + 1.0, from.z + 4.0).length() > 50.0:
 				continue
 			w.start(from, a + PI)
 			w.hull.at = from

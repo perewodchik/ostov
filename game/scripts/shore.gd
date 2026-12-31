@@ -33,6 +33,8 @@ func _ready() -> void:
 	_green = valley.green
 	landmarks = Landmarks.new()
 	add_child(landmarks)
+	valley.picked.connect(func(at: Vector3) -> void: _sway(at, 0.35))
+	valley.orchard.shed.connect(func(at: Vector3, way: Vector3, much: int, wide: float) -> void: traces.leaves(at, way, much, wide))
 	_air()
 	add_child(traces)
 
@@ -237,6 +239,7 @@ func paint(s: Dictionary) -> void:
 	var sea: ShaderMaterial = traces.water
 	for p: Array in [["horizon", s.sea], ["zenith", s.top], ["hills", s.hills], ["light", s.deep]]:
 		sea.set_shader_parameter(p[0], p[1])
+	valley.paint(s)
 	var to_sun: Vector3 = s.way.normalized()
 	landmarks.sun(to_sun)
 	var motes := _motes.multimesh.mesh.surface_get_material(0) as ShaderMaterial
@@ -293,9 +296,8 @@ func trample(who: Array[PackedVector4Array]) -> void:
 	near.resize(4)
 	pads.resize(32)
 	trunks.resize(40)
-	# стволы и листва пальм высоко, их зверь не гнёт
-	for i in [0, 1, 2, 3, 6]:
-		var m := _green[i]
+	valley.passed(who.slice(0, 4))
+	for m in valley.bent:
 		m.set_shader_parameter("beasts", mini(who.size(), 4))
 		m.set_shader_parameter("beast", near)
 		m.set_shader_parameter("pad", pads)
@@ -304,14 +306,22 @@ func trample(who: Array[PackedVector4Array]) -> void:
 
 ## Листва пальм тает между камерой и зверем: иначе лист у самого объектива закрывает весь экран.
 func part_leaves(from: Vector3, to: Vector3, much: float) -> void:
-	for i in [3, 4, 5]:
-		var m := _green[i]
+	for m in valley.melting:
 		m.set_shader_parameter("eye", Vector4(from.x, from.y, from.z, much))
 		m.set_shader_parameter("prey", to)
 
 
 ## Растения рядом с местом удара качнулись.
 func shake(at: Vector3, force: float) -> void:
+	_sway(at, force)
+	valley.knocked(at, force)
+	# с травы и цветов поднимается пыльца
+	var land := Land.height(at.x, at.z)
+	if at.y < land + 0.8 and Land.grass(at.x, at.z) > 0.5:
+		traces.burst(Vector3(at.x, land + 0.35, at.z), Vector3.UP, 2 + int(4 * force), 0.16, Color(0.72, 0.66, 0.38, 0.22))
+
+
+func _sway(at: Vector3, force: float) -> void:
 	_knocks.push_front(Vector4(at.x, at.z, 0.0, force))
 	if _knocks.size() > 4:
 		_knocks.pop_back()
