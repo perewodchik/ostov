@@ -4,7 +4,7 @@ use super::*;
 use crate::kinds::*;
 
 fn ivory() -> Vec3 {
-    rgb(196.0, 184.0, 158.0)
+    rgb(184.0, 172.0, 148.0)
 }
 
 fn v(x: f32, y: f32, z: f32) -> Vec3 {
@@ -280,7 +280,7 @@ pub fn relic(kind: u8, rough: bool) -> Shape {
     let kind = kind.min(7);
     let mut s = Shape::default();
     let tilt = |x: f32, y: f32, z: f32| Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z);
-    let cells = |n: f32| if rough { n * 0.30 } else { n * 0.86 };
+    let cells = |n: f32| if rough { n * 0.36 } else { n * 0.86 };
     // нос задран, затылок в земле: видно и зубы, и глазницы
     let (long, n, pose, at) = match kind {
         LOPUH => (0.40, 46.0, tilt(-0.30, 0.0, 0.22), v(0.0, 0.055, 0.0)),
@@ -348,7 +348,8 @@ impl Lying {
 /// Шкура вида: цвет спины, но выгоревший.
 fn hide_tone(kind: u8) -> Vec3 {
     let c = [rgb(150.0, 128.0, 88.0), rgb(92.0, 104.0, 118.0), rgb(98.0, 100.0, 88.0), rgb(176.0, 116.0, 66.0), rgb(98.0, 96.0, 94.0), rgb(78.0, 62.0, 66.0), rgb(44.0, 104.0, 112.0), rgb(48.0, 74.0, 84.0)][kind.min(7) as usize];
-    c * 0.62
+    // выгорела и засалилась: от живой окраски остался намёк
+    c.lerp(rgb(92.0, 72.0, 54.0), 0.62) * 0.75
 }
 
 /// Туша без мяса: хребет, рёбра, ноги, череп и ссохшийся лоскут шкуры.
@@ -381,7 +382,7 @@ pub fn carcass(kind: u8, rough: bool) -> Shape {
     let way = (neck(1.0) - neck(0.9)).normalize();
     let yaw = Quat::from_rotation_y(way.x.atan2(way.z) - 0.35);
     let sit = v(end.x, head * 0.13, end.z) + yaw * v(0.0, 0.0, head * 0.42);
-    s.add(&skull(kind, head, if rough { 9.0 } else { 30.0 }, -0.03, yaw * Quat::from_rotation_z(0.75) * Quat::from_rotation_x(0.05), sit, rough));
+    s.add(&skull(kind, head, if rough { 9.0 } else { 27.0 }, -0.03, yaw * Quat::from_rotation_z(0.75) * Quat::from_rotation_x(0.05), sit, rough));
     let tail = match kind { TONKONOG | HOHLACH | LOPUH => 4, SKOK => 9, _ => 8 };
     for i in 0..tail {
         let t = i as f32 / tail as f32;
@@ -460,8 +461,8 @@ pub fn flesh(kind: u8, i: usize, rough: bool) -> Shape {
     let (row, place) = if two { (i / rows, i % rows) } else { (0, i) };
     let t = lerp(-0.92, 0.74, (place as f32 + 0.5 + 0.25 * row as f32) / rows as f32);
     let long = 1.66 * l.half / rows as f32 * 0.74;
-    let k = if two { 0.52 } else { 0.72 };
-    let mid = l.at(t, if row == 0 { 2.4 } else { -0.75 }, if two { 0.42 } else { 0.16 });
+    let k = if two { 0.40 } else { 0.62 };
+    let mid = l.at(t, if row == 0 { 2.2 } else { -0.80 }, if two { 0.40 } else { 0.10 });
     let (sides, h) = if rough { (6, 4) } else { (16, 11) };
     let seed = kind as u32 * 17 + i as u32;
     let r = v(l.wide * k, l.deep * k * 0.92, long.max(l.deep * 0.34));
@@ -470,7 +471,7 @@ pub fn flesh(kind: u8, i: usize, rough: bool) -> Shape {
         for q in 0..=sides {
             let (a, b) = (q as f32 / sides as f32 * TAU, j as f32 / h as f32 * PI);
             let d = v(a.cos() * b.sin(), b.cos(), a.sin() * b.sin());
-            let bumpy = 1.0 + 0.42 * lump(d * 1.6, 1.0, seed) + 0.10 * lump(v(d.x * 9.0, d.y * 9.0, d.z * 2.0), 1.0, seed + 3);
+            let bumpy = 1.0 + 0.75 * lump(d * 1.6, 1.0, seed) + 0.10 * lump(v(d.x * 9.0, d.y * 9.0, d.z * 2.0), 1.0, seed + 3);
             let p = mid + l.q * (d * r * bumpy);
             let c = dark * (0.75 + 0.55 * (0.5 + lump(d * 3.0, 1.0, seed + 7)));
             s.dot(v(p.x, p.y.max(-0.05), p.z), l.q * (d / r), [j as f32 / h as f32, q as f32 / sides as f32], [stuff::MEAT, hash(i as i32, 1, 1, 5)], c, 1.0);

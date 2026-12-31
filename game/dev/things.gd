@@ -91,13 +91,13 @@ func _show(what: String) -> void:
 		"bone":
 			for i in all.size():
 				var row := i / 4
-				made.append(lay(Things.make(4, all[i]), (i % 4 - 1.5) * 1.25 + 0.3 * row, -1.35 * row, 0.7 + 0.35 * (i % 3)))
+				made.append(lay(Things.make(4, all[i]), (i % 4 - (mini(all.size(), 4) - 1) * 0.5) * 1.25 + 0.3 * row, -1.35 * row, 0.7 + 0.35 * (i % 3)))
 			near = Vector3(0, 1.35, 2.6) if all.size() > 2 else Vector3(0, 0.6, 1.25)
 			look = Vector3(0, 0.0, -0.45 if all.size() > 4 else 0.0)
 		"meat":
 			for i in all.size():
 				made.append(lay(Things.make(3, all[i]), (i - (all.size() - 1) * 0.5) * 2.6, -0.6 * (i % 2), 1.2, 99 if i % 2 == 0 else 2))
-			near = Vector3(0, 1.7, 1.6 + 1.3 * all.size())
+			near = Vector3(0, 1.3 + 0.2 * all.size(), 1.4 + 1.2 * all.size())
 			look = Vector3(0, 0.15, 0)
 		"home":
 			made.append(null)

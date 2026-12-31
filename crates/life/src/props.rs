@@ -286,10 +286,10 @@ mod tests {
     fn bones_hold() {
         for k in 0..8u8 {
             sound("находка", &relic(k, false), 0.75, 0.75, 11000);
-            sound("находка", &relic(k, true), 0.75, 0.75, 1600);
+            sound("находка", &relic(k, true), 0.75, 0.75, 1900);
             let kin = crate::kind(k);
             let far = kin.reach * 1.9 + 1.0;
-            sound("туша", &carcass(k, false), far, 1.2, 13500);
+            sound("туша", &carcass(k, false), far, 1.2, 14500);
             sound("туша", &carcass(k, true), far, 1.2, 2200);
             assert!(portions(k) >= 2);
             for i in 0..portions(k) {
@@ -304,7 +304,7 @@ mod tests {
         for n in crate::nests() {
             for rough in [false, true] {
                 let b = nest(&n, rough);
-                sound("гнездо", &b.things, n.r * 2.4 + 0.45, 1.6, if rough { 2300 } else { 15500 });
+                sound("гнездо", &b.things, n.r * 2.4 + 0.45, 1.6, if rough { 2400 } else { 16500 });
                 assert!(b.soil.pos.iter().chain(&b.soil.normal).all(|v| v.is_finite()));
                 assert!(b.soil.index.len() / 3 < if rough { 500 } else { 2600 });
                 // край подстилки уходит под землю, иначе он висел бы полкой
@@ -316,7 +316,7 @@ mod tests {
             }
         }
         for slot in 0..4 {
-            sound("своё гнездо", &home(slot, false).things, 1.9, 1.2, 15500);
+            sound("своё гнездо", &home(slot, false).things, 1.9, 1.2, 18000);
             sound("своё гнездо", &home(slot, true).things, 1.9, 1.2, 2300);
         }
     }

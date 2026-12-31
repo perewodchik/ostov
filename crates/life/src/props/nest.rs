@@ -22,7 +22,7 @@ pub fn bald(p: Vec2) -> bool {
     static ALL: OnceLock<Vec<(Vec2, f32)>> = OnceLock::new();
     ALL.get_or_init(|| {
         let homes = PLACES.iter().map(|c| (*c, HOME * 1.12));
-        crate::nests().iter().map(|n| (Vec2::new(n.at.x, n.at.z), n.r * if matches!(n.kind, TONKONOG | SKOK | HOHLACH) { 1.02 } else { 1.12 })).chain(homes).collect()
+        crate::nests().iter().map(|n| (Vec2::new(n.at.x, n.at.z), n.r * if matches!(n.kind, TONKONOG | SKOK | HOHLACH) { 1.05 } else { 1.22 })).chain(homes).collect()
     }).iter().any(|(c, r)| c.distance_squared(p) < r * r)
 }
 
@@ -148,7 +148,7 @@ fn core(s: &mut Shape, site: &Site, w: Weave, rough: bool, c: Vec3) {
             let o = Vec3::new(a.cos(), 0.0, a.sin());
             let bump = 0.80 + 0.35 * lump(o * 6.0 + Vec3::Y * q, 1.0, 77);
             let p = o * (w.ring * site.r + q.cos() * w.wide * bump) + Vec3::Y * q.sin() * w.high * bump;
-            s.dot(site.lay(p), o * q.cos() / w.wide + Vec3::Y * q.sin() / w.high, [a * 1.9, q * 0.3], [stuff::STRAW, 0.9], c, 0.55);
+            s.dot(site.lay(p), o * q.cos() / w.wide + Vec3::Y * q.sin() / w.high, [a * 1.9, q * 0.3], [stuff::STRAW, 0.9], c * 0.62, 0.55);
         }
     }
     s.weave(base, sides + 1, rings + 1);
@@ -193,10 +193,10 @@ fn litter(s: &mut Shape, site: &Site, many: usize, far: f32, r: &mut Dice, rough
         let (a, k) = (r.f() * TAU, far * r.f().sqrt());
         let mid = Vec3::new(a.cos() * site.r * k, 0.0, a.sin() * site.r * k);
         let way = r.f() * TAU;
-        let len = r.range(0.10, 0.27);
-        let bend = r.both() * 1.3;
-        let c = tones[(r.f() * tones.len() as f32) as usize % tones.len()] * r.range(0.45, 1.0);
-        let wide = r.range(0.006, 0.013) * if rough { 3.0 } else { 1.0 };
+        let len = r.range(0.12, 0.30);
+        let bend = r.both() * 1.0;
+        let c = tones[(r.f() * tones.len() as f32) as usize % tones.len()] * r.range(0.40, 1.0);
+        let wide = r.range(0.005, 0.012) * if rough { 3.0 } else { 1.0 };
         let (up, seed) = (0.008 + 0.022 * r.f(), r.f());
         let base = s.pos.len() as u32;
         let steps = if rough { 1 } else { 3 };
@@ -233,11 +233,11 @@ fn eggs(s: &mut Shape, site: &Site, many: usize, long: f32, y: f32, c: Vec3, see
 
 /// Клок шерсти: завитки из одной кучки.
 fn tuft(s: &mut Shape, at: Vec3, size: f32, c: Vec3, r: &mut Dice, rough: bool) {
-    for i in 0..if rough { 3 } else { 16 } {
+    for i in 0..if rough { 4 } else { 26 } {
         let o = r.dir() * Vec3::new(1.0, 0.45, 1.0);
         let dir = (Vec3::new(o.x, o.y.abs() * 0.8 + 0.12, o.z)).normalize();
         let curl = Vec3::new(-dir.z, -0.9, dir.x) * r.range(0.9, 2.0);
-        s.blade(at + o * size * 0.10, dir, dir.cross(Vec3::Y).normalize_or(Vec3::X), size * r.range(0.6, 1.1), size * if rough { 0.5 } else { 0.17 }, curl, if rough { 2 } else { 5 }, stuff::FLUFF, r.f(), c * (0.75 + 0.05 * (i % 8) as f32));
+        s.blade(at + o * size * 0.10, dir, dir.cross(Vec3::Y).normalize_or(Vec3::X), size * r.range(0.6, 1.1), size * if rough { 0.4 } else { 0.085 }, curl, if rough { 2 } else { 5 }, stuff::FLUFF, r.f(), c * (0.75 + 0.05 * (i % 8) as f32));
     }
 }
 
@@ -285,12 +285,14 @@ pub fn nest(n: &Nest, rough: bool) -> Bed {
     let bark = [rgb(104.0, 78.0, 54.0), rgb(84.0, 64.0, 48.0), rgb(134.0, 108.0, 78.0), rgb(120.0, 112.0, 98.0), rgb(166.0, 140.0, 90.0)];
     // земля под гнездом: травы нет, утоптано
     let bare = |kind: &mut Vec2, way: &mut Vec2, k: f32, far: f32, much: f32| {
-        let m = smooth(far, far * 0.62, k);
+        // у самого края всё уже как вокруг: там подстилка ныряет под землю
+        let m = smooth(far * 0.86, far * 0.60, k);
         kind.x *= 1.0 - m;
         way.x = way.x.max(m * much);
     };
     let soil = match n.kind {
         TONKONOG | SKOK | HOHLACH => {
+            // под прутьями прелая труха
             let high = match n.kind { TONKONOG => 0.20, HOHLACH => 0.17, _ => 0.12 };
             let w = Weave { many: match n.kind { TONKONOG => 185, _ => 185 }, ring: 0.80, wide: n.r * 0.23, high, thick: if n.kind == SKOK { [0.0025, 0.0055] } else { [0.0050, 0.0125] }, span: [0.6, 1.9], wild: if n.kind == SKOK { 0.05 } else { 0.14 } };
             core(&mut s, &site, w, rough, rgb(86.0, 70.0, 46.0));
@@ -298,7 +300,7 @@ pub fn nest(n: &Nest, rough: bool) -> Bed {
             wicker(&mut s, &site, w, &mut r, rough, tones);
             // чаша выстлана мягким
             let cup = move |k: f32| 0.012 + high * 0.80 * smooth(0.42, 0.80, k) * smooth(1.10, 0.86, k);
-            litter(&mut s, &site, 160, 0.55, &mut r, rough, &straw);
+            litter(&mut s, &site, 220, 0.66, &mut r, rough, &straw);
             thatch(&mut s, &site, 200, 0.40, 0.84, cup, [0.10, 0.10 + n.r * 0.34], 0.011, 0.16, &mut r, rough, &straw);
             let (long, c, seed) = match n.kind {
                 TONKONOG => (0.195, rgb(176.0, 200.0, 206.0), 0.15),
@@ -312,14 +314,17 @@ pub fn nest(n: &Nest, rough: bool) -> Bed {
                 let at = site.on(a, k, cup(k) + 0.012);
                 if n.kind == SKOK { tuft(&mut s, at, 0.055, down, &mut r, rough) } else { feather(&mut s, at, r.f() * TAU, r.range(0.10, 0.19), if i % 3 == 0 && n.kind == HOHLACH { rgb(236.0, 70.0, 84.0) } else { down }, r.f(), rough) }
             }
-            site.soil(1.40, rough, |k, _| 0.014 * smooth(1.4, 1.0, k), |k, _, kind, way, _| bare(kind, way, k, 1.40, 0.75))
+            site.soil(1.40, rough, |k, _| 0.014 * smooth(1.4, 1.0, k), |k, _, kind, way, cover| {
+                bare(kind, way, k, 1.40, 0.35);
+                cover[0] = cover[0].max(0.86 * smooth(1.15, 0.85, k));
+            })
         }
         LOPUH | VALUN => {
             // лёжка: трава примята по кругу, по краю отжата валиком
             let lift = |k: f32| 0.10 * (-((k - 0.96) / 0.17).powi(2)).exp();
             let fresh = [rgb(122.0, 126.0, 58.0), rgb(150.0, 140.0, 74.0), rgb(176.0, 156.0, 92.0), rgb(98.0, 106.0, 46.0)];
-            thatch(&mut s, &site, if n.kind == VALUN { 380 } else { 320 }, 0.25, 1.10, |k| 0.012 + lift(k), [0.22, 0.48], 0.012, 0.42, &mut r, rough, &fresh);
-            litter(&mut s, &site, if n.kind == VALUN { 620 } else { 480 }, 0.95, &mut r, rough, &fresh);
+            thatch(&mut s, &site, if n.kind == VALUN { 330 } else { 280 }, 0.45, 1.12, |k| 0.012 + lift(k), [0.16, 0.36], 0.017, 0.75, &mut r, rough, &fresh);
+            litter(&mut s, &site, if n.kind == VALUN { 1150 } else { 820 }, 1.02, &mut r, rough, &fresh);
             // стебли по краю склонились наружу
             for i in 0..if rough { 26 } else { 150 } {
                 let a = i as f32 * 2.399 + r.f() * 0.3;
@@ -339,13 +344,21 @@ pub fn nest(n: &Nest, rough: bool) -> Bed {
                     s.ball(at, q, Vec3::new(0.062, 0.011, 0.055) * r.range(0.7, 1.4), 6, if rough { 2 } else { 6 }, stuff::SCUTE, r.f(), |d| rgb(96.0, 104.0, 78.0) * (0.7 + 0.5 * d.y));
                 }
             }
-            site.soil(1.36, rough, |k, _| 0.010 * smooth(1.36, 1.0, k) + 0.45 * lift(k), |k, _, kind, way, _| bare(kind, way, k, 1.36, 0.45))
+            site.soil(1.36, rough, |k, _| 0.010 * smooth(1.36, 1.0, k) + 0.45 * lift(k), |k, _, kind, _, cover| {
+                // трава под лёжкой живая, только стёртая
+                let m = smooth(1.17, 0.80, k);
+                kind.x = lerp(kind.x.min(1.0), 0.34, m);
+                kind.y = kind.y.max(0.45 * m);
+                cover[0] = cover[0].max(0.70 * m);
+            })
         }
         PLESKUN => {
             // лежбище: ямка в сыром песке, валик со следами боков, водоросли
             let rim = |k: f32, a: f32| {
                 let gap = 0.55 + 0.45 * smooth(-0.5, 0.3, (a - 0.8).cos()) + 0.45 * lump(Vec3::new(a.cos() * 2.5, 1.0, a.sin() * 2.5), 1.0, 33);
-                0.17 * gap * (-((k - 1.0) / 0.21).powi(2)).exp() + 0.012 * smooth(1.55, 1.2, k)
+                // ласты протащили по валику борозды
+                let drag = 1.0 + 0.55 * lump(Vec3::new(a.cos() * k * 7.0, 2.0, a.sin() * k * 7.0), 1.0, 36) + 0.35 * lump(Vec3::new(a * 9.0, k * 2.0, 0.0), 1.0, 37) * smooth(3.0, 2.6, a.abs());
+                0.125 * gap * drag * (-((k - 1.0) / 0.23).powi(2)).exp() + 0.012 * smooth(1.55, 1.2, k)
             };
             for _ in 0..9 {
                 let a = r.f() * TAU;
@@ -364,7 +377,8 @@ pub fn nest(n: &Nest, rough: bool) -> Bed {
                 bare(kind, way, k, 1.60, 0.25);
                 // внутри сыро и темно
                 let m = smooth(0.98, 0.62, k + 0.10 * lump(Vec3::new(a.cos() * 3.0, k * 3.0, a.sin() * 3.0), 1.0, 35));
-                cover[0] = lerp(cover[0], 0.17, m * 0.85);
+                cover[0] = lerp(cover[0], 0.35, m);
+                kind.y = kind.y.max(0.80 * m);
                 cover[1] *= 1.0 - m;
             })
         }
@@ -421,7 +435,7 @@ pub fn home(slot: usize, rough: bool) -> Bed {
     wicker(&mut s, &site, w, &mut r, rough, &[rgb(150.0, 122.0, 82.0), rgb(116.0, 92.0, 64.0), straw[0], straw[2]]);
     let top = |k: f32| 0.012 + 0.112 * (1.0 - ((k - 1.0) / 0.165).powi(2)).max(0.0).sqrt();
     thatch(&mut s, &site, 300, 0.86, 1.14, top, [0.14, 0.38], 0.011, 0.14, &mut r, rough, &straw);
-    litter(&mut s, &site, 560, 0.90, &mut r, rough, &[straw[0], straw[1], straw[3], rgb(120.0, 100.0, 66.0)]);
+    litter(&mut s, &site, 900, 0.94, &mut r, rough, &[straw[0], straw[1], straw[3], rgb(120.0, 100.0, 66.0)]);
     // по краю стебли торчат наружу, как легли
     for i in 0..if rough { 20 } else { 120 } {
         let a = i as f32 * 2.399 + r.f() * 0.3;
@@ -447,10 +461,10 @@ pub fn home(slot: usize, rough: bool) -> Bed {
         let k = r.range(0.82, 1.14);
         feather(&mut s, site.on(a, k, top(k) + 0.012), r.f() * TAU, r.range(0.09, 0.15), if i % 4 == 0 { rgb(232.0, 168.0, 150.0) } else { rgb(236.0, 230.0, 216.0) }, r.f(), rough);
     }
-    let soil = site.soil(1.36, rough, |k, _| 0.008 * smooth(1.36, 1.1, k), |k, _, kind, way, _| {
-        let m = smooth(1.36, 0.9, k);
+    let soil = site.soil(1.36, rough, |k, _| 0.008 * smooth(1.36, 1.1, k), |k, _, kind, _, cover| {
+        let m = smooth(1.17, 0.85, k);
         kind.x *= 1.0 - m;
-        way.x = way.x.max(0.35 * m);
+        cover[0] = cover[0].max(0.80 * smooth(1.10, 0.80, k));
     });
     Bed { things: s, soil }
 }

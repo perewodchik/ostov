@@ -38,15 +38,17 @@ void fragment() {
 		vec4 a = dnoise(q * 9.0 + seed * 7.0), b = dnoise(q * vec3(60.0, 60.0, 26.0) + a.xyz * 0.4), d = dnoise(q * 260.0);
 		vec3 away;
 		vec3 crack = cells(q * vec3(24.0, 24.0, 8.0) + a.xyz * 0.55 + b.xyz * 0.10, 1.0, away);
-		float torn = smoothstep(0.50, 0.70, a.w * 0.6 + vnoise(q * 21.0) * 0.4);
-		float split = (1.0 - smoothstep(0.0, 0.05 + 0.05 * b.w, crack.x)) * torn * f1 * (1.0 - tooth * 0.4);
+		float torn = smoothstep(0.42, 0.62, a.w * 0.6 + vnoise(q * 21.0) * 0.4);
+		float split = (1.0 - smoothstep(0.0, 0.05 + 0.10 * b.w, crack.x)) * torn * f1 * (1.0 - tooth * 0.4);
 		slope = b.xyz * 0.13 * f1 + d.xyz * 0.12 * f2 + away * split * 0.35;
 		c *= 0.62 + 0.36 * a.w + 0.34 * (b.w - 0.5) * f1 + 0.26 * (d.w - 0.5) * f2;
 		// в глубине бурая, сверху выбелена
-		c = mix(c * vec3(0.66, 0.50, 0.33), c, smoothstep(0.05, 0.85, open));
-		c = mix(c, c * vec3(1.12, 1.10, 1.08), smoothstep(0.55, 0.95, n.y) * (1.0 - tooth));
-		c = mix(c, c * vec3(0.74, 0.56, 0.38), smoothstep(0.50, 0.72, vnoise(q * vec3(13.0, 5.0, 13.0) + 4.0)) * 0.55 * (1.0 - tooth));
-		c *= 1.0 - 0.62 * split;
+		c = mix(c * vec3(0.42, 0.30, 0.19), c, smoothstep(0.10, 0.95, open));
+		c = mix(c * vec3(0.80, 0.70, 0.56), c * vec3(1.10, 1.09, 1.08), smoothstep(-0.2, 0.9, n.y + (b.w - 0.5) * 0.5));
+		c = mix(c, c * vec3(0.74, 0.56, 0.38), smoothstep(0.46, 0.66, vnoise(q * vec3(13.0, 5.0, 13.0) + 4.0) * 0.7 + b.w * 0.3) * 0.75 * (1.0 - tooth));
+		// губчатая кость видна там, где корка стёрлась
+		float pores = smoothstep(0.62, 0.78, vnoise(q * 150.0)) * smoothstep(0.52, 0.72, vnoise(q * 17.0 + 60.0)) * (1.0 - tooth) * f1;
+		c *= (1.0 - 0.72 * split) * (1.0 - 0.60 * pores);
 		if (seed > 0.85) {
 			// щитки панциря: у каждого кольца роста, шов тёмный
 			float ring = 0.5 + 0.5 * sin(t * 38.0 + b.w * 1.5);
