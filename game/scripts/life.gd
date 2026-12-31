@@ -1,0 +1,762 @@
+class_name Life
+extends Node3D
+# Дикие звери на берегу. Ум считает Rust (crates/life) у хозяина игры или у того, кто играет один.
+# Сюда приходит снимок десять раз в секунду и случаи: кто крикнул, ударил, съел. Показываем их одинаково,
+# свой это мир или хозяйский: чуть позже, зато плавно.
+
+const STEP := 0.05
+const SHOT := 0.1
+## Насколько показанное отстаёт от последнего снимка, с.
+const LATE := 0.15
+const FOLK := 14
+const HEAD := 17
+const EACH := 17
+const REACH := 14.0 # ближе этого зверь твёрдый
+const FRIEND := 15
+enum { STAND, WALK, GRAZE, DRINK, SLEEP, REST, ALERT, CURIOUS, FLEE, THREAT, FIGHT, FOLLOW, PLAY, FEAST, DOWN, STALK }
+enum { BERRY, FRUIT, SHELL, MEAT, BONE }
+const DISHES := ["ягоды", "плод", "ракушка", "мясо", "кость"]
+## К какой еде это относится у хозяина: растение, мясо, рыба, ракушка.
+const SORT := [0, 0, 3, 1, 1]
+
+## Моё здоровье, сытость и ноша изменились.
+signal ailed
+## Случай из жизни зверей, уже в тот миг, когда его видно.
+signal happened(d: Dictionary)
+
+var main: Node3D
+## Номер -> зверь на экране.
+var beasts := {}
+## Номер -> что лежит: поля из `Food` и узел.
+var foods := {}
+var kinds: Array = Fauna.kinds()
+## Здоровье, сытость, без сил ли и что несёт, по четыре числа на игрока.
+var vitals := PackedFloat32Array([100, 100, 0, 0, 100, 100, 0, 0, 100, 100, 0, 0, 100, 100, 0, 0])
+## В проверках, которые не про зверей, берег пустой.
+var quiet := false
+## Кого вижу перед собой, что можно съесть и кому отдать: для подсказок и клавиш.
+var before: Beast = null
+var tasty: Dictionary = {}
+## Съедено и угощено за игру: для проверок.
+var tally := {}
+
+var _wild: Fauna
+var _tracks := {} # номер -> Track
+var _clock := INF # насколько мои часы впереди хозяйских, с учётом дороги
+var _time := 0.0 # свои часы: в записи ролика кадр длиннее секундомера
+var _step_in := 0.0
+var _shot_in := 0.0
+var _rev := -1
+var _late: Array[Array] = [] # [сколько ждать, случай]
+var _close: Array[Array] = [] # [расстояние, зверь], по близости ко мне
+var _hulls: Array[Hull] = []
+var _bodies := {} # тело игрока -> острота: считается, когда тело сменилось
+var _held := {} # камень -> [что, узел]
+var _panel := LifeHud.new()
+var _pad := {}
+var _down := false # мой зверь лежит без сил
+var _skip := 0
+
+
+## Дорога зверя по снимкам.
+class Track:
+	var ts := PackedFloat64Array()
+	var at: Array[PackedFloat32Array] = []
+	var seen := 0.0 # когда последний раз был в снимке, по своим часам
+	var now := PackedFloat32Array() # что показано
+	var vel := Vector3.ZERO
+	var hull := Hull.new()
+	var shaped := false
+	var grown := 0.0
+	var gone := false
+
+	func add(t: float, s: PackedFloat32Array) -> void:
+		ts.append(t)
+		at.append(s)
+		if ts.size() > 12:
+			ts.remove_at(0)
+			at.pop_front()
+
+
+func _ready() -> void:
+	var args := OS.get_cmdline_user_args()
+	quiet = not args.is_empty() and not Array(args).any(func(a: String) -> bool: return a.begins_with("fauna"))
+	_wild = Fauna.new()
+	main.net.herd_came.connect(_take)
+	main.net.larder_came.connect(func(rev: int, list: Array) -> void: _lay(rev, list))
+	main.net.deed_came.connect(_soon)
+	main.net.plea_came.connect(func(slot: int, p: Dictionary) -> void: _wild.plea(slot, p))
+	main.net.arrived.connect(func(slot: int) -> void: main.net.tell(_wild.larder(), slot))
+	main.net.joined.connect(func(slot: int) -> void: if slot > 0: _clear())
+	main.net.left.connect(func(_why: String) -> void: _clear())
+	_panel.life = self
+	main.hud.add_child(_panel)
+
+
+## Мир сменился: чужие часы, чужие звери.
+func _clear() -> void:
+	for id: int in beasts.keys(): _drop(id)
+	for id: int in foods.keys(): _pick_up(id)
+	_tracks.clear()
+	_late.clear()
+	_clock = INF
+	_rev = -1
+	_shot_in = 0.0
+	if _down: _rise()
+
+
+# --- что видно остальным скриптам
+
+## Ближайшие ко мне дикие звери, не больше `n` и не дальше `far` метров.
+func near(n: int, far: float) -> Array[Beast]:
+	var out: Array[Beast] = []
+	for c: Array in _close:
+		if out.size() >= n or c[0] > far:
+			break
+		if is_instance_valid(c[1]): out.append(c[1])
+	return out
+
+
+func id_of(b: CreatureView) -> int:
+	return b.get_meta("id", -1)
+
+
+func is_friend(b: CreatureView) -> bool:
+	return trust(b) >= FRIEND
+
+
+## Доверие зверя ко мне, 0..15.
+func trust(b: CreatureView, slot := -1) -> int:
+	var t: Track = _tracks.get(id_of(b))
+	return int(t.now[13 + (main.net.slot if slot < 0 else slot)]) if t and t.now else 0
+
+
+## Что он сейчас делает: число из списка выше.
+func act_of(b: CreatureView) -> int:
+	var t: Track = _tracks.get(id_of(b))
+	return int(t.now[8]) if t and t.now else STAND
+
+
+func kilos(b: CreatureView) -> float:
+	var kin: Vector2i = b.get_meta("kin")
+	return kinds[kin.x].kilos * (0.22 if kin.y else 1.0)
+
+
+## Скорость по земле, м/с.
+func pace(b: CreatureView) -> float:
+	var t: Track = _tracks.get(id_of(b))
+	return t.vel.length() if t else 0.0
+
+
+func hulls() -> Array[Hull]:
+	return _hulls
+
+
+func hp(slot := -1) -> float:
+	return vitals[(main.net.slot if slot < 0 else slot) * 4]
+
+
+func fullness(slot := -1) -> float:
+	return vitals[(main.net.slot if slot < 0 else slot) * 4 + 1]
+
+
+## Вид еды, которую несёт игрок, или -1.
+func holds(slot := -1) -> int:
+	return int(vitals[(main.net.slot if slot < 0 else slot) * 4 + 3]) - 1
+
+
+# --- просьбы
+
+func _ask(p: Dictionary) -> void:
+	if quiet:
+		return
+	if main.net.rules(): _wild.plea(main.net.slot, p)
+	else: main.net.plea(p)
+
+
+## Съел что-то сам, без списка еды: рыбу, краба. `what`: 0 растение, 1 мясо, 2 рыба, 3 ракушка, `much`: доля сытости.
+func feed(what: int, much: float) -> void:
+	_ask({plea = "fed", what = what, much = clampf(much, 0.0, 1.0)})
+
+
+## Мой удар или укус дошёл до зверя: это видел я, а больно ли ему, решит хозяин.
+func strike(id: int, at: Vector3, push: Vector3, power: float, bite: bool) -> void:
+	_ask({plea = "hit", beast = id, at = at, push = push, power = power, bite = bite})
+
+
+func roar() -> void:
+	_ask({plea = "roar"})
+
+
+# --- кадр
+
+func _process(dt: float) -> void:
+	if quiet:
+		return
+	_time += dt
+	if main.net.rules(): _rule(dt)
+	_show(dt)
+	_rank()
+	_play(dt)
+	_carry()
+	_health()
+	if visible: _aim()
+	_buttons()
+
+
+## Хозяин: шаг мира, снимок себе и гостям.
+func _rule(dt: float) -> void:
+	_step_in += minf(dt, 0.25)
+	while _step_in >= STEP:
+		_step_in -= STEP
+		_wild.step(STEP, _folk(), main.weather.hour, main.weather.rain)
+		for d: Dictionary in _wild.deeds():
+			main.net.tell(d.raw)
+			_soon(d)
+	_shot_in -= dt
+	if _shot_in <= 0.0:
+		_shot_in = maxf(_shot_in + SHOT, 0.0)
+		var s := _wild.seen(main.net.slot)
+		_take(s.ms, s.seen)
+		for slot: int in main.net.guests():
+			main.net.tell(_wild.shot(slot), slot, false)
+	if _wild.rev() != _rev:
+		_lay(_wild.rev(), _wild.foods())
+		main.net.tell(_wild.larder())
+
+
+## Все игроки числами для хозяина мира.
+func _folk() -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	out.resize(FOLK * 4)
+	for slot: int in main.views:
+		var v: CreatureView = main.views[slot]
+		var mine: bool = v == main.mine
+		var f: FarWalk = main.far.get(slot)
+		if not mine and (f == null or f.home) or mine and not main.walk.on:
+			continue
+		var at: Vector3 = main.walk.position if mine else v.position
+		var vel: Vector3 = main.walk.velocity if mine else f.hull.vel
+		var size := v.body.frame()
+		var k := slot * FOLK
+		var all := [1.0, at.x, at.y, at.z, main.walk.yaw if mine else v.rotation.y, vel.x, vel.y, vel.z, float(main.walk.fly if mine else f.fly), v.body.measures().z, size.z, size.x, v.body.mouth(), _sharp(v)]
+		for i in FOLK: out[k + i] = all[i]
+	return out
+
+
+## Насколько у зверя острые зубы и когти, от 0 до 1. По ним он хищник или травоед.
+func _sharp(v: CreatureView) -> float:
+	if v not in _bodies:
+		if not v.has_meta("sharp"):
+			v.set_meta("sharp", true)
+			v.changed.connect(func() -> void: _bodies.erase(v))
+			v.tree_exited.connect(func() -> void: _bodies.erase(v))
+		var teeth := 0.0
+		var claws := 0.0
+		for i in v.body.parts():
+			var look := v.body.part_look(i)
+			teeth = maxf(teeth, {8: 0.75, 11: 0.9, 10: 0.25, 12: 0.6, 13: 0.25, 7: 0.1, 9: 0.1}.get(look, 0.0))
+			claws = maxf(claws, {32: 0.7, 33: 0.8, 29: 0.4, 26: 0.35, 31: 0.15, 25: 0.2}.get(look, 0.0))
+		_bodies[v] = clampf(teeth * 0.75 + claws * 0.25, 0.0, 1.0)
+	return _bodies[v]
+
+
+## Пришёл снимок.
+func _take(ms: int, seen: PackedFloat32Array) -> void:
+	var t := ms / 1000.0
+	var now := _time
+	if _clock == INF or absf(now - t - _clock) > 2.0:
+		_clock = now - t # хозяин надолго задумался или начал новый мир
+		for k: Track in _tracks.values():
+			k.ts.clear()
+			k.at.clear()
+	else:
+		_clock = minf(_clock + 0.0005, now - t)
+	if seen.slice(1, HEAD) != vitals:
+		vitals = seen.slice(1, HEAD)
+		ailed.emit()
+	for k in range(HEAD, seen.size(), EACH):
+		var id := int(seen[k])
+		var s := seen.slice(k, k + EACH)
+		if id not in _tracks: _tracks[id] = Track.new()
+		var tr: Track = _tracks[id]
+		if tr.ts and t <= tr.ts[-1]:
+			continue
+		# под этим номером теперь живёт другой
+		if tr.at and (tr.at[-1][1] != s[1] or tr.at[-1][2] != s[2] or Vector2(tr.at[-1][3] - s[3], tr.at[-1][4] - s[4]).length() > 8.0):
+			_drop(id)
+			tr = Track.new()
+			_tracks[id] = tr
+		tr.seen = now
+		tr.gone = false
+		tr.add(t, s)
+
+
+## Где зверь был в миг `t` часов хозяина: место, поворот и скорость, и что он при этом делал.
+func _where(tr: Track, t: float) -> Array:
+	var i := tr.ts.size() - 1
+	while i > 0 and tr.ts[i] > t: i -= 1
+	var a := tr.at[i]
+	var va := Vector3(a[6], 0, a[7])
+	var pa := Vector3(a[3], 0, a[4])
+	if i == tr.ts.size() - 1 or t < tr.ts[i]:
+		var more := clampf(t - tr.ts[i], 0.0, 0.25)
+		return [pa + va * more, a[5], va if t - tr.ts[i] < 0.4 else Vector3.ZERO, a]
+	var b := tr.at[i + 1]
+	var long := tr.ts[i + 1] - tr.ts[i]
+	var k := clampf((t - tr.ts[i]) / long, 0.0, 1.0)
+	var vb := Vector3(b[6], 0, b[7])
+	var pb := Vector3(b[3], 0, b[4])
+	var k2 := k * k
+	var k3 := k2 * k
+	return [pa * (2 * k3 - 3 * k2 + 1) + va * long * (k3 - 2 * k2 + k) + pb * (3 * k2 - 2 * k3) + vb * long * (k3 - k2), lerp_angle(a[5], b[5], k), va.lerp(vb, k), a]
+
+
+## Какой миг хозяйских часов сейчас на экране, с.
+func moment() -> float:
+	return _time - _clock - LATE
+
+
+func _show(dt: float) -> void:
+	var now := _time
+	var t := moment()
+	var me: Vector3 = main.walk.position if main.walk.on else main.mine.position
+	# за лепкой берега не видно: зверей двигаем изредка, чтобы они не прыгали потом через весь экран
+	_skip = (_skip + 1) % 8
+	if not visible and _skip:
+		return
+	if not visible: dt *= 8.0
+	var fresh := 1 # тела входят в мир по одному за кадр
+	_hulls.clear()
+	for id: int in _tracks.keys():
+		var tr: Track = _tracks[id]
+		if now - tr.seen > 1.2: tr.gone = true
+		if tr.ts.is_empty():
+			if tr.gone: _forget(id)
+			continue
+		var b: Beast = beasts.get(id)
+		var s := _where(tr, t)
+		var at: Vector3 = s[0]
+		tr.now = s[3]
+		tr.vel = s[2]
+		if b == null:
+			if tr.gone or fresh <= 0:
+				if tr.gone: _tracks.erase(id)
+				continue
+			fresh -= 1
+			b = _add(id, int(tr.now[1]), tr.now[2] > 0.5)
+			# вдали появляется сразу, рядом вырастает: детёныш вылупился или зверь вышел из-за края
+			tr.grown = 1.0 if at.distance_to(me) > 60.0 or _tracks.size() > beasts.size() + 2 else 0.0
+		tr.grown = move_toward(tr.grown, 0.0 if tr.gone else 1.0, dt * 2.0)
+		if tr.gone and (tr.grown <= 0.0 or at.distance_to(me) > 60.0):
+			_forget(id)
+			continue
+		at += tr.hull.calm(dt)
+		var land := Land.height(at.x, at.z)
+		# в глубине держится на плаву
+		at.y = maxf(land, Land.water() - 0.75 * kinds[int(tr.now[1])].high)
+		b.drive(minf(dt, 0.05) if visible else minf(dt, 0.1), at, s[1], s[2])
+		if tr.grown < 1.0 or b.scale.x < 1.0: b.scale = Vector3.ONE * maxf(smoothstep(0.0, 1.0, tr.grown), 0.02)
+		b.anger = move_toward(b.anger, tr.now[10], dt * 3.0)
+		b.fear = move_toward(b.fear, tr.now[11], dt * 3.0)
+		_pose(b, int(tr.now[8]))
+		_gaze(b, int(tr.now[9]))
+		if at.distance_to(me) < REACH:
+			var h := tr.hull
+			h.at = b.position
+			h.yaw = b.rotation.y
+			h.vel = tr.vel
+			h.shape(b.body)
+			h.kilos = kilos(b)
+			_hulls.append(h)
+
+
+func _add(id: int, kind: int, cub: bool) -> Beast:
+	var b := Beast.make(kind, cub)
+	b.set_meta("id", id)
+	b.set_meta("kin", Vector2i(kind, int(cub)))
+	var traces: Traces = main.shore.traces
+	# следы и брызги только там, где их видно
+	b.stepped.connect(func(at: Vector3, yaw: float, r: float, how: int, force: float, way: Vector3) -> void: if _seen_here(at): traces.step(at, yaw, r, how, force, way))
+	b.lifted.connect(func(at: Vector3, r: float, force: float, way: Vector3) -> void: if _seen_here(at): traces.lift(at, r, force, way))
+	b.fell.connect(func(at: Vector3, speed: float, r: float, way: Vector3) -> void: if _seen_here(at): traces.fall(at, speed, r, way))
+	add_child(b)
+	beasts[id] = b
+	return b
+
+
+func _seen_here(at: Vector3) -> bool:
+	var cam := get_viewport().get_camera_3d()
+	return visible and cam != null and cam.global_position.distance_to(at) < 28.0
+
+
+func _drop(id: int) -> void:
+	if id in beasts:
+		beasts[id].queue_free()
+		beasts.erase(id)
+	if before and id_of(before) == id: before = null
+
+
+func _forget(id: int) -> void:
+	_drop(id)
+	_tracks.erase(id)
+
+
+func _rank() -> void:
+	var me: Vector3 = main.walk.position if main.walk.on else main.mine.position
+	_close.clear()
+	for b: Beast in beasts.values():
+		_close.append([b.position.distance_to(me), b])
+	_close.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+
+
+## Поза по тому, чем он занят. Единственное место, где о позах что-то знают.
+func _pose(b: CreatureView, act: int) -> void:
+	var stoop := 0.0
+	var high := 0.0
+	var lie := 0.0
+	var limp := 0.0
+	var crouch := 0.0
+	var bristle := 0.0
+	var chew := 0.0
+	match act:
+		GRAZE:
+			stoop = 1.0
+			chew = 0.6
+		FEAST:
+			stoop = 1.0
+			high = 0.12
+			chew = 1.0
+		DRINK:
+			stoop = 1.0
+			high = maxf(Land.water() - b.position.y, 0.0)
+			chew = 0.25
+		SLEEP, REST: lie = 1.0
+		CURIOUS: crouch = 0.15
+		THREAT: bristle = 1.0
+		FIGHT: bristle = 0.6
+		STALK: crouch = 1.0
+		DOWN: limp = 1.0
+	_hold(b, stoop, high, lie, limp, crouch, bristle)
+	if b.body.has_method("set_chew"): b.body.call("set_chew", chew)
+	if "doze" in b: b.set("doze", act in [SLEEP, DOWN])
+
+
+func _hold(b: CreatureView, stoop: float, high: float, lie: float, limp: float, crouch: float, bristle: float) -> void:
+	if b.body.has_method("set_pose"): b.body.call("set_pose", stoop, high, lie, limp, crouch, bristle)
+
+
+func _gesture(b: CreatureView, which: int) -> void:
+	if b.body.has_method("gesture"): b.body.call("gesture", which)
+
+
+func _gaze(b: Beast, eye: int) -> void:
+	var v := _who(eye)
+	if v and v != b: b.look_to(v.global_position + Vector3.UP * v.body.frame().z * 0.9)
+	else: b.look_free()
+
+
+## Игрок 0..3 или зверь 10 + номер.
+func _who(n: int) -> CreatureView:
+	return main.views.get(n) if n < 4 else beasts.get(n - 10)
+
+
+# --- случаи
+
+## Показанное отстаёт от снимков, и случай ждёт столько же: удар виден тогда же, когда рука дошла.
+func _soon(d: Dictionary) -> void:
+	_late.append([LATE, d])
+
+
+func _play(dt: float) -> void:
+	var ready: Array[Dictionary] = []
+	for e: Array in _late:
+		e[0] -= dt
+		if e[0] <= 0.0: ready.append(e[1])
+	_late = _late.filter(func(e: Array) -> bool: return e[0] > 0.0)
+	for d in ready:
+		tally[d.deed] = tally.get(d.deed, 0) + 1
+		_deed(d)
+		happened.emit(d)
+
+
+func _deed(d: Dictionary) -> void:
+	var v := _who(d.get("who", 255))
+	var me: int = main.net.slot
+	match d.deed:
+		"cry":
+			if v and visible and _ear(v, 45.0): Sounds.cry(v, d.what)
+		"swing":
+			if v and v != main.mine and visible: main.strikes.begin(v, d.n, d.aim, d.bite)
+		"struck":
+			# свой удар я уже видел и слышал
+			if v == null or not visible or d.by == me and d.who >= 10:
+				return
+			var by := _who(d.by)
+			main.strikes.feel(v, d.at, d.push, d.power)
+			if by: main.strikes.landed.emit(by, d.at, (d.push as Vector3).normalized(), d.power, Strikes.BODY)
+			if v == main.mine:
+				_panel.hurt(d.power)
+				Sounds.cry(v, Sounds.PAIN)
+		"sign":
+			if v and v != main.mine: _sign(v, d.sign)
+		"ate":
+			if v and visible:
+				var head := v.global_transform * (v.body.nodes()[0] as Vector3)
+				main.shore.traces.burst(head, Vector3.UP * 0.4, 6, 0.08, [Color(0.55, 0.10, 0.16, 0.8), Color(0.80, 0.52, 0.18, 0.8), Color(0.85, 0.80, 0.72, 0.8), Color(0.50, 0.12, 0.10, 0.8), Color(0.8, 0.78, 0.7, 0.8)][d.dish])
+				if _ear(v, 25.0): Sounds.eat(v)
+		"trust":
+			if d.slot == me: _trusted(d)
+		"fell":
+			if v and visible:
+				Sounds.cry(v, Sounds.PAIN)
+				main.shore.traces.fall(v.position, 3.0, v.body.frame().x, Vector3.ZERO)
+			if d.who == me: main.hud.tell("Без сил. Очнёшься у своего гнезда")
+		"woke":
+			if d.slot == me: _rise(true)
+		"born":
+			if d.beast in beasts and visible: Sounds.cry(beasts[d.beast], Sounds.GLAD)
+
+
+func _ear(v: CreatureView, far: float) -> bool:
+	var cam := get_viewport().get_camera_3d()
+	return cam != null and cam.global_position.distance_to(v.position) < far
+
+
+func _trusted(d: Dictionary) -> void:
+	var b: Beast = beasts.get(d.beast)
+	if b == null:
+		return
+	var name_: String = kinds[b.get_meta("kin").x].name
+	if d.up and d.now >= FRIEND: main.hud.tell("%s теперь твой друг" % name_)
+	elif not d.up and d.now == 0: main.hud.tell("%s тебе больше не верит" % name_)
+	if visible: Sounds.cry(b, Sounds.GLAD if d.up else Sounds.SNARL)
+
+
+## Спел, поклонился или подпрыгнул.
+func _sign(v: CreatureView, which: int) -> void:
+	_gesture(v, which)
+	if which != 1 and (v == main.mine or _ear(v, 40.0)): Sounds.cry(v, Sounds.CALL if which == 0 else Sounds.GLAD)
+
+
+# --- еда
+
+func _lay(rev: int, list: Array) -> void:
+	_rev = rev
+	var left := {}
+	for f: Dictionary in list:
+		left[f.id] = true
+		var old: Dictionary = foods.get(f.id, {})
+		if old and old.dish == f.dish and old.kind == f.kind and old.at.distance_to(f.at) < 0.05:
+			if old.left != f.left:
+				old.left = f.left
+				_portion(old)
+			continue
+		_pick_up(f.id)
+		f.node = _dish_mesh(f.dish, f.kind)
+		f.node.position = f.at
+		f.node.rotation.y = f.turn
+		add_child(f.node)
+		foods[f.id] = f
+		_portion(f)
+	for id: int in foods.keys():
+		if id not in left: _pick_up(id)
+
+
+func _pick_up(id: int) -> void:
+	if id in foods:
+		foods[id].node.queue_free()
+		foods.erase(id)
+	if tasty and tasty.id == id: tasty = {}
+
+
+## Съеденное видно: ягод на кусте меньше, туша тает.
+func _portion(f: Dictionary) -> void:
+	for n: Node in f.node.get_children():
+		if n.has_meta("portion"): n.visible = n.get_meta("portion") < f.left
+
+
+## ЗАГЛУШКА: простые тела вместо настоящих кустов и плодов. Дети с меткой `portion` это порции: видны, пока не съедены.
+func _dish_mesh(dish: int, _kind: int) -> Node3D:
+	var root := Node3D.new()
+	var put := func(size: Vector3, at: Vector3, c: Color, portion: int) -> void:
+		var m := SphereMesh.new()
+		m.radius = 0.5
+		m.height = 1.0
+		m.radial_segments = 16
+		m.rings = 8
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = c
+		mat.roughness = 0.6
+		m.material = mat
+		var n := MeshInstance3D.new()
+		n.mesh = m
+		n.position = at
+		n.scale = size
+		if portion >= 0: n.set_meta("portion", portion)
+		root.add_child(n)
+	match dish:
+		BERRY:
+			put.call(Vector3(0.9, 0.7, 0.9), Vector3(0, 0.3, 0), Color(0.13, 0.22, 0.08), -1)
+			for i in 6: put.call(Vector3.ONE * 0.10, Vector3(sin(i * 1.05) * 0.40, 0.42 + 0.06 * (i % 2), cos(i * 1.05) * 0.40), Color(0.62, 0.05, 0.12), i)
+		FRUIT: put.call(Vector3(0.24, 0.22, 0.24), Vector3(0, 0.10, 0), Color(0.80, 0.42, 0.10), 0)
+		SHELL: put.call(Vector3(0.22, 0.10, 0.18), Vector3(0, 0.04, 0), Color(0.82, 0.74, 0.66), 0)
+		MEAT: put.call(Vector3(0.9, 0.45, 0.5), Vector3(0, 0.18, 0), Color(0.38, 0.10, 0.08), 0)
+		_: put.call(Vector3(0.7, 0.10, 0.14), Vector3(0, 0.05, 0), Color(0.80, 0.77, 0.68), 0)
+	return root
+
+
+## Ноша у рта каждого, кто её несёт.
+func _carry() -> void:
+	for slot in 4:
+		var v: CreatureView = main.views.get(slot)
+		var what := holds(slot) if v else -1
+		var h: Array = _held.get(slot, [-1, null])
+		if h[0] != what:
+			if h[1]: h[1].queue_free()
+			var n: Node3D = null
+			if what >= 0:
+				n = _dish_mesh(FRUIT if what == BERRY else what, 255)
+				n.scale = Vector3.ONE * (0.8 if what in [BERRY, FRUIT, SHELL] else 0.4)
+				add_child(n)
+			h = [what, n]
+			_held[slot] = h
+		if h[1]:
+			# чуть впереди морды
+			var nodes := v.body.nodes()
+			var ahead := (nodes[0] - nodes[1]).normalized()
+			h[1].position = v.global_transform * (nodes[0] + ahead * 0.35 * v.body.frame().z - Vector3.UP * 0.05)
+			h[1].rotation.y = v.rotation.y
+
+
+# --- здоровье
+
+func _health() -> void:
+	for slot in 4:
+		var v: CreatureView = main.views.get(slot)
+		if v == null: continue
+		var fell := vitals[slot * 4 + 2] > 0.5
+		if v == main.mine:
+			fell = fell and main.walk.on
+			if fell and not _down:
+				_down = true
+				if main.walk.puppet == null: main.walk.puppet = Vector4.ZERO
+			elif not fell and _down: _rise()
+		if fell != v.get_meta("limp", false):
+			v.set_meta("limp", fell)
+			_hold(v, 0.0, 0.0, 0.0, float(fell), 0.0, 0.0)
+			if "doze" in v: v.set("doze", fell)
+
+
+## Очнулся: снова слушается. `home`: у своего гнезда.
+func _rise(home := false) -> void:
+	_down = false
+	if main.walk.puppet is Vector4 and main.walk.puppet == Vector4.ZERO: main.walk.puppet = null
+	if home and main.walk.on:
+		main.hud.dusk(0.5)
+		main.walk.start(main.mine.home, 0.0)
+		main.camera.start_chase(main.mine.body.frame(), 0.0, -main.mine.box().position.z)
+		main.hud.tell("Ты у своего гнезда")
+
+
+# --- клавиши
+
+## Что рядом: зверь, на которого смотрю, и еда у морды.
+func _aim() -> void:
+	before = null
+	tasty = {}
+	if not main.walk.on or _down:
+		return
+	var me: Vector3 = main.walk.position
+	var ahead: float = main.camera.yaw + PI
+	var best := 0.6
+	for b in near(10, 12.0):
+		if act_of(b) == DOWN: continue
+		var to := b.position - me
+		var far := Vector2(to.x, to.z).length()
+		var off := absf(angle_difference(ahead, atan2(to.x, to.z))) + far * 0.02
+		if off < best:
+			best = off
+			before = b
+	var size: Vector3 = main.mine.body.frame()
+	var nose := me + Vector3(sin(main.walk.yaw), 0, cos(main.walk.yaw)) * minf(main.mine.box().end.z, 1.2)
+	var close := 0.9 + 0.5 * size.x + 0.25 * size.z
+	for f: Dictionary in foods.values():
+		if f.left <= 0 or absf(f.at.x - nose.x) > 3.0: continue
+		var far := Vector2(f.at.x - nose.x, f.at.z - nose.z).length() - (0.35 if f.dish in [BERRY, MEAT] else 0.0)
+		if far < close:
+			close = far
+			tasty = f
+
+
+## Можно ли отдать ношу тому, кто перед носом.
+func can_give() -> bool:
+	return holds() >= 0 and before != null and before.position.distance_to(main.walk.position) < 3.2 + 0.5 * main.mine.body.frame().z
+
+
+## Что сейчас сделают E и F: пары для подсказки.
+func hints() -> Array[Array]:
+	var out: Array[Array] = []
+	if not main.walk.on or _down or main.walk.fly:
+		return out
+	if can_give(): out.append(["E", "угостить"])
+	elif tasty: out.append(["E", "изучить кость" if tasty.dish == BONE else "съесть: " + DISHES[tasty.dish]])
+	elif holds() >= 0 and holds() != BONE: out.append(["E", "съесть"])
+	if holds() >= 0: out.append(["F", "положить"])
+	elif tasty and tasty.dish != BONE: out.append(["F", "взять с собой"])
+	return out
+
+
+func use() -> void:
+	if can_give(): _ask({plea = "give", beast = id_of(before)})
+	elif tasty:
+		_ask({plea = "eat", food = tasty.id})
+		if tasty.dish != BONE: main.strikes.press(true, true)
+		main.strikes.press(false, true)
+	elif holds() >= 0 and holds() != BONE:
+		_ask({plea = "fed", what = SORT[holds()], much = 0.2})
+		Sounds.eat(main.mine)
+
+
+func grab() -> void:
+	if holds() >= 0: _ask({plea = "drop"})
+	elif tasty and tasty.dish != BONE:
+		_ask({plea = "take", food = tasty.id})
+
+
+func sign(which: int) -> void:
+	_sign(main.mine, which)
+	_ask({plea = "sign", sign = which})
+
+
+## Зовёт своих: друзья сбегаются.
+func summon() -> void:
+	main.sounds.call_out(Sounds.CALL)
+	_ask({plea = "call"})
+
+
+func _buttons() -> void:
+	if not main.walk.on:
+		return
+	for b: int in [JOY_BUTTON_B, JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_DPAD_UP]:
+		var on := Input.is_joy_button_pressed(0, b)
+		if on and not _pad.get(b, false):
+			if b == JOY_BUTTON_B: use()
+			elif b == JOY_BUTTON_DPAD_DOWN: grab()
+			else: summon()
+		_pad[b] = on
+
+
+func _unhandled_key_input(e: InputEvent) -> void:
+	var k := e as InputEventKey
+	if quiet or _down or k == null or not k.pressed or k.echo or k.ctrl_pressed or not main.walk.on:
+		return
+	match k.physical_keycode:
+		KEY_E: use()
+		KEY_F: grab()
+		KEY_Q: summon()
+		KEY_1: sign(0)
+		KEY_2: sign(1)
+		KEY_3: sign(2)
+		_: return
+	get_viewport().set_input_as_handled()

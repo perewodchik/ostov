@@ -16,6 +16,14 @@ signal cry_came(slot: int, what: int)
 signal hold_came(slot: int, what: int)
 ## Чужой удар: `kind` это blow, bite или hit.
 signal strike_came(slot: int, m: Dictionary)
+## Снимок зверей от хозяина: часы и числа, см. `flat` в crates/bridge/src/life.rs.
+signal herd_came(ms: int, seen: PackedFloat32Array)
+signal larder_came(rev: int, foods: Array)
+signal deed_came(d: Dictionary)
+## Гость просит хозяина: съесть, угостить, ударил зверя.
+signal plea_came(slot: int, p: Dictionary)
+## Хозяину: вошёл гость, ему нужно рассказать, что уже есть в мире.
+signal arrived(slot: int)
 signal player_gone(slot: int)
 signal players_changed
 
@@ -47,6 +55,7 @@ var _join_time := 0.0
 var _step := [] # где я сейчас
 var _step_in := 0.0
 var _where := {} # камень -> последнее место, чтобы не верить удару через весь берег
+var _pleas := {} # камень -> [с какого мига считаем, сколько просьб]
 var _blows := {} # камень -> когда бил и сколько раз с тех пор попал
 
 
@@ -111,6 +120,33 @@ func sky(hour: float, kind: int, runs: bool) -> void:
 		_send(0, Wire.sky(hour, kind, runs))
 
 
+## Мир зверей считает этот компьютер: он хозяин или играет один.
+func rules() -> bool:
+	return state in [ALONE, HOST]
+
+
+## Гости по местам.
+func guests() -> Array:
+	return _slots.values()
+
+
+## Хозяин шлёт готовое: одному гостю или всем, если `to` меньше нуля.
+func tell(bytes: PackedByteArray, to := -1, sure := true) -> void:
+	if _peer == null or state != HOST:
+		return
+	if to < 0:
+		_send(0, bytes, sure)
+	elif _slots.find_key(to) != null:
+		_send(_slots.find_key(to), bytes, sure)
+
+
+## Гость просит хозяина.
+func plea(p: Dictionary) -> void:
+	if _peer and state == GUEST:
+		var b := Wire.plea(slot, p)
+		if b: _send(1, b)
+
+
 func host() -> String:
 	leave("")
 	var p := ENetMultiplayerPeer.new()
@@ -159,6 +195,7 @@ func leave(reason: String) -> void:
 	_bodies.clear()
 	_where.clear()
 	_blows.clear()
+	_pleas.clear()
 	state = ALONE
 	slot = 0
 	for s: int in others:
@@ -292,6 +329,16 @@ func _take(from: int, bytes: PackedByteArray) -> void:
 						_send(other, Wire.hold(who, m.what))
 		"sky" when state == GUEST and from == 1:
 			sky_came.emit(m.hour, m.sky, m.runs)
+		"herd" when state == GUEST and from == 1:
+			herd_came.emit(m.ms, m.seen)
+		"larder" when state == GUEST and from == 1:
+			larder_came.emit(m.rev, m.foods)
+		"deed" when state == GUEST and from == 1:
+			deed_came.emit(m.deed)
+		"plea" when state == HOST:
+			var who: int = _slots.get(from, -1)
+			if who >= 0 and who in _bodies and _asks(who, m.plea):
+				plea_came.emit(who, m.plea)
 		"bye" when state == GUEST:
 			_bodies.erase(m.who)
 			player_gone.emit(m.who)
@@ -319,6 +366,19 @@ func _fair(who: int, m: Dictionary) -> bool:
 	return there.is_finite() and there.distance_to(_where[who][0]) < 9.0
 
 
+## Просьбы честного гостя: он на берегу, просит не чаще, чем успевают пальцы, и бьёт того, кто рядом.
+func _asks(who: int, p: Dictionary) -> bool:
+	if who not in _where or _where[who][1] == 0:
+		return false
+	var now := Time.get_ticks_msec()
+	var n: Array = _pleas.get(who, [now, 0])
+	if now - n[0] > 1000:
+		n = [now, 0]
+	n[1] += 1
+	_pleas[who] = n
+	return n[1] <= 15 and (p.plea != "hit" or (p.at as Vector3).distance_to(_where[who][0]) < 9.0)
+
+
 func _guest_came(id: int) -> void:
 	var free := [1, 2, 3].filter(func(s: int) -> bool: return s not in _slots.values())
 	if free.is_empty():
@@ -329,6 +389,7 @@ func _guest_came(id: int) -> void:
 	_send(id, Wire.body(0, _rev, _mine))
 	for who: int in _bodies:
 		_send(id, Wire.body(who, _bodies[who].rev, _bodies[who].body))
+	arrived.emit(free[0])
 	players_changed.emit()
 
 

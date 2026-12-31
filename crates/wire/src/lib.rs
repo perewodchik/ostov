@@ -1,13 +1,18 @@
 //! Сообщения домашней сети. Всё, что пришло снаружи, проходит через [`open`]:
 //! она либо отдаёт проверенное сообщение, либо ничего.
 use creature::Genome;
+use life::{ACTS, BEASTS, DISHES, Deed, FOODS, Food, KINDS, NOBODY, Plea, Shot};
 use serde::{Deserialize, Serialize};
 
 /// Меняется, когда старая и новая сборки перестают понимать друг друга.
-pub const PROTOCOL: u16 = 9;
+pub const PROTOCOL: u16 = 10;
 pub const PLAYERS: u8 = 4;
 /// Сильнее чужой удар никого не толкнёт, м/с.
 pub const SHOVE: f32 = 12.0;
+/// Сколько зверей влезает в один снимок: он должен уместиться в одну посылку.
+pub const SHOWN: usize = 48;
+/// Дальше этого от начала мира никто не бывает, м.
+const FAR: f32 = 320.0;
 const MAGIC: [u8; 4] = *b"OSTV";
 const MAX: usize = 9000;
 
@@ -36,6 +41,14 @@ pub enum Message {
     Sky { hour: u16, kind: u8, runs: bool },
     /// Что в лапах: 0 пусто, 1 рыба, с 2 по 5 игрок с этим номером камня, 6: сам вырвался из чужих лап.
     Hold { who: u8, what: u8 },
+    /// Звери вокруг игрока, десять раз в секунду. Говорит только хозяин.
+    Herd { shot: Shot },
+    /// Вся еда на берегу. `rev` растёт с каждой переменой. Говорит только хозяин.
+    Larder { rev: u32, foods: Vec<Food> },
+    /// Случай из жизни зверей. Говорит только хозяин.
+    Deed { deed: Deed },
+    /// Игрок просит хозяина: ударил зверя, съел, угостил.
+    Plea { who: u8, plea: Plea },
 }
 
 /// Сколько разных криков бывает.
@@ -84,14 +97,86 @@ pub fn open(b: &[u8]) -> Option<Opened> {
             Message::Hold { who, what } => *who < PLAYERS && *what <= 6 && *what != who + 2,
             Message::Cry { who, what } => *who < PLAYERS && *what < CRIES,
             Message::Move { who, at, yaw, vel, .. } => *who < PLAYERS && yaw.is_finite() && yaw.abs() < 1e4 && at.iter().all(|v| v.abs() < 300.0) && vel.iter().all(|v| v.abs() < 60.0),
+            Message::Herd { shot } => fine_shot(shot),
+            Message::Larder { foods, .. } => foods.len() <= FOODS && foods.iter().all(fine_food),
+            Message::Deed { deed } => fine_deed(deed),
+            Message::Plea { who, plea } => *who < PLAYERS && fine_plea(plea),
             Message::Blow { who, .. } | Message::Bite { who, .. } => *who < PLAYERS,
             Message::Hit { who, whom, at, push, power, .. } => *who < PLAYERS && *whom < PLAYERS && who != whom && *power <= 100 && at.iter().all(|v| v.abs() < 300.0) && push.iter().all(|v| v.abs() <= SHOVE),
         };
     ok.then_some(Opened::Fine(m))
 }
 
+fn near(p: glam::Vec3) -> bool {
+    p.is_finite() && p.x.abs() < FAR && p.z.abs() < FAR && p.y.abs() < 200.0
+}
+
+fn part(v: f32) -> bool {
+    (0.0..=1.0).contains(&v)
+}
+
+/// Игрок 0..3, зверь 10 + номер.
+fn body(who: u8) -> bool {
+    who < PLAYERS || (10..10 + BEASTS as u8).contains(&who)
+}
+
+fn species(k: u8) -> bool {
+    (k as usize) < KINDS.len()
+}
+
+fn fine_shot(s: &Shot) -> bool {
+    let vital = |v: &life::Vital| v.hp <= 100 && v.food <= 100 && v.holds <= DISHES;
+    s.beasts.len() <= SHOWN
+        && s.folk.iter().all(vital)
+        && s.beasts.iter().enumerate().all(|(i, b)| {
+            (b.id as usize) < BEASTS
+                && species(b.kind)
+                && b.at.iter().all(|v| (*v as f32).abs() < FAR * 100.0)
+                && (b.act as u8) < ACTS
+                && (b.eye == NOBODY || body(b.eye))
+                && b.anger < 16
+                && b.fear < 16
+                && b.hp <= 100
+                && b.trust.iter().all(|t| *t < 16)
+                && s.beasts[..i].iter().all(|o| o.id != b.id)
+        })
+}
+
+fn fine_food(f: &Food) -> bool {
+    near(f.at) && f.turn.is_finite() && f.turn.abs() < 100.0 && f.left <= 100 && (f.kind == NOBODY || species(f.kind))
+}
+
+fn push_ok(p: glam::Vec3) -> bool {
+    p.is_finite() && p.abs().max_element() <= SHOVE
+}
+
+fn fine_deed(d: &Deed) -> bool {
+    match *d {
+        Deed::Cry { who, what } => body(who) && what < CRIES + 2,
+        Deed::Swing { who, aim, .. } => body(who) && aim[0].abs() < 4.0 && (aim[1].is_nan() || aim[1].abs() < 20.0),
+        Deed::Struck { who, by, at, push, power } => body(who) && (body(by) || by == NOBODY) && near(at) && push_ok(push) && part(power),
+        Deed::Sign { who, .. } | Deed::Ate { who, .. } => body(who),
+        Deed::Trust { beast, slot, now, .. } => (beast as usize) < BEASTS && slot < PLAYERS && now < 16,
+        Deed::Fell { who, by } => body(who) && (body(by) || by == NOBODY),
+        Deed::Woke { slot } => slot < PLAYERS,
+        Deed::Born { beast } => (beast as usize) < BEASTS,
+        Deed::Gift { slot, kind, .. } => slot < PLAYERS && species(kind),
+    }
+}
+
+fn fine_plea(p: &Plea) -> bool {
+    match *p {
+        Plea::Hit { beast, at, push, power, .. } => (beast as usize) < BEASTS && near(at) && push_ok(push) && part(power),
+        Plea::Give { beast } => (beast as usize) < BEASTS,
+        Plea::Fed { what, much } => what < 4 && part(much),
+        Plea::Eat { .. } | Plea::Take { .. } | Plea::Drop | Plea::Sign { .. } | Plea::Roar | Plea::Call => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use glam::Vec3;
+    use life::{Act, Dish, Gift, Seen, Sign, Vital};
     use super::*;
 
     fn all() -> Vec<Message> {
@@ -108,7 +193,61 @@ mod tests {
             Message::Bite { who: 2, ms: 123_800, n: 3, aim: [20, -128] },
             Message::Sky { hour: 2399, kind: 2, runs: true },
             Message::Hold { who: 1, what: 5 },
+            Message::Herd { shot: crowd(3) },
+            Message::Larder { rev: 9, foods: vec![Food { id: 159, dish: Dish::Bone, kind: 7, at: Vec3::new(1.0, 2.0, -200.0), turn: 1.0, left: 3 }] },
+            Message::Deed { deed: Deed::Struck { who: 10, by: 3, at: Vec3::ONE, push: Vec3::new(1.0, 2.0, 3.0), power: 0.5 } },
+            Message::Deed { deed: Deed::Trust { beast: 119, slot: 3, now: 15, up: true } },
+            Message::Deed { deed: Deed::Gift { slot: 1, gift: Gift::Friend, kind: 7 } },
+            Message::Deed { deed: Deed::Swing { who: 129, n: 250, bite: true, aim: [0.5, 1.0] } },
+            Message::Plea { who: 2, plea: Plea::Hit { beast: 7, at: Vec3::ONE, push: Vec3::X, power: 1.0, bite: false } },
+            Message::Plea { who: 2, plea: Plea::Sign { sign: Sign::Hop } },
+            Message::Plea { who: 2, plea: Plea::Fed { what: 2, much: 0.3 } },
         ]
+    }
+
+    fn crowd(n: usize) -> Shot {
+        let one = |i: usize| Seen { id: i as u8 + 60, kind: 7, cub: true, at: [-28_000, 28_000], yaw: 250, vel: [-70, 70], act: Act::Stalk, eye: 129, anger: 15, fear: 15, hp: 100, trust: [15; 4] };
+        Shot { ms: 3_600_000, beasts: (0..n).map(one).collect(), folk: [Vital { hp: 100, food: 100, down: true, holds: 5 }; 4] }
+    }
+
+    #[test]
+    fn a_full_herd_fits_one_packet() {
+        let long = seal(&Message::Herd { shot: crowd(SHOWN) }).len();
+        assert!(long < 1200, "{long}");
+        assert!(open(&seal(&Message::Herd { shot: crowd(SHOWN + 1) })).is_none());
+        let food = Food { id: 255, dish: Dish::Meat, kind: 7, at: Vec3::splat(100.0), turn: 6.0, left: 100 };
+        let all = seal(&Message::Larder { rev: u32::MAX, foods: vec![food; FOODS] }).len();
+        assert!(all < MAX, "{all}");
+    }
+
+    #[test]
+    fn wild_nonsense_is_dropped() {
+        let bad = |m: Message| assert_eq!(open(&seal(&m)), None, "{m:?}");
+        let herd = |f: &dyn Fn(&mut Shot)| {
+            let mut s = crowd(2);
+            f(&mut s);
+            bad(Message::Herd { shot: s });
+        };
+        herd(&|s| s.beasts[1].id = s.beasts[0].id);
+        herd(&|s| s.beasts[0].id = BEASTS as u8);
+        herd(&|s| s.beasts[0].kind = 8);
+        herd(&|s| s.beasts[0].at[0] = i16::MIN);
+        herd(&|s| s.beasts[0].eye = 5);
+        herd(&|s| s.beasts[0].trust[2] = 16);
+        herd(&|s| s.beasts[0].hp = 101);
+        herd(&|s| s.folk[1].food = 101);
+        for v in [f32::NAN, f32::INFINITY, 1e9] {
+            let at = Vec3::new(0.0, 0.0, v);
+            bad(Message::Larder { rev: 1, foods: vec![Food { id: 1, dish: Dish::Berry, kind: NOBODY, at, turn: 0.0, left: 1 }] });
+            bad(Message::Plea { who: 1, plea: Plea::Hit { beast: 1, at, push: Vec3::ZERO, power: 0.1, bite: false } });
+            bad(Message::Plea { who: 1, plea: Plea::Hit { beast: 1, at: Vec3::ZERO, push: at, power: 0.1, bite: false } });
+            bad(Message::Plea { who: 1, plea: Plea::Fed { what: 1, much: v } });
+            bad(Message::Deed { deed: Deed::Struck { who: 1, by: 12, at, push: Vec3::ZERO, power: 0.1 } });
+            bad(Message::Deed { deed: Deed::Swing { who: 11, n: 1, bite: true, aim: [v, 0.0] } });
+        }
+        bad(Message::Plea { who: 4, plea: Plea::Roar });
+        bad(Message::Deed { deed: Deed::Cry { who: 7, what: 1 } });
+        bad(Message::Deed { deed: Deed::Gift { slot: 0, gift: Gift::Bone, kind: 8 } });
     }
 
     #[test]

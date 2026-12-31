@@ -113,16 +113,13 @@ func _strike(bite := false) -> void:
 	var up := (-0.12 if bite else 0.2) if main.camera.pitch > 0.45 else size.z * 1.25 if main.camera.pitch < 0.0 else NAN
 	var gap := 9.0
 	var best := 1.0
-	for f: FarWalk in main.far.values():
-		if f.home:
-			continue
-		var to: Vector3 = f.view.position - walk.position
+	for v in _foes():
+		var to: Vector3 = v.position - walk.position
 		var far := Vector2(to.x, to.z).length()
-		var thick: float = f.view.body.frame().x
 		var off := absf(angle_difference(ahead, atan2(to.x, to.z)))
-		if off > best or far > _reach(NAN, bite) + f.view.box().size.length() * 0.5 + 1.3:
+		if off > best or far > _reach(NAN, bite) + v.box().size.length() * 0.5 + 1.3:
 			continue
-		var spot := _spot(f.view, atan2(to.x, to.z), far, bite)
+		var spot := _spot(v, atan2(to.x, to.z), far, bite)
 		if spot.y < 1.3:
 			best = off
 			gap = spot.y
@@ -147,6 +144,16 @@ func _strike(bite := false) -> void:
 		main.net.bite(_count, aim)
 	else:
 		main.net.blow(_count, aim)
+
+
+## В кого можно целиться: соседи на берегу и дикие звери рядом. Своих друзей удар сам не ищет.
+func _foes() -> Array[CreatureView]:
+	var all: Array[CreatureView] = []
+	for f: FarWalk in main.far.values():
+		if not f.home: all.append(f.view)
+	for b in main.life.near(8, 12.0):
+		if not main.life.is_friend(b): all.append(b)
+	return all
 
 
 func _reach(y: float, bite: bool) -> float:
@@ -218,8 +225,12 @@ func _follow(v: CreatureView, e: Dictionary, dt: float) -> void:
 func _players(v: CreatureView, e: Dictionary, limb: int, from: Vector3, to: Vector3, r: float, way: Vector3, power: float, dt: float) -> bool:
 	# большой зверь не обязан попадать с точностью до пальца
 	var slack: float = 0.03 + 0.06 * v.body.frame().z
-	for slot: int in main.views:
-		var o: CreatureView = main.views[slot]
+	# дикие звери идут под номерами от десяти
+	var who := {}
+	for slot: int in main.views: who[slot] = main.views[slot]
+	for b in main.life.near(8, 12.0): who[10 + main.life.id_of(b)] = b
+	for slot: int in who:
+		var o: CreatureView = who[slot]
 		if o == v or o.position.distance_to(to) > o.box().size.length() + 0.5:
 			continue
 		var into := o.global_transform.affine_inverse()
@@ -241,7 +252,9 @@ func _players(v: CreatureView, e: Dictionary, limb: int, from: Vector3, to: Vect
 				var push := (Vector3(out.x, 0, out.z).normalized() * 0.8 + Vector3(way.x, 0, way.z) * 0.45).normalized()
 				var lift: float = [0.22, 0.10, 0.34, 0.12, 0.16, 0.26, 0.0][v.body.blow()] + 0.15 * power
 				push = (push + Vector3.UP * lift) * (1.4 + 4.6 * power)
-				if not (slot in main.far and main.far[slot].home):
+				if slot >= 10:
+					main.life.strike(slot - 10, at, push, power, v.body.blow() >= 3)
+				elif not (slot in main.far and main.far[slot].home):
 					main.net.hit(slot, at, push, power)
 				feel(o, at, push, power)
 			landed.emit(v, at, way, power, BODY)

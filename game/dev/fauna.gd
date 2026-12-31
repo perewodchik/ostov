@@ -1,0 +1,353 @@
+extends Node
+# Дикие звери: живут ли, видны ли одинаково у двоих, слушается ли хозяин просьб.
+#   tools/robot.sh fauna=check                   один, без картинки: ходят по земле, не прыгают, еда, угощение, удар, обморок
+#   tools/robot.sh fauna=host                    в одном окне, а в другом fauna=127.0.0.1; ещё tools/bad_network.py 47900 47810 100 5 и fauna=127.0.0.1:47900
+#   tools/robot.sh fauna=папка [secs=6] [kind=0] [skip=4] [hour=10] [away=5] [ui=0]    кадры рядом со стаей этого вида
+var main: Node3D
+var args := {}
+var bot: Node
+var w: Walk
+var life: Life
+var bad := 0
+var log_ := {} # миг хозяина, мс -> {номер: [x, z, дело]}
+
+
+func expect(ok: bool, what: String) -> void:
+	print("верно   " if ok else "НЕВЕРНО ", what)
+	bad += int(not ok)
+
+
+func wait(sec: float) -> void:
+	var t := 0.0
+	while t < sec:
+		await get_tree().process_frame
+		t += get_process_delta_time()
+
+
+## Ждёт, пока `ok` не станет правдой.
+func until(ok: Callable, sec: float) -> bool:
+	var t := 0.0
+	while t < sec:
+		if ok.call(): return true
+		await get_tree().process_frame
+		t += get_process_delta_time()
+	return ok.call()
+
+
+func _ready() -> void:
+	bot = get_parent()
+	w = main.walk
+	life = main.life
+	main.mine.body.preset(int(args.get("who", "p1").substr(1)))
+	await bot.settle(main.mine)
+	if args.fauna == "check":
+		Engine.max_fps = 60
+		await _check()
+	elif args.fauna == "host" or "127." in args.fauna or "192." in args.fauna:
+		Engine.max_fps = 60
+		await _pair()
+	else:
+		await _film()
+	print("ИТОГ: ", "всё верно" if bad == 0 else "ошибок %d" % bad)
+	if args.fauna == "host": await get_tree().create_timer(3.0).timeout
+	get_tree().quit(bad)
+
+
+func key(k: Key) -> void:
+	for on: bool in [true, false]:
+		var e := InputEventKey.new()
+		e.physical_keycode = k
+		e.pressed = on
+		Input.parse_input_event(e)
+		await get_tree().process_frame
+
+
+## Встать в `far` метрах от места, лицом к нему.
+func stand(at: Vector3, far: float) -> void:
+	var out := Vector3(w.position.x - at.x, 0, w.position.z - at.z).normalized()
+	if out == Vector3.ZERO: out = Vector3.BACK
+	var p := at + out * far
+	p.y = Land.height(p.x, p.z)
+	w.start(p, atan2(-out.x, -out.z))
+	face(at)
+
+
+func face(at: Vector3) -> void:
+	main.camera.yaw = atan2(at.x - w.position.x, at.z - w.position.z) + PI
+	main.camera._idle = -99.0
+
+
+func nearest(ok := func(_b: Beast) -> bool: return true) -> Beast:
+	for b in life.near(99, 999.0):
+		if ok.call(b): return b
+	return null
+
+
+## Подходит к зверю и держится рядом, пока не скажут хватит.
+func chase(b: Beast, far: float, sec: float, enough: Callable) -> bool:
+	var t := 0.0
+	while t < sec and is_instance_valid(b):
+		if enough.call(): return true
+		face(b.position)
+		var d := Vector2(b.position.x - w.position.x, b.position.z - w.position.z).length()
+		if d > 12.0: stand(b.position, 3.0)
+		w.puppet = Vector4(0, 1.0 if d > far else 0.0, float(d > far + 1.5), 0)
+		await get_tree().process_frame
+		t += get_process_delta_time()
+	w.puppet = Vector4.ZERO
+	return enough.call()
+
+
+func eat() -> void:
+	var food := {}
+	await until(func() -> bool: return life.foods.values().any(func(f: Dictionary) -> bool: return f.left > 0 and f.dish == Life.BERRY), 3.0)
+	for f: Dictionary in life.foods.values():
+		if f.left > 0 and f.dish == Life.BERRY and (food.is_empty() or f.at.distance_to(w.position) < food.at.distance_to(w.position)): food = f
+	expect(not food.is_empty(), "есть куст с ягодами, всего еды %d" % life.foods.size())
+	if food.is_empty(): return
+	stand(food.at, 1.0)
+	await until(func() -> bool: return not life.tasty.is_empty(), 2.0)
+	await wait(0.3) # хозяин узнаёт, где я, не мгновенно
+	expect(not life.tasty.is_empty(), "у куста подсказка: %s" % str(life.hints()))
+	if life.tasty.is_empty(): return
+	var id: int = life.tasty.id
+	var left: int = life.foods[id].left
+	await key(KEY_E)
+	await until(func() -> bool: return id not in life.foods or life.foods[id].left < left, 2.0)
+	expect(id not in life.foods or life.foods[id].left == left - 1, "съел порцию")
+	expect(await until(func() -> bool: return life.tally.get("ate", 0) > 0, 1.0), "и это видно")
+	await wait(0.8)
+	await key(KEY_F)
+	expect(await until(func() -> bool: return life.holds() >= 0, 2.0), "взял порцию с собой")
+
+
+func give() -> void:
+	var b := nearest(func(o: Beast) -> bool: return life.kinds[o.kind].grass and life.act_of(o) != Life.DOWN)
+	if b == null or life.holds() < 0:
+		expect(false, "некого угощать")
+		return
+	var was := life.trust(b)
+	stand(b.position, 2.8)
+	var can := await chase(b, 1.8, 12.0, func() -> bool: return life.can_give() and life.before == b)
+	expect(can, "подошёл с угощением: %s" % life.kinds[b.kind].name)
+	await key(KEY_E)
+	var up := await until(func() -> bool: return is_instance_valid(b) and life.trust(b) > was, 3.0)
+	expect(up, "доверие выросло: было %d, стало %d" % [was, life.trust(b) if is_instance_valid(b) else -1])
+	expect(life.holds() < 0, "ноша отдана")
+
+
+func fight(ok := func(o: Beast) -> bool: return o.kind != 5) -> void:
+	var b := nearest(func(o: Beast) -> bool: return ok.call(o) and not o.cub and o.body.frame().z > 0.5 and life.act_of(o) != Life.DOWN)
+	var got := [0]
+	main.strikes.landed.connect(func(v: CreatureView, _a: Vector3, _w: Vector3, _p: float, what: int) -> void: if v == main.mine and what == 0: got[0] += 1)
+	var id := life.id_of(b)
+	var was: float = life._tracks[id].now[12]
+	stand(b.position, 2.2)
+	for n in 5:
+		if not is_instance_valid(b): break
+		await chase(b, main.mine.body.reach_out(0.6) + 0.5, 4.0, func() -> bool: return b.position.distance_to(w.position) < main.mine.body.reach_out(0.6) + 0.6)
+		main.strikes.press(true)
+		await wait(0.1)
+		main.strikes.press(false)
+		await wait(0.9)
+		if got[0] >= 2: break
+	expect(got[0] > 0, "мой удар находит зверя: %s, раз %d" % [life.kinds[b.kind].name if is_instance_valid(b) else "?", got[0]])
+	var less := await until(func() -> bool: return id not in life._tracks or life._tracks[id].now[12] < was, 2.0)
+	expect(less, "и ему больно: было %d, стало %d" % [was, life._tracks[id].now[12] if id in life._tracks else 0.0])
+
+
+func _check() -> void:
+	expect(await until(func() -> bool: return life.beasts.size() > 12, 4.0), "зверей рядом: %d" % life.beasts.size())
+	main.go(true)
+	w.puppet = Vector4.ZERO
+	var from := {}
+	var last := {}
+	var jump := 0.0
+	var off := 0.0
+	var cost := 0
+	var n := 0
+	var t := 0.0
+	while t < 8.0:
+		var us := Time.get_ticks_usec()
+		life._process(0.0)
+		cost += Time.get_ticks_usec() - us
+		n += 1
+		await get_tree().process_frame
+		var dt := get_process_delta_time()
+		t += dt
+		for id: int in life.beasts:
+			var b: Beast = life.beasts[id]
+			if id not in from: from[id] = b.position
+			if id in last: jump = maxf(jump, Vector2(b.position.x - last[id].x, b.position.z - last[id].z).length() - 9.0 * dt)
+			last[id] = b.position
+			var land := Land.height(b.position.x, b.position.z)
+			if land > Land.water(): off = maxf(off, absf(b.position.y - land))
+	print(">> показ всех зверей: %.2f мс на кадр, зверей %d" % [cost / 1000.0 / n, life.beasts.size()])
+	var went := life.beasts.keys().filter(func(id: int) -> bool: return life.beasts[id].position.distance_to(from[id]) > 0.5).size()
+	expect(went >= 3, "ходят: %d из %d" % [went, life.beasts.size()])
+	expect(jump < 0.12, "не прыгают: лишнего за кадр %.2f м" % jump)
+	expect(off < 0.02, "стоят на земле: мимо на %.3f м" % off)
+	await eat()
+	await give()
+	await fight()
+	# упереться в зверя: сквозь него не пройти
+	var b := nearest(func(o: Beast) -> bool: return o.kind == 2 and not o.cub)
+	if b:
+		stand(b.position, 3.5)
+		var close := 9.0
+		t = 0.0
+		while t < 2.5:
+			face(b.position)
+			w.puppet = Vector4(0, 0.8, 0, 0)
+			await get_tree().process_frame
+			t += get_process_delta_time()
+			var c := w.hull._clash(life._tracks[life.id_of(b)].hull, Vector3.ZERO, 0.0)
+			if c: close = minf(close, -c.deep)
+		w.puppet = Vector4.ZERO
+		expect(close > -0.30, "в зверя упираюсь: вошёл на %.2f м" % maxf(-close, 0.0))
+	await _faint()
+	# за стол и обратно: звери не мешают лепить
+	main.go(false)
+	await wait(0.5)
+	expect(not life.visible, "за лепкой зверей не видно")
+	main.go(true)
+	await wait(0.5)
+	expect(life.visible and life.beasts.size() > 5, "на берегу они снова есть")
+	print(">> случаев: ", life.tally)
+
+
+## Упасть без сил и очнуться дома. Злим самого большого.
+func _faint() -> void:
+	w.puppet = null
+	var b := nearest(func(o: Beast) -> bool: return o.kind == 5)
+	if b == null:
+		return
+	stand(b.position, 2.2)
+	var fell := false
+	for i in 40:
+		if not is_instance_valid(b): break
+		life.strike(life.id_of(b), b.position + Vector3.UP * 0.5, Vector3.ZERO, 0.2, false)
+		if b.position.distance_to(w.position) > 3.0 and not life._down: stand(b.position, 2.0)
+		if await until(func() -> bool: return life._down, 0.8):
+			fell = true
+			break
+	expect(fell, "Клыкач свалил меня: здоровье %d" % life.hp())
+	if fell:
+		var home := await until(func() -> bool: return not life._down, 20.0)
+		await wait(0.3)
+		expect(home and w.position.distance_to(main.mine.home) < 3.0, "очнулся дома, здоровье %d" % life.hp())
+		expect(w.puppet == null, "и снова слушаюсь")
+	w.puppet = Vector4.ZERO
+
+
+func note() -> void:
+	var all := {}
+	for id: int in life.beasts:
+		var b: Beast = life.beasts[id]
+		all[id] = [b.position.x, b.position.z, life.act_of(b)]
+	log_[int(life.moment() * 1000.0)] = all
+
+
+func _pair() -> void:
+	var net: Net = main.net
+	var hosts: bool = args.fauna == "host"
+	var me := "хозяин" if hosts else "гость"
+	if hosts: net.host()
+	else: net.join(args.fauna)
+	while net.players() < 2 or main.views.size() < 2: await get_tree().process_frame
+	for v: CreatureView in main.views.values(): await bot.settle(v)
+	main.go(true)
+	w.puppet = Vector4.ZERO
+	await until(func() -> bool: return main.far.size() > 0 and not main.far.values()[0].home, 10.0)
+	expect(await until(func() -> bool: return life.beasts.size() > 12, 6.0), me + ": видит зверей: %d" % life.beasts.size())
+	await wait(2.0)
+	var t := 0.0
+	while t < 6.0:
+		note()
+		await get_tree().process_frame
+		t += get_process_delta_time()
+	var file := "/tmp/fauna_host.bin"
+	if hosts:
+		var f := FileAccess.open(file + "_", FileAccess.WRITE)
+		f.store_var(log_)
+		f.close()
+		DirAccess.rename_absolute(file + "_", file)
+		# гость тем временем ест, угощает и дерётся
+		expect(await until(func() -> bool: return life.tally.get("struck", 0) > 0 and life.tally.get("ate", 0) > 0, 60.0), "хозяин: видит, как гость ел и бил: %s" % str(life.tally))
+		await until(func() -> bool: return net.players() < 2, 20.0)
+		return
+	await wait(1.5)
+	await _compare(file)
+	expect(await until(func() -> bool: return life.tally.get("cry", 0) + life.tally.get("swing", 0) + life.tally.get("sign", 0) > 0, 8.0), "гость: случаи доходят: %s" % str(life.tally))
+	await eat()
+	await give()
+	await fight()
+	print(">> случаев у гостя: ", life.tally)
+	net.leave("")
+	expect(await until(func() -> bool: return life.beasts.size() > 5, 4.0), "гость: ушёл из игры, и ожил свой берег: %d" % life.beasts.size())
+
+
+## Одно и то же ли видели оба в один и тот же миг хозяйских часов.
+func _compare(file: String) -> void:
+	expect(await until(func() -> bool: return FileAccess.file_exists(file), 10.0), "гость: хозяин записал своё")
+	var his: Dictionary = FileAccess.open(file, FileAccess.READ).get_var()
+	DirAccess.remove_absolute(file)
+	var times := his.keys()
+	times.sort()
+	var worst := 0.0
+	var sum := 0.0
+	var n := 0
+	var other := 0
+	var alone := 0
+	for ms: int in log_:
+		var i := times.bsearch(ms)
+		if i <= 0 or i >= times.size(): continue
+		var a: Dictionary = his[times[i - 1]]
+		var b: Dictionary = his[times[i]]
+		var k := float(ms - times[i - 1]) / maxf(times[i] - times[i - 1], 1.0)
+		if times[i] - times[i - 1] > 80: continue
+		for id: int in log_[ms]:
+			if id not in a or id not in b:
+				alone += 1
+				continue
+			var mine: Array = log_[ms][id]
+			var off := Vector2(lerpf(a[id][0], b[id][0], k) - mine[0], lerpf(a[id][1], b[id][1], k) - mine[1]).length()
+			worst = maxf(worst, off)
+			sum += off
+			n += 1
+			other += int(mine[2] != a[id][2] and mine[2] != b[id][2])
+	expect(n > 500 and worst < 0.7, "гость: звери там же, где у хозяина: в среднем %.3f м, хуже всего %.2f м, сверено %d" % [sum / maxi(n, 1), worst, n])
+	expect(other < n * 0.03, "гость: и заняты тем же: разошлось %d из %d" % [other, n])
+	expect(alone < n * 0.02, "гость: лишних зверей нет: %d" % alone)
+
+
+func _film() -> void:
+	DirAccess.make_dir_recursive_absolute(args.fauna)
+	if "hour" in args: main.weather.set_now(float(args.hour), 0)
+	await until(func() -> bool: return life.beasts.size() > 5, 4.0)
+	main.go(true)
+	w.puppet = Vector4.ZERO
+	var kind := int(args.get("kind", "0"))
+	await until(func() -> bool: return life._tracks.size() <= life.beasts.size(), 5.0)
+	var b := nearest(func(o: Beast) -> bool: return o.kind == kind and not o.cub)
+	if b == null: b = nearest()
+	for v: Beast in life.beasts.values(): await bot.settle(v)
+	stand(b.position, float(args.get("away", "5")))
+	if args.get("ui", "1") == "0": main.hud.visible = false
+	main.hud._keys_left = 0.0
+	await wait(1.0)
+	face(b.position)
+	var skip := int(args.get("skip", "4"))
+	var n := 0
+	var shot := 0
+	var t := 0.0
+	while t < float(args.get("secs", "4")):
+		if is_instance_valid(b): face(b.position)
+		await get_tree().process_frame
+		t += get_process_delta_time()
+		n += 1
+		if n % skip == 0:
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_jpg("%s/%04d.jpg" % [args.fauna, shot], 0.9)
+			print("кадр ", shot)
+			shot += 1

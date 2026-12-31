@@ -7,11 +7,13 @@ pub mod wild;
 pub use kinds::{KINDS, Kind, kind};
 pub use wild::Wild;
 
+pub use glam;
+
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
 /// Сколько зверей бывает разом: номер занимает байт, и снимок должен влезать в одну посылку.
-pub const BEASTS: usize = 48;
+pub const BEASTS: usize = 120;
 pub const FOODS: usize = 160;
 pub const PLAYERS: usize = 4;
 /// Номер, который значит «никто».

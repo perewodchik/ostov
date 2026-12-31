@@ -51,6 +51,8 @@ const ICONS := {
 	trash = '<path d="M8 13h32M19 13V7h10v6M13 13l2 28h18l2-28M21 21v12M27 21v12"/>',
 	copy = '<path d="M17 17h23v23H17zM31 17V8H8v23h9"/>',
 	tune = '<path d="M6 15h19M35 15h7M6 33h7M23 33h19"/><circle cx="30" cy="15" r="5"/><circle cx="18" cy="33" r="5"/>',
+	heart = '<path d="M24 41C10 31 5 24 5 16c0-6 4-10 9.500-10 4 0 7.500 2.500 9.500 6.500C26 8.500 29.500 6 33.500 6 39 6 43 10 43 16c0 8-5 15-19 25Z"/>',
+	leaf = '<path d="M9 40C6 20 16 7 41 7c1 24-11 35-28 29"/><path d="M9 41c3-10 10-17 19-22"/>',
 	minus = '<path d="M11 24h26"/>',
 	plus = '<path d="M11 24h26M24 11v26"/>',
 	dice = '<rect x="8" y="8" width="32" height="32" rx="8"/><path d="M17 17h.01M31 17h.01M24 24h.01M17 31h.01M31 31h.01" stroke-width="5"/>',

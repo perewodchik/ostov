@@ -20,6 +20,7 @@ var weather := Weather.new()
 var prey := Prey.new()
 var updraft := Updraft.new()
 var mood := Mood.new()
+var life := Life.new()
 
 
 func _ready() -> void:
@@ -50,6 +51,7 @@ func _ready() -> void:
 		var all: Array[Hull] = []
 		for f: FarWalk in far.values():
 			if f.view != prey.partner: all.append(f.hull)
+		all.append_array(life.hulls())
 		return all
 	add_child(walk)
 	strikes.main = self
@@ -61,6 +63,8 @@ func _ready() -> void:
 	add_child(prey)
 	mood.main = self
 	add_child(mood)
+	life.main = self
+	add_child(life)
 	hud.walk_wanted.connect(go)
 	meter.still = not OS.get_cmdline_user_args().is_empty()
 	meter.picked.connect(func(level: int) -> void:
@@ -147,6 +151,7 @@ func _warm() -> void:
 func _studio(on: bool) -> void:
 	stage.visible = on
 	shore.visible = not on
+	life.visible = not on
 	shore.desk = on
 	camera.environment = stage.env if on else null
 
@@ -211,6 +216,8 @@ func _process(_dt: float) -> void:
 	var who: Array[PackedVector4Array] = []
 	for v: CreatureView in views.values():
 		if v.visible: who.append(v.footing())
+	if life.visible:
+		for b in life.near(4 - who.size(), 14.0): who.append(b.footing())
 	shore.trample(who)
 	net.offer(mine.body.bytes())
 	net.walk(mine.position, walk.yaw if walk.on else 0.0, walk.velocity if walk.on else Vector3.ZERO, (3 if walk.fly else 2 if walk.air else 1) if walk.on else 0)
