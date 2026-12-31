@@ -590,7 +590,7 @@ func _marks() -> void:
 	w.puppet = Vector4.ZERO
 	var shoot := func(what: String) -> void:
 		print(">> снимаю ", what)
-		if DisplayServer.get_name() == "headless": return
+		if DisplayServer.get_name() == "headless" or "only" in args and what not in args.only.split(","): return
 		for z in 3: await get_tree().process_frame
 		RenderingServer.render_loop_enabled = true
 		for z in 2: await RenderingServer.frame_post_draw
