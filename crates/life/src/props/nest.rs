@@ -15,7 +15,7 @@ pub struct Bed {
 }
 
 /// Радиус гнезда игрока, м.
-const HOME: f32 = 1.05;
+pub const HOME: f32 = 1.3;
 
 /// Не растёт ли тут трава из-за гнезда: на подстилке она торчала бы сквозь прутья.
 pub fn bald(p: Vec2) -> bool {
@@ -447,11 +447,11 @@ pub fn home(slot: usize, rough: bool) -> Bed {
     let mut s = Shape::default();
     let mut r = Dice::new(slot as u32 * 19 + 401);
     let straw = dry();
-    let w = Weave { many: 170, ring: 1.0, wide: 0.17, high: 0.105, thick: [0.0035, 0.0085], span: [0.25, 1.0], wild: 0.10 };
+    let w = Weave { many: 210, ring: 1.0, wide: 0.15, high: 0.105, thick: [0.0035, 0.0085], span: [0.25, 1.0], wild: 0.10 };
     core(&mut s, &site, w, rough, rgb(104.0, 88.0, 58.0));
     wicker(&mut s, &site, w, &mut r, rough, &[rgb(150.0, 122.0, 82.0), rgb(116.0, 92.0, 64.0), straw[0], straw[2]]);
-    thatch(&mut s, &site, 300, 0.86, 1.14, crown, [0.14, 0.38], 0.011, 0.14, &mut r, rough, &straw);
-    litter(&mut s, &site, 900, 0.94, &mut r, rough, &[straw[0], straw[1], straw[3], rgb(120.0, 100.0, 66.0)]);
+    thatch(&mut s, &site, 370, 0.86, 1.14, crown, [0.14, 0.38], 0.011, 0.14, &mut r, rough, &straw);
+    litter(&mut s, &site, 1350, 0.94, &mut r, rough, &[straw[0], straw[1], straw[3], rgb(120.0, 100.0, 66.0)]);
     // по краю стебли торчат наружу, как легли
     for i in 0..if rough { 20 } else { 120 } {
         let a = i as f32 * 2.399 + r.f() * 0.3;

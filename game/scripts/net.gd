@@ -16,6 +16,8 @@ signal cry_came(slot: int, what: int)
 signal hold_came(slot: int, what: int)
 ## Чужой удар: `kind` это blow, bite или hit.
 signal strike_came(slot: int, m: Dictionary)
+## Сосед появился на берегу: m.rise говорит как, см. Birth.
+signal rise_came(slot: int, m: Dictionary)
 ## Снимок зверей от хозяина: часы и числа, см. `flat` в crates/bridge/src/life.rs.
 signal herd_came(ms: int, seen: PackedFloat32Array)
 signal larder_came(rev: int, foods: Array)
@@ -32,6 +34,8 @@ const FIND := 47811
 const SEND_EVERY := 0.05
 
 enum { ALONE, HOST, JOINING, GUEST }
+## Бегает сам: по земле, в прыжке, летит. 0 и 4 это лепит: ещё в яйце или спит, где оставили.
+const ASHORE := [1, 2, 3]
 
 var state := ALONE
 var slot := 0
@@ -106,6 +110,12 @@ func hit(whom: int, at: Vector3, push: Vector3, power: float) -> void:
 func cry(what: int) -> void:
 	if _peer and state in [HOST, GUEST]:
 		_send(0 if state == HOST else 1, Wire.cry(slot, what))
+
+
+## Появился на берегу: сосед увидит то же самое.
+func rise(kind: int) -> void:
+	if _peer and state in [HOST, GUEST]:
+		_send(0 if state == HOST else 1, Wire.rise(slot, Time.get_ticks_msec(), kind))
 
 
 ## Схватил, выпустил или вырвался.
@@ -246,7 +256,7 @@ func _process(dt: float) -> void:
 
 	_step_in -= dt
 	if _step and _peer and state in [HOST, GUEST] and _step_in <= 0.0:
-		_step_in = 0.05 if _step[3] else 0.5
+		_step_in = 0.05 if _step[3] in ASHORE else 0.5
 		_send(0 if state == HOST else 1, Wire.step(slot, Time.get_ticks_msec(), _step[0], _step[1], _step[2], _step[3]), false)
 
 
@@ -313,6 +323,15 @@ func _take(from: int, bytes: PackedByteArray) -> void:
 				for other: int in _slots:
 					if other != from:
 						_send(other, Wire.cry(who, m.what))
+		"rise":
+			var who: int = _slots.get(from, -1) if state == HOST else m.who
+			if who < 0 or who == slot or who not in _bodies:
+				return
+			rise_came.emit(who, m)
+			if state == HOST:
+				for other: int in _slots:
+					if other != from:
+						_send(other, Wire.rise(who, m.ms, m.rise))
 		"hold":
 			var who: int = _slots.get(from, -1) if state == HOST else m.who
 			if who < 0 or who == slot or who not in _bodies:
@@ -350,7 +369,7 @@ func _take(from: int, bytes: PackedByteArray) -> void:
 
 ## Хозяин проверяет чужой удар или укус: бьёт не чаще, чем умеют руки и рот вместе, и попадает только в тех, кто рядом.
 func _fair(who: int, m: Dictionary) -> bool:
-	if who not in _where or _where[who][1] == 0:
+	if who not in _where or _where[who][1] not in ASHORE:
 		return false # со стола редактора не бьют
 	var last: Array = _blows.get(who, [-9999, 0, -9999])
 	if m.kind != "hit":
@@ -368,7 +387,7 @@ func _fair(who: int, m: Dictionary) -> bool:
 
 ## Просьбы честного гостя: он на берегу, просит не чаще, чем успевают пальцы, и бьёт того, кто рядом.
 func _asks(who: int, p: Dictionary) -> bool:
-	if who not in _where or _where[who][1] == 0:
+	if who not in _where or _where[who][1] not in ASHORE:
 		return false
 	var now := Time.get_ticks_msec()
 	var n: Array = _pleas.get(who, [now, 0])

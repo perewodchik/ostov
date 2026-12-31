@@ -323,7 +323,11 @@ func walking(on: bool) -> void:
 	for c: Control in _sheet:
 		c.visible = not on
 	_keys_left = 0.0
-	if on and (first == null or first.done()):
+
+
+## Зверь уже слушается: напоминает, где смотреть клавиши.
+func greet() -> void:
+	if first == null or first.done():
 		_taught = false
 		_keys.lay([["H", "клавиши"], ["Tab", "лепка"]])
 		_keys_left = 5.0

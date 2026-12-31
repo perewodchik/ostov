@@ -173,7 +173,7 @@ func _happened(d: Dictionary) -> void:
 
 
 func _process(dt: float) -> void:
-	if not main.walk.on or not main.life.visible or main.life.quiet:
+	if not main.walk.on or not main.life.visible or main.life.quiet or main.birth.busy:
 		_ashore = 0.0
 		return
 	_ashore += dt

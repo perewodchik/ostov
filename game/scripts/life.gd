@@ -926,7 +926,7 @@ func _nests() -> void:
 	Things.soil = main.shore.valley._land
 	var all: Array = Fauna.nests()
 	for i in all.size(): add_child(Things.nest("nest%d" % i, all[i].at, all[i].r))
-	for slot in 4: add_child(Things.nest("home%d" % slot, Shore.place(slot), 1.05))
+	for slot in 4: add_child(Things.nest("home%d" % slot, Shore.place(slot), Egg.NEST))
 
 
 ## Ноша у рта каждого, кто её несёт.
@@ -977,9 +977,7 @@ func _rise(home := false) -> void:
 	_down = false
 	if main.walk.puppet is Vector4 and main.walk.puppet == Vector4.ZERO: main.walk.puppet = null
 	if home and main.walk.on:
-		main.hud.dusk(0.5)
-		main.walk.start(main.mine.home, 0.0)
-		main.camera.start_chase(main.mine.body.frame(), 0.0, -main.mine.box().position.z)
+		main.birth.wake()
 		main.hud.tell("Ты у своего гнезда")
 
 
@@ -1079,7 +1077,7 @@ func summon() -> void:
 
 
 func _buttons() -> void:
-	if not main.walk.on:
+	if not main.walk.on or main.birth.busy:
 		return
 	for b: int in [JOY_BUTTON_B, JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_DPAD_UP]:
 		var on := Input.is_joy_button_pressed(0, b)
@@ -1092,7 +1090,7 @@ func _buttons() -> void:
 
 func _unhandled_key_input(e: InputEvent) -> void:
 	var k := e as InputEventKey
-	if quiet or _down or k == null or not k.pressed or k.echo or k.ctrl_pressed or not main.walk.on:
+	if quiet or _down or main.birth.busy or k == null or not k.pressed or k.echo or k.ctrl_pressed or not main.walk.on:
 		return
 	match k.physical_keycode:
 		KEY_E: use()

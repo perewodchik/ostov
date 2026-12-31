@@ -6,6 +6,8 @@ extends Node3D
 #   e.stir(0.6, Vector3.RIGHT); e.crack(0.4); e.open(куда); e.sweep(2.0)
 # Осколки летят по готовым дугам: место, где каждый ляжет, выбрано заранее, поэтому редкие кадры ничего не ломают.
 
+## Гнездо игрока, м: то же число в crates/life/src/props/nest.rs.
+const NEST := 1.3
 const G := 9.8
 const NEAR := 12.0 # дальше сетка простая
 const SORTS := 4 # сколько разных скорлуп
@@ -18,7 +20,7 @@ var kilos := 150.0
 var lean := 0.27
 var sink := 0.075
 ## Радиус гнезда: в середине осколки не остаются, там стоит зверь.
-var nest := 1.05
+var nest := NEST
 
 static var _shapes := {} # сорт -> [подробная, простая, солома, простая солома, осколки]
 static var _shops: Array = [] # [Props, сорт]

@@ -47,10 +47,10 @@ impl Wire {
         pack(Message::Bye { who: who as u8 })
     }
 
-    /// `how`: 0 на столе, 1 по земле, 2 в прыжке, 3 летит.
+    /// `how`: 0 на столе, 1 по земле, 2 в прыжке, 3 летит, 4 спит на берегу, пока его лепят.
     #[func]
     fn step(who: i64, ms: i64, at: Vector3, yaw: f32, vel: Vector3, how: i64) -> PackedByteArray {
-        let how = [How::Desk, How::Ground, How::Air, How::Fly][how.clamp(0, 3) as usize];
+        let how = [How::Desk, How::Ground, How::Air, How::Fly, How::Abed][how.clamp(0, 4) as usize];
         pack(Message::Move { who: who as u8, ms: ms as u32, at: at.to_array(), yaw, vel: vel.to_array(), how })
     }
 
@@ -76,6 +76,12 @@ impl Wire {
     #[func]
     fn cry(who: i64, what: i64) -> PackedByteArray {
         pack(Message::Cry { who: who as u8, what: what as u8 })
+    }
+
+    /// Появился на берегу, см. `Message::Rise`.
+    #[func]
+    fn rise(who: i64, ms: i64, kind: i64) -> PackedByteArray {
+        pack(Message::Rise { who: who as u8, ms: ms as u32, kind: kind as u8 })
     }
 
     /// Время и погода от хозяина.
@@ -159,6 +165,12 @@ impl Wire {
                     d.set("kind", "cry");
                     d.set("who", who as i64);
                     d.set("what", what as i64);
+                }
+                Message::Rise { who, ms, kind } => {
+                    d.set("kind", "rise");
+                    d.set("who", who as i64);
+                    d.set("ms", ms as i64);
+                    d.set("rise", kind as i64);
                 }
                 Message::Sky { hour, kind, runs } => {
                     d.set("kind", "sky");

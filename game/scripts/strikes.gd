@@ -340,6 +340,9 @@ func far_event(m: Dictionary) -> void:
 	var v: CreatureView = main.views.get(m.who)
 	if v == null or v == main.mine:
 		return
+	if m.kind == "rise":
+		main.birth.far_rise(m)
+		return
 	if m.kind != "hit":
 		begin(v, m.n, m.aim, m.kind == "bite")
 		return

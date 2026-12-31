@@ -46,7 +46,7 @@ func hurt(power: float) -> void:
 
 
 func _process(dt: float) -> void:
-	visible = life.main.walk.on and life.visible
+	visible = life.main.walk.on and life.visible and not life.main.birth.busy
 	if not visible:
 		return
 	_pain = move_toward(_pain, 0.0, dt * 1.1)

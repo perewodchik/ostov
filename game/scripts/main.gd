@@ -23,6 +23,7 @@ var mood := Mood.new()
 var life := Life.new()
 var critters := Critters.new()
 var diary := Diary.new()
+var birth := Birth.new()
 var first := FirstSteps.new()
 
 
@@ -86,6 +87,8 @@ func _ready() -> void:
 	first.main = self
 	hud.first = first
 	add_child(first)
+	birth.main = self
+	add_child(birth)
 	hud.walk_wanted.connect(go)
 	meter.still = not OS.get_cmdline_user_args().is_empty()
 	meter.picked.connect(func(level: int) -> void:
@@ -188,9 +191,10 @@ func go(on: bool) -> void:
 	mine.gaze = null
 	mine.calm = false
 	if on:
-		walk.start(mine.home, 0.0)
-		camera.start_chase(mine.body.frame(), 0.0, -mine.box().position.z)
+		birth.go_out()
+		if not birth.busy: hud.greet()
 	else:
+		birth.go_in()
 		walk.on = false
 		camera.stop_chase()
 		mine.at_home()
@@ -211,6 +215,7 @@ func _take_place(slot: int) -> void:
 	views[slot] = mine
 	mine.home = Shore.place(slot)
 	if walk.on:
+		birth.moved_in(slot)
 		return # пусть бежит, где бежал
 	mine.at_home()
 	camera.home = mine.position + Vector3(0, 0.95, -0.1)
@@ -231,7 +236,7 @@ func _process(_dt: float) -> void:
 	var here: Array[CreatureView] = [mine]
 	for v: CreatureView in views.values():
 		if v != mine:
-			v.visible = not stage.visible or v.position.distance_to(v.home) < 1.0
+			if stage.visible or birth.plain: v.visible = not stage.visible or at_desk(v)
 			if v.visible: here.append(v)
 	if stage.visible:
 		stage.follow(camera.yaw, here)
@@ -242,7 +247,10 @@ func _process(_dt: float) -> void:
 		for b in life.near(4 - who.size(), 14.0): who.append(b.footing())
 	shore.trample(who)
 	net.offer(mine.body.bytes())
-	net.walk(walk.steed.position if walk.steed else mine.position, walk.yaw if walk.on else 0.0, walk.velocity if walk.on else Vector3.ZERO, (3 if walk.fly else 2 if walk.air else 1) if walk.on else 0)
+	if walk.on: net.walk(walk.steed.position if walk.steed else mine.position, walk.yaw, walk.velocity, 3 if walk.fly else 2 if walk.air else 1)
+	else:
+		var bed := birth.desk()
+		net.walk(bed[0], bed[1], Vector3.ZERO, bed[2])
 	if walk.on:
 		# смотрит туда же, куда камера, а если она заглядывает ему в морду, то на неё
 		var ahead := -camera.global_basis.z
@@ -251,10 +259,20 @@ func _process(_dt: float) -> void:
 		mine.gaze = mine.global_transform.affine_inverse() * (to if ahead.dot(face) > -0.3 else camera.global_position)
 
 
+## Лепит ли сосед сейчас: тогда он виден в студии.
+func at_desk(v: CreatureView) -> bool:
+	var f: FarWalk = far.get(views.find_key(v))
+	return f == null or f.home
+
+
 func _input(e: InputEvent) -> void:
 	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_TAB and not get_viewport().gui_get_focus_owner() is LineEdit:
 		go(not walk.on)
 		get_viewport().set_input_as_handled()
+	elif birth.busy:
+		# любая клавиша или кнопка мыши обрывает представление
+		if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode not in [KEY_ESCAPE, KEY_M, KEY_F3, KEY_ALT, KEY_PRINT] or e is InputEventMouseButton and e.pressed:
+			birth.skip()
 	elif hud.paging():
 		return # над страницей мышь не крутит камеру и не бьёт
 	elif walk.on and e is InputEventMouseMotion:
@@ -303,6 +321,7 @@ func _unhandled_key_input(e: InputEvent) -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and mine:
 		net.leave("")
+		birth.write()
 		var f := FileAccess.open(SAVE, FileAccess.WRITE)
 		if f:
 			f.store_buffer(mine.body.bytes())

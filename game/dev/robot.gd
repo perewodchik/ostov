@@ -115,6 +115,11 @@ func _ready() -> void:
 		f.main = main
 		f.args = args
 		add_child(f)
+	elif "birth" in args:
+		var n: Node = load("res://dev/birth.gd").new()
+		n.main = main
+		n.args = args
+		add_child(n)
 	elif "first" in args:
 		var f: Node = load("res://dev/first.gd").new()
 		f.main = main
