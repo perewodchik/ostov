@@ -343,6 +343,59 @@ pub fn tree(rough: bool) -> Leafy {
     l
 }
 
+/// Пальма или древовидный папоротник совсем вдали: ствол и листья цельными полосами, согнутыми пополам.
+pub fn far_palm(fern: bool) -> Leafy {
+    let mut l = Leafy::default();
+    let t = if fern { &FERN } else { &PALM };
+    for k in 0..3 {
+        // ствол из трёх полос, видных с любой стороны
+        let a = k as f32 * TAU / 3.0;
+        let o = Vec3::new(a.cos(), 0.0, a.sin());
+        let base = l.pos.len() as u32;
+        for j in 0..=2 {
+            let h = j as f32 / 2.0;
+            for s in [-1.0f32, 1.0] {
+                l.pos.push(t.mid(h) + o * s * t.thick(h) * 1.1);
+                l.normal.push(o.cross(Vec3::Y) * s);
+                l.uv.push([h, 0.5]);
+            }
+        }
+        for j in 0..2 {
+            let q = base + j * 2;
+            l.index.extend([q, q + 2, q + 1, q + 1, q + 2, q + 3]);
+        }
+    }
+    let top = t.mid(1.0);
+    for i in 0..if fern { 20 } else { 18 } {
+        let r = |k: i32| hash(i, k, 7, 85);
+        let age = i as f32 / 19.0;
+        let a = i as f32 * 2.4 + r(1) * 0.8;
+        let mut d = Vec3::new(a.cos(), if fern { 1.2 - 1.6 * age } else { 1.6 - 2.4 * age }, a.sin()).normalize();
+        let side = d.cross(Vec3::Y).normalize_or(Vec3::X);
+        let (long, wide) = if fern { (1.75, 0.34) } else { (2.3, 0.36) };
+        let mut p = top;
+        let base = l.pos.len() as u32;
+        for j in 0..=3 {
+            let v = j as f32 / 3.0;
+            let w = wide * [0.35, 1.0, 0.85, 0.05][j];
+            for s in [-1.0f32, 0.0, 1.0] {
+                l.pos.push(p + side * s * w - Vec3::Y * s.abs() * w * 0.75);
+                l.normal.push((Vec3::Y + side * s * 0.6).normalize());
+                l.uv.push([(0.42 - 0.22 * age) + 0.35 * v * s.abs(), 0.02]);
+            }
+            p += d * long / 3.0;
+            d = (d - Vec3::Y * 0.55).normalize();
+        }
+        for j in 0..3 {
+            let q = base + j * 3;
+            for m in [q, q + 1] {
+                l.index.extend([m, m + 3, m + 1, m + 1, m + 3, m + 4]);
+            }
+        }
+    }
+    l
+}
+
 fn smooth_top(t: f32) -> f32 {
     ((t - 0.93) / 0.07).clamp(0.0, 1.0)
 }

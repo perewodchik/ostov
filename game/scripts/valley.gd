@@ -4,21 +4,43 @@ extends Node3D
 # только там, где её видно. Куски готовит Gardener в своих потоках, здесь их расставляют понемногу за кадр.
 # Что где растёт, решает Rust (crates/world), поэтому у всех игроков долина одна.
 
+## С куста сорвали плод: Shore его качнёт.
+signal picked(at: Vector3)
+
 const SIDE := 40.0
 const ROW := 10
 ## Ближе этого, м, земля самая подробная, потом средняя и простая.
 const NEAR := [9.0, 46.0, 125.0]
 
-## Растения: сторона квадрата, до скольких метров подробные, докуда видно (0: отовсюду), докуда тень, материал.
+## Растения по порядку из `land::KINDS`: сторона квадрата, до скольких метров подробные, докуда средние (у деревьев дальше
+## совсем простые), докуда видно (0: отовсюду), докуда тень, чем рисуется и что своего в шейдере.
 const BEDS := [
-	{side = 8.0, near = 9.0, reach = 42.0, dark = 0.0},
-	{side = 10.0, near = 13.0, reach = 80.0, dark = 24.0},
-	{side = 10.0, near = 10.0, reach = 44.0, dark = 0.0},
-	{side = 10.0, near = 15.0, reach = 85.0, dark = 30.0},
-	{side = 20.0, near = 20.0, reach = 0.0, dark = 80.0},
-	{side = 20.0, near = 16.0, reach = 0.0, dark = 65.0},
-	{side = 8.0, near = 11.0, reach = 64.0, dark = 22.0},
+	{side = 8.0, near = 9.0, reach = 42.0, dark = 0.0, look = "plant", own = {}},
+	{side = 10.0, near = 13.0, reach = 80.0, dark = 24.0, look = "plant", own = {light = Color(0.385, 0.440, 0.210)}},
+	{side = 10.0, near = 10.0, reach = 44.0, dark = 0.0, look = "plant", own = {}},
+	{side = 10.0, near = 15.0, reach = 85.0, dark = 30.0, look = "palm", own = {sway = 0.05}},
+	{side = 20.0, near = 20.0, mid = 70.0, reach = 0.0, dark = 80.0, look = "palm", own = {}},
+	{side = 20.0, near = 16.0, mid = 62.0, reach = 0.0, dark = 65.0, look = "palm", own = {}},
+	{side = 8.0, near = 11.0, reach = 64.0, dark = 22.0, look = "plant", own = {dark = Color(0.10, 0.115, 0.045), light = Color(0.50, 0.46, 0.25), sway = 0.11}},
+	# лес: с досками корней, стройные, корявые, поваленные
+	{side = 20.0, near = 20.0, mid = 68.0, reach = 0.0, dark = 90.0, look = "flora", own = {wide = 3.4, gloom = 1.0, sway = 0.45, bark = Color(0.47, 0.43, 0.38), dark = Color(0.10, 0.19, 0.09), light = Color(0.45, 0.55, 0.26)}},
+	{side = 20.0, near = 18.0, mid = 62.0, reach = 0.0, dark = 90.0, look = "flora", own = {wide = 2.6, gloom = 1.0, sway = 0.55, bark = Color(0.40, 0.33, 0.27), dark = Color(0.11, 0.22, 0.12), light = Color(0.42, 0.56, 0.32)}},
+	{side = 20.0, near = 18.0, mid = 62.0, reach = 0.0, dark = 90.0, look = "flora", own = {wide = 3.0, gloom = 1.0, sway = 0.35, bark = Color(0.33, 0.27, 0.23), dark = Color(0.09, 0.16, 0.10), light = Color(0.38, 0.47, 0.24)}},
+	{side = 20.0, near = 14.0, mid = 45.0, reach = 0.0, dark = 60.0, look = "flora", own = {bark = Color(0.33, 0.26, 0.21), dark = Color(0.10, 0.18, 0.09)}},
+	{side = 20.0, near = 16.0, mid = 60.0, reach = 0.0, dark = 75.0, look = "flora", own = {wide = 2.4, sway = 0.22, bark = Color(0.42, 0.35, 0.30), dark = Color(0.13, 0.22, 0.10), light = Color(0.50, 0.58, 0.27)}},
+	{side = 10.0, near = 9.0, reach = 46.0, dark = 14.0, look = "flora", own = {bark = Color(0.36, 0.30, 0.25)}},
+	{side = 10.0, near = 13.0, reach = 72.0, dark = 34.0, look = "flora", own = {low = 1.0, gloom = 1.0, sway = 0.10, dark = Color(0.07, 0.17, 0.08), light = Color(0.33, 0.47, 0.19)}},
+	{side = 10.0, near = 7.0, reach = 40.0, dark = 14.0, look = "flora", own = {}},
+	{side = 10.0, near = 9.0, reach = 56.0, dark = 22.0, look = "flora", own = {}},
+	{side = 20.0, near = 12.0, mid = 40.0, reach = 110.0, dark = 40.0, look = "flora", own = {}},
+	{side = 10.0, near = 8.0, reach = 60.0, dark = 24.0, look = "flora", own = {}},
+	{side = 10.0, near = 8.0, reach = 56.0, dark = 24.0, look = "flora", own = {low = 1.0, sway = 0.06, bark = Color(0.42, 0.34, 0.27), dark = Color(0.22, 0.22, 0.12), light = Color(0.52, 0.50, 0.32)}},
+	{side = 20.0, near = 14.0, mid = 50.0, reach = 0.0, dark = 50.0, look = "flora", own = {low = 1.0, sway = 0.12, bark = Color(0.40, 0.32, 0.26), dark = Color(0.13, 0.23, 0.08), light = Color(0.46, 0.60, 0.22)}},
 ]
+const PALMS := [4, 5]
+const BERRY := 19
+## Кусты, которые шелестят от удара и от бегущего мимо: вид -> размах при росте 1.
+const RUSTLE := {1: 0.35, 3: 0.75, 13: 0.95, 18: 0.5, 19: 1.05}
 ## Травы: вдали стеблей меньше, но каждый крупнее, поэтому поляна не редеет.
 const GRASS := [0, 2, 6]
 
@@ -26,6 +48,10 @@ var hands := Gardener.new()
 var green: Array[ShaderMaterial] = []
 ## Кусты, по которым попадает удар: клетка 2 на 2 м -> [место и размер].
 var bushes := {}
+## Чему ставить зверей рядом (гнётся) и чему глаз камеры (тает на пути к зверю).
+var bent: Array[ShaderMaterial] = []
+var melting: Array[ShaderMaterial] = []
+var orchard := Orchard.new()
 ## Кого ещё держит земля, кроме камеры: зверь игрока, если камера далеко.
 var guests: Callable = func() -> Array[Vector3]: return []
 
@@ -38,6 +64,11 @@ var _land: ShaderMaterial
 var _eye := Vector3.INF
 var _seen := Vector3.INF
 var _tick := 0
+var _wakes: Array[Vector4] = [] # где пробежали: место xz, сколько прошло и сила
+var _paths: Array[Vector4] = [] # где зверь был и где в последний раз качнул траву
+var _giant: Array[MeshInstance3D] = []
+var _dusk := ReflectionProbe.new()
+var _mist := FogVolume.new()
 
 
 func _init(land: ShaderMaterial) -> void:
@@ -46,23 +77,28 @@ func _init(land: ShaderMaterial) -> void:
 
 func _ready() -> void:
 	for i in BEDS.size():
-		_meshes.append([_mesh(Land.plant_mesh(i, false)), _mesh(Land.plant_mesh(i, true))])
+		var b: Dictionary = BEDS[i]
+		var all := []
+		for level in (3 if "mid" in b else 2): all.append(_mesh(Land.plant_mesh(i, level)))
+		_meshes.append(all)
 		var m := ShaderMaterial.new()
-		m.shader = load("res://shaders/%s.gdshader" % ("palm" if i in [3, 4, 5] else "plant"))
+		m.shader = load("res://shaders/%s.gdshader" % b.look)
 		green.append(m)
-		m.set_shader_parameter("reach", BEDS[i].reach)
+		m.set_shader_parameter("reach", b.reach)
 		m.set_shader_parameter("thin", 1.0 if i in GRASS else 0.0)
-		match i:
-			1: m.set_shader_parameter("light", Color(0.385, 0.440, 0.210))
-			6:
-				m.set_shader_parameter("dark", Color(0.10, 0.115, 0.045))
-				m.set_shader_parameter("light", Color(0.50, 0.46, 0.25))
-				m.set_shader_parameter("sway", 0.11)
-			3, 4, 5:
-				m.set_shader_parameter("dark", Color(0.022, 0.066, 0.024))
-				m.set_shader_parameter("light", Color(0.215, 0.310, 0.095))
-				m.set_shader_parameter("stiff", 1.0)
-				m.set_shader_parameter("sway", 0.05 if i == 3 else 0.010)
+		if b.look == "palm":
+			m.set_shader_parameter("dark", Color(0.022, 0.066, 0.024))
+			m.set_shader_parameter("light", Color(0.215, 0.310, 0.095))
+			m.set_shader_parameter("stiff", 1.0)
+			m.set_shader_parameter("sway", 0.010)
+		for key: String in b.own: m.set_shader_parameter(key, b.own[key])
+		# стволы и листва пальм высоко, их зверь не гнёт
+		if b.look == "plant" or i == 3 or b.own.get("low", 0.0) > 0.0: bent.append(m)
+		if b.look != "plant": melting.append(m)
+	orchard.material = green[BERRY]
+	add_child(orchard)
+	_stand_giant()
+	_grove()
 	var rim := MeshInstance3D.new()
 	rim.mesh = _mesh(Land.rim())
 	rim.material_override = _land
@@ -74,7 +110,8 @@ func _ready() -> void:
 			hands.soil(i, j, 3)
 	# деревья видны издалека, поэтому стоят сразу во всей долине
 	var b := Land.bounds()
-	for k in [4, 5]:
+	for k in BEDS.size():
+		if BEDS[k].reach > 0.0: continue
 		var s: float = BEDS[k].side
 		for j in range(floori((b.z - b.y) / s) - 1, ceili((b.z + b.y) / s) + 1):
 			for i in range(floori((b.x - b.y) / s) - 1, ceili((b.x + b.y) / s) + 1):
@@ -92,6 +129,7 @@ static func _mesh(arrays: Array) -> ArrayMesh:
 func grade(level: int) -> void:
 	_level = level
 	for key: Vector3i in _beds: _reach(key)
+	_reach_giant()
 	_seen = Vector3.INF
 
 
@@ -128,6 +166,7 @@ func _process(_dt: float) -> void:
 		_ask()
 		_thin()
 	if _tick % 16 == 0: _ground()
+	_settle_wakes(_dt)
 
 
 func _ask() -> void:
@@ -252,9 +291,12 @@ func _put_bed(key: Vector3i, look: PackedFloat32Array, hard: PackedFloat32Array)
 	var kind := key.x
 	var b: Dictionary = BEDS[kind]
 	var n := look.size() / 16
-	var bed := {nodes = [] as Array[MultiMeshInstance3D], count = n, hard = hard, body = null, bushes = [] as Array[Vector2i]}
+	var bed := {nodes = [] as Array[MultiMeshInstance3D], count = n, hard = hard, body = null, bushes = [] as Array[Vector2i], shade = 99}
 	_beds[key] = bed
-	if n == 0: return
+	if n == 0:
+		# леса почти нигде нет, и помнить пустые квадраты незачем: их обходят каждые полсекунды
+		if b.reach == 0.0: _beds.erase(key)
+		return
 	for mesh: Mesh in _meshes[kind] + ([_meshes[kind][1]] if b.dark > 0.0 else []):
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -267,20 +309,21 @@ func _put_bed(key: Vector3i, look: PackedFloat32Array, hard: PackedFloat32Array)
 		node.material_override = green[kind]
 		bed.nodes.append(node)
 	var box: AABB = bed.nodes[0].get_aabb().merge(bed.nodes[1].get_aabb()).grow(0.15)
+	bed.shade = _meshes[kind].size() if b.dark > 0.0 else 99
 	for i in bed.nodes.size():
 		var node: MultiMeshInstance3D = bed.nodes[i]
 		# граница считается от середины коробки, поэтому коробка у всех одна
 		node.custom_aabb = box
-		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if i == 2 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if i == bed.shade else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(node)
 	_reach(key)
-	if kind == 1 or kind == 3:
+	if kind in RUSTLE:
 		for k in range(0, look.size(), 16):
 			var c := Vector2i(floori(look[k + 3] * 0.5), floori(look[k + 11] * 0.5))
 			if c not in bushes:
 				bushes[c] = []
 				bed.bushes.append(c)
-			bushes[c].append(Vector4(look[k + 3], look[k + 7], look[k + 11], look[k + 13] * (0.75 if kind == 3 else 0.35)))
+			bushes[c].append(Vector4(look[k + 3], look[k + 7], look[k + 11], look[k + 13] * RUSTLE[kind]))
 
 
 ## Граница между подробным и простым и докуда тень.
@@ -292,7 +335,12 @@ func _reach(key: Vector3i) -> void:
 	var edge: float = (b.near + b.side * 0.5) * [0.45, 0.7, 1.0][_level]
 	nodes[0].visibility_range_end = edge
 	nodes[1].visibility_range_begin = edge
-	if nodes.size() > 2: nodes[2].visibility_range_end = b.dark * [0.4, 0.7, 1.0][_level]
+	if "mid" in b:
+		var far: float = (b.mid + b.side * 0.5) * [0.5, 0.75, 1.0][_level]
+		nodes[1].visibility_range_end = far
+		nodes[2].visibility_range_begin = far
+	var shade: int = _beds[key].shade
+	if nodes.size() > shade: nodes[shade].visibility_range_end = b.dark * [0.4, 0.7, 1.0][_level]
 
 
 ## Вдали рисуем не каждый стебель: копии стоят по очереди, и лишние с конца просто не показываем.
@@ -328,6 +376,165 @@ func _trunks(t: PackedFloat32Array) -> StaticBody3D:
 		body.add_child(s)
 	add_child(body)
 	return body
+
+
+# ---- великан на лугу ----
+
+## Дерево-великан одно, поэтому стоит само, а не копией: корни вылеплены по здешнему склону.
+func _stand_giant() -> void:
+	var at: Vector3 = Land.sites()["дерево"][0]
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/flora.gdshader")
+	for p: Array in [["wide", 6.0], ["sway", 0.5], ["bark", Color(0.46, 0.41, 0.35)], ["dark", Color(0.12, 0.19, 0.08)], ["light", Color(0.50, 0.56, 0.25)]]:
+		m.set_shader_parameter(p[0], p[1])
+	green.append(m)
+	melting.append(m)
+	var meshes: Array[ArrayMesh] = []
+	for level in 3: meshes.append(_mesh(Land.giant(level)))
+	for i in 4:
+		var node := MeshInstance3D.new()
+		node.mesh = meshes[[0, 1, 2, 1][i]]
+		node.material_override = m
+		node.position = at
+		node.custom_aabb = meshes[0].get_aabb().grow(0.5)
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if i == 3 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(node)
+		_giant.append(node)
+	_reach_giant()
+	_trunks(Land.giant_solid())
+
+
+func _reach_giant() -> void:
+	var k: float = [0.55, 0.8, 1.0][_level]
+	_giant[0].visibility_range_end = 42.0 * k
+	_giant[1].visibility_range_begin = 42.0 * k
+	_giant[1].visibility_range_end = 130.0 * k
+	_giant[2].visibility_range_begin = 130.0 * k
+
+
+# ---- сумрак в лесу ----
+
+## Под пологом неба не видно, поэтому и рассеянного света там меньше: без этого лес внутри плоский и светлый.
+## И там же висит туман, в нём видно лучи.
+func _grove() -> void:
+	var s: Array = Land.sites()["лес"]
+	var r: float = s[1]
+	_dusk.size = Vector3(r * 2.1, 34.0, r * 2.1)
+	_dusk.position = s[0] + Vector3.UP * 9.0
+	_dusk.interior = true
+	_dusk.box_projection = false
+	_dusk.cull_mask = 0
+	_dusk.intensity = 0.0
+	_dusk.blend_distance = 14.0
+	_dusk.update_mode = ReflectionProbe.UPDATE_ONCE
+	_dusk.ambient_mode = ReflectionProbe.AMBIENT_COLOR
+	add_child(_dusk)
+	_mist.shape = RenderingServer.FOG_VOLUME_SHAPE_ELLIPSOID
+	_mist.size = Vector3(r * 2.3, 20.0, r * 2.3)
+	_mist.position = s[0] + Vector3.UP * 3.0
+	var f := FogMaterial.new()
+	f.density = 0.020
+	f.albedo = Color(0.80, 0.90, 0.88)
+	f.height_falloff = 0.10
+	f.edge_fade = 0.6
+	_mist.material = f
+	add_child(_mist)
+
+
+## Время суток и погода: их же получает Shore.paint.
+func paint(s: Dictionary) -> void:
+	for m in green: m.set_shader_parameter("night", s.night)
+	var up: Color = s.middle.lerp(s.haze, 0.35)
+	_dusk.ambient_color = up.lerp(Color(0.42, 0.55, 0.30) * up.get_luminance() * 1.7, 0.55)
+	_dusk.ambient_color_energy = s.ambient * 0.42
+	(_mist.material as FogMaterial).density = lerpf(0.020, 0.008, s.night)
+
+
+# ---- отклик на зверя ----
+
+## Кто где сейчас, по списку из `CreatureView.footing`: за крупным и быстрым трава и кусты ещё качаются.
+func passed(who: Array[PackedVector4Array]) -> void:
+	_paths.resize(who.size())
+	for i in who.size():
+		var now := who[i][0]
+		var was := _paths[i]
+		var step := Vector2(now.x - was.x, now.z - was.z)
+		var dt := (Time.get_ticks_usec() - was.w) / 1e6
+		if step.length() > 4.0 or dt > 1.5:
+			_paths[i] = Vector4(now.x, now.y, now.z, Time.get_ticks_usec())
+			continue
+		if step.length() < 0.7: continue
+		_paths[i] = Vector4(now.x, now.y, now.z, Time.get_ticks_usec())
+		# мелкий и тот, кто идёт шагом, почти ничего не качнёт
+		var force := smoothstep(1.2, 7.0, step.length() / maxf(dt, 0.01)) * clampf(now.w * 0.75, 0.15, 1.3)
+		if force < 0.08: continue
+		_wakes.push_front(Vector4(now.x, now.z, 0.0, force))
+		if _wakes.size() > 10: _wakes.pop_back()
+		if force > 0.4: _brush(Vector3(now.x, now.y, now.z), Vector3(step.x, 0, step.y).normalized(), now.w, force)
+
+
+## Крупный продрался сквозь кусты: с них летят листья.
+func _brush(at: Vector3, way: Vector3, wide: float, force: float) -> void:
+	var c := Vector2i(floori(at.x * 0.5), floori(at.z * 0.5))
+	for i in 9:
+		for b: Vector4 in bushes.get(c + Vector2i(i % 3 - 1, i / 3 - 1), []):
+			if Vector2(b.x - at.x, b.z - at.z).length() < b.w * 0.6 + wide * 0.5:
+				orchard.shed.emit(Vector3(b.x, b.y + b.w * 0.6, b.z), way * force, 1 + int(3.0 * force), b.w * 0.8)
+				return
+
+
+func _settle_wakes(dt: float) -> void:
+	if _wakes.is_empty(): return
+	for i in _wakes.size(): _wakes[i].z += dt
+	_wakes = _wakes.filter(func(k: Vector4) -> bool: return k.z < 2.5)
+	var all := PackedVector4Array(_wakes)
+	all.resize(10)
+	for m in bent:
+		m.set_shader_parameter("wakes", _wakes.size())
+		m.set_shader_parameter("wake", all)
+
+
+## Удар рядом: плоды и кокосы падают, с дерева сыплются листья.
+func knocked(at: Vector3, force: float) -> void:
+	orchard.knock(at, force)
+	var ground := Land.height(at.x, at.z)
+	if at.y > ground + 0.25:
+		for key: Vector3i in _beds:
+			var b: Dictionary = BEDS[key.x]
+			if b.reach > 0.0 or key.x == BERRY or _beds[key].is_empty(): continue
+			if _gap(Vector2(at.x, at.z), (Vector2(key.y, key.z) + Vector2(0.5, 0.5)) * b.side, b.side) < 0.5:
+				orchard.shed.emit(Vector3(at.x, ground + 3.4, at.z), Vector3.ZERO, 3 + int(9.0 * force), 2.2)
+				return
+
+
+## Ближайший куст со спелым плодом не дальше `reach` метров: {id, at: где плод, left: сколько осталось, root: где куст} или пусто.
+func fruit_near(at: Vector3, reach: float) -> Dictionary:
+	return orchard.near(at, reach)
+
+
+## Плод съеден: он исчез, куст качнулся, посыпались листья. Ложь, если плодов уже нет.
+func pick(id: int) -> bool:
+	var ok := orchard.pick(id)
+	if ok: picked.emit(orchard._bush[id].origin)
+	return ok
+
+
+## Для сети: сколько плодов на каждом кусте, и поправить один.
+func fruit_state() -> PackedInt32Array:
+	return orchard.left.duplicate()
+
+
+func set_fruit(id: int, left: int) -> void:
+	orchard.put(id, left)
+
+
+## Упавшие плоды и кокосы: {slot, sort: 0 плод или 1 кокос, at} или пусто. Они у каждого игрока свои.
+func fallen_near(at: Vector3, reach: float) -> Dictionary:
+	return orchard.fallen(at, reach)
+
+
+func take_fallen(slot: int, sort: int) -> bool:
+	return orchard.take(slot, sort)
 
 
 ## Для проверок: без травы видно ноги.

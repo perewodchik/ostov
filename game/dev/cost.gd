@@ -12,7 +12,7 @@ func _ready() -> void:
 	c.set_process(false)
 	for i in 6:
 		var n := []
-		for rough: bool in [false, true]: n.append((Land.plant_mesh(i, rough)[Mesh.ARRAY_INDEX] as PackedInt32Array).size() / 3)
+		for level in 2: n.append((Land.plant_mesh(i, level)[Mesh.ARRAY_INDEX] as PackedInt32Array).size() / 3)
 		print("кадр растение ", i, " штук ", Land.plant(i).size() / 16, " подробное ", n[0], " простое ", n[1])
 	while not main.mine.body.settled(): await get_tree().process_frame
 	if "grade" in args and main.shore.has_method("grade"): main.shore.grade(int(args.grade))

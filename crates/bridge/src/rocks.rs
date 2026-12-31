@@ -2,7 +2,7 @@ use creature::glam::Vec3;
 use godot::classes::mesh::ArrayType;
 use godot::prelude::*;
 use world::land::{self, Kind};
-use world::{map, plants};
+use world::{flora, map, plants};
 
 fn arrays(pos: &[Vec3], normal: &[Vec3], uv: Option<Vec<Vector2>>, index: &[u32]) -> VarArray {
     let v = |p: &Vec3| Vector3::new(p.x, p.y, p.z);
@@ -49,6 +49,42 @@ impl Land {
     #[func]
     fn trunks() -> PackedFloat32Array {
         [Kind::Tree, Kind::TreeFern].into_iter().flat_map(|k| land::trunks(k, &land::plant(k))).flat_map(|(a, b, r)| [a.x, a.y, a.z, b.x, b.y, b.z, r]).collect()
+    }
+
+    /// То же у леса, мангров и поваленных стволов.
+    #[func]
+    fn wood() -> PackedFloat32Array {
+        [Kind::Kapok, Kind::Slim, Kind::Gnarl, Kind::Log, Kind::Mangrove].into_iter().flat_map(|k| capsules(land::trunks(k, &land::plant(k))).to_vec()).collect()
+    }
+
+    /// Дерево-великан, начало сетки у его подошвы. Подробность как у растений.
+    #[func]
+    fn giant(level: i64) -> VarArray {
+        grown(&flora::giant(level.clamp(0, 2) as usize))
+    }
+
+    /// Твёрдое у великана, в осях мира, по 7 чисел.
+    #[func]
+    fn giant_solid() -> PackedFloat32Array {
+        capsules(flora::giant_solid())
+    }
+
+    /// Плодовые кусты: по 16 чисел, как у копии растения. Номер куста это его место в списке, он у всех один.
+    #[func]
+    fn bushes() -> PackedFloat32Array {
+        flora::woods().of(Kind::Berry).flat_map(|p| placed(p, 0.0)).collect()
+    }
+
+    /// Где на кусте висят плоды, в его осях, от нижних к верхним.
+    #[func]
+    fn fruit_spots() -> PackedVector3Array {
+        flora::fruit_spots().iter().map(|p| Vector3::new(p.x, p.y, p.z)).collect()
+    }
+
+    /// Плод: 0 рыжий с куста, 1 кокос.
+    #[func]
+    fn fruit(sort: i64) -> VarArray {
+        grown(&flora::fruit(sort))
     }
 
     /// Все растения вида в мире: 12 чисел места и 4 своих на каждую копию. Для кустов и деревьев, у травы их миллионы.
@@ -118,20 +154,36 @@ impl Land {
         land::WATER
     }
 
-    /// Сетка одного растения: 0 трава, 1 осока, 2 цветок, 3 папоротник, 4 пальма, 5 древовидный папоротник.
+    /// Сетка одного растения, вид по порядку из `land::KINDS`. `level`: 0 вблизи, 1 подальше, 2 совсем вдали.
     #[func]
-    fn plant_mesh(i: i64, rough: bool) -> VarArray {
+    fn plant_mesh(i: i64, level: i64) -> VarArray {
+        if let Some(g) = flora::mesh(kind(i), level.clamp(0, 2) as usize) {
+            return grown(&g);
+        }
+        let rough = level > 0;
         let l = match kind(i) {
+            Kind::Tree if level > 1 => plants::far_palm(false),
+            Kind::TreeFern if level > 1 => plants::far_palm(true),
             Kind::Meadow => plants::meadow(rough),
             Kind::Sedge => plants::sedge(rough),
             Kind::Flower => plants::flower(rough),
             Kind::Fern => plants::fern(rough),
             Kind::Tree => plants::tree(rough),
             Kind::TreeFern => plants::tree_fern(rough),
-            Kind::Tall => plants::tall(rough),
+            _ => plants::tall(rough),
         };
         arrays(&l.pos, &l.normal, Some(l.uv.iter().map(|u| Vector2::new(u[0], u[1])).collect()), &l.index)
     }
+}
+
+fn grown(g: &flora::Grown) -> VarArray {
+    let mut a = arrays(&g.pos, &g.normal, Some(g.uv.iter().map(|u| Vector2::new(u[0], u[1])).collect()), &g.index);
+    a.set(ArrayType::COLOR.ord() as usize, &g.tint.iter().map(|c| Color::from_rgba(c[0], c[1], c[2], c[3])).collect::<PackedColorArray>().to_variant());
+    a
+}
+
+fn capsules(v: Vec<(Vec3, Vec3, f32)>) -> PackedFloat32Array {
+    v.into_iter().flat_map(|(a, b, r)| [a.x, a.y, a.z, b.x, b.y, b.z, r]).collect()
 }
 
 fn ground(t: &land::Terrain) -> VarArray {
