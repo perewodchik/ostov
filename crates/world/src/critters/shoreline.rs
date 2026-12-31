@@ -131,13 +131,14 @@ impl Shoreline {
             let (d, beast) = s.near(place);
             let shy = 4.4 + beast.map_or(0.0, |b| 0.35 * b.pace + 0.8 * b.high.min(1.6) - 0.6);
             let loud = s.noise.iter().any(|(p, r)| p.distance(place) < *r * 0.6);
-            let scared = d < shy || loud;
+            let pecked = h.feet.iter().any(|p| p.distance_squared(place) < 0.62);
+            let scared = d < shy || loud || pecked;
             c.left -= dt;
             let mut pace = 0.0;
             let mut claw = 0.0;
             match c.mood {
                 Mood::Hidden => {
-                    if d < shy + 1.5 || loud || s.rain > 0.5 { c.left = c.left.max(h.dice.within(1.5, 5.0)); }
+                    if d < shy + 1.5 || loud || pecked || s.rain > 0.5 { c.left = c.left.max(h.dice.within(1.5, 5.0)); }
                     if c.left < 0.0 { c.mood = Mood::Peek; c.left = h.dice.within(1.4, 3.6); c.yaw = h.dice.unit() * TAU; }
                 }
                 Mood::Peek => {

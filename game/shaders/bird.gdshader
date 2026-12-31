@@ -54,7 +54,7 @@ void vertex() {
 		vec2 q = vec2(abs(VERTEX.x), VERTEX.y);
 		vec2 n = vec2(0.0, 1.0);
 		// сначала кисть, потом плечо; у кисти изгиб плавный
-		float far = smoothstep(wrist * 0.80, wrist * 1.25, q.x);
+		float far = smoothstep(wrist * 0.55, wrist * 1.45, q.x);
 		vec2 d = q - vec2(wrist, shoulder.y);
 		float a = p.y * far;
 		q = vec2(wrist, shoulder.y) + vec2(d.x * cos(a) - d.y * sin(a), d.x * sin(a) + d.y * cos(a));
@@ -138,10 +138,9 @@ void fragment() {
 		float long = smoothstep(0.40, 0.48, v);
 		float line = mix(scale * 0.55, smoothstep(0.75, 1.0, f) * 0.6 + smoothstep(0.06, 0.0, abs(f - 0.35)) * 0.25, long);
 		c = back * mix(0.92, 1.12, hash(vec2(id, 3.0 + seed)));
-		c = mix(c, belly * 0.92, smoothstep(0.86, 0.96, v) * (1.0 - open) * 0.8); // светлый задний край
+		c = mix(c, belly * 0.92, smoothstep(0.86, 0.96, v) * (1.0 - open) * 0.45); // светлый задний край
 		c = mix(c, belly * vec3(0.72, 0.60, 0.46), streak * 0.45 * scale * (1.0 - long));
 		c = mix(c, tip, smoothstep(0.60, 0.72, s + 0.10 * v) * mix(0.55, 1.0, long));
-		c = mix(c, belly, smoothstep(0.965, 0.985, s) * 0.0);
 		c *= 1.0 - line * 0.42 * near;
 		if (under) c = mix(mix(belly * 0.86, back, 0.25 * long + 0.3 * streak), tip * 1.4, smoothstep(0.66, 0.80, s + 0.06 * v) * 0.85) * (1.0 - 0.22 * line * near);
 		BACKLIGHT = c * 0.35 * (1.0 - smoothstep(0.6, 0.7, s));
@@ -190,5 +189,5 @@ void fragment() {
 	c *= mix(vec3(0.90, 0.90, 0.92), vec3(1.08, 1.05, 1.0), seed);
 	ALBEDO = c;
 	ROUGHNESS = rough;
-	SPECULAR = 0.35;
+	SPECULAR = part == 1.0 ? 0.15 : 0.35;
 }

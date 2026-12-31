@@ -225,7 +225,8 @@ impl Critters {
             h.look[..h.count * EACH].fill(0.0);
             h.count = 0;
         }
-        let mut hand = Hand { dice: &mut self.dice, said: &mut self.said, asks: &mut self.asks, stones: &self.stones, herds: &mut self.herds };
+        let feet: Vec<Vec3> = self.birds.census().into_iter().filter(|c| c.2 && c.0 != Kind::Finch).map(|c| c.1).collect();
+        let mut hand = Hand { feet: &feet, dice: &mut self.dice, said: &mut self.said, asks: &mut self.asks, stones: &self.stones, herds: &mut self.herds };
         self.birds.step(dt, s, &mut hand);
         self.edge.step(dt, s, &mut hand);
         self.bugs.step(dt, s, &mut hand);
@@ -247,6 +248,8 @@ impl Critters {
 
 /// Всё, что нужно в руках каждому виду за один шаг.
 struct Hand<'a> {
+    /// Где стоят птицы покрупнее: крабы их сторонятся.
+    feet: &'a [Vec3],
     dice: &'a mut Dice,
     said: &'a mut Vec<(Say, Vec3, f32)>,
     asks: &'a mut Vec<Ask>,
