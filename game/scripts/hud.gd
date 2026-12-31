@@ -26,6 +26,7 @@ var _net_box := VBoxContainer.new()
 var updates: Updates
 var weather: Weather
 var diary: Diary
+var first: FirstSteps
 var _said := Look.over(Look.word("", 27)) # короткий ответ на клавишу на берегу
 var _said_left := 0.0
 var _sky_acts: Array[Button] = []
@@ -45,6 +46,7 @@ var _keys := KeyStrip.new() # что можно на берегу
 var _keys_shade: TextureRect
 var _list := KeyStrip.new() # то же в настройках
 var _keys_left := 0.0
+var _taught := false # внизу не весь список, а слова первых шагов
 var _hello := 14.0 # столько секунд в начале подсказывает, как крутить
 var _message := ""
 var _dusk := ColorRect.new() # мягкая смена студии и берега
@@ -314,15 +316,17 @@ func shut() -> bool:
 	return was
 
 
-## Убирает всё от лепки, пока зверь бегает. Клавиши напоминает первые секунды.
+## Убирает всё от лепки, пока зверь бегает. В первый раз говорят первые шаги, потом хватает двух клавиш.
 func walking(on: bool) -> void:
 	_fresh()
 	shut()
 	for c: Control in _sheet:
 		c.visible = not on
 	_keys_left = 0.0
-	if on:
-		remind()
+	if on and (first == null or first.done()):
+		_taught = false
+		_keys.lay([["H", "клавиши"], ["Tab", "лепка"]])
+		_keys_left = 5.0
 
 
 func _winged() -> bool:
@@ -331,11 +335,28 @@ func _winged() -> bool:
 
 ## Показывает клавиши берега на несколько секунд, а видимые прячет.
 func remind() -> void:
-	if _keys_left > 0.0:
+	var whole := _keys.pairs.size() > 3 and not _taught
+	if _keys_left > 0.0 and whole:
 		_keys_left = 0.0
+		# H дважды подряд: дальше сам разберётся
+		if first: first.dismiss()
 		return
-	_keys.lay(KeyStrip.brief(_winged()) + ([["H", "убрать"]] as Array[Array]))
+	_taught = false
+	_keys.lay(KeyStrip.brief(_winged()) + ([["H", "хватит подсказок" if first and not first.done() else "убрать"]] as Array[Array]))
 	_keys_left = 9.0
+
+
+## Слова первых шагов на том же месте внизу. Зовут каждый кадр, пустой список их гасит. Правда, если их видно.
+func teach(list: Array[Array]) -> bool:
+	if _keys_left > 0.0 and not _taught:
+		return false
+	if list.is_empty() or _keys.pairs != list and _keys_shade.modulate.a > 0.0:
+		_keys_left = 0.0 # прежние слова сперва гаснут
+		return false
+	if _keys.pairs != list: _keys.lay(list)
+	_taught = true
+	_keys_left = 0.2
+	return true
 
 
 ## Одно слово вверху экрана на пару секунд.

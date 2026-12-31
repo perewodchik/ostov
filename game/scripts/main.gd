@@ -23,6 +23,7 @@ var mood := Mood.new()
 var life := Life.new()
 var critters := Critters.new()
 var diary := Diary.new()
+var first := FirstSteps.new()
 
 
 func _ready() -> void:
@@ -82,6 +83,9 @@ func _ready() -> void:
 		return all
 	add_child(critters)
 	add_child(diary)
+	first.main = self
+	hud.first = first
+	add_child(first)
 	hud.walk_wanted.connect(go)
 	meter.still = not OS.get_cmdline_user_args().is_empty()
 	meter.picked.connect(func(level: int) -> void:
