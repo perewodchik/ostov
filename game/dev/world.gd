@@ -29,7 +29,44 @@ func _check() -> void:
 	get_tree().quit()
 
 
+## Дёргается ли мир, пока бежишь: камера летит по тропам со скоростью рывка, меряем, сколько занимает подгрузка в кадре.
+#   tools/robot.sh world=dash
+func _dash() -> void:
+	main.set_process(false)
+	main.walk.set_process(false)
+	main.camera.set_process(false)
+	main._studio(false)
+	var v: Valley = main.shore.valley
+	v.set_process(false)
+	main.shore.arrive(Vector3.ZERO)
+	var way: Array[Vector2] = [Vector2(4, 6), Vector2(8, 52), Vector2(34, 74), Vector2(76, 2), Vector2(100, -96), Vector2(-20, -92)]
+	var took := PackedFloat32Array()
+	var late := 0
+	for i in way.size() - 1:
+		var far := way[i].distance_to(way[i + 1])
+		var gone := 0.0
+		while gone < far:
+			gone += 10.0 / 60.0
+			var p := way[i].lerp(way[i + 1], gone / far)
+			main.camera.global_position = Vector3(p.x, Land.height(p.x, p.y) + 1.6, p.y)
+			var t := Time.get_ticks_usec()
+			v._process(1.0 / 60.0)
+			took.append((Time.get_ticks_usec() - t) / 1000.0)
+			# под ногами всегда должна быть твёрдая земля
+			for c: Vector2i in v._soil:
+				if Valley._gap(p, Land.patch_middle(c.x, c.y), Valley.SIDE) == 0.0 and v._hard.get(c) == null: late += 1
+			await get_tree().process_frame
+	took.sort()
+	var top := took[-1]
+	print("кадров ", took.size(), ", подгрузка в среднем ", snappedf(Array(took).reduce(func(a: float, b: float) -> float: return a + b) / took.size(), 0.01), " мс, 99 из 100 до ", snappedf(took[int(took.size() * 0.99)], 0.01), ", худший ", snappedf(top, 0.01))
+	print("верно   " if late == 0 else "НЕВЕРНО ", "кадров без твёрдой земли под ногами: ", late)
+	get_tree().quit()
+
+
 func _ready() -> void:
+	if args.world == "dash":
+		_dash()
+		return
 	if args.world == "check":
 		_check()
 		return

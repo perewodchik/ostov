@@ -254,16 +254,17 @@ fn placed(p: &land::Plant, rank: f32) -> [f32; 16] {
 /// Что попросить у садовника.
 #[derive(Clone, Copy, PartialEq)]
 enum Job {
-    /// Растения вида в квадрате.
-    Bed(i32, i32, i32, f32),
+    /// Растения вида в квадрате. Последнее: ходит за камерой, а не стоит всегда.
+    Bed(i32, i32, i32, f32, bool),
     /// Земля: кусок и подробность.
     Soil(i32, i32, i32),
 }
 
 enum Done {
     /// 12 чисел места и 4 своих: случайное число, рост, очередь. Кто дальше в очереди, того вдали не рисуют.
-    Bed(Vec<f32>, Vec<f32>),
-    Soil(Box<land::Terrain>),
+    /// Посадка, твёрдое, коробка вокруг корней и самый большой рост.
+    Bed(Vec<f32>, Vec<f32>, [f32; 7]),
+    Soil(Box<crate::pack::Surface>),
     Hard(Vec<f32>),
 }
 
@@ -276,21 +277,36 @@ struct Gardener {
     todo: Queue,
     done: std::sync::mpsc::Receiver<(Job, Done)>,
     waiting: i64,
+    /// Квадраты, которые ходят за камерой: какая доля стеблей там показана.
+    cells: std::collections::HashMap<(i32, i32, i32), f32>,
+}
+
+/// Какая доля стеблей видна на этом расстоянии. То же самое считает plant.gdshaderinc.
+fn crowd(off: f32) -> f32 {
+    let t = ((off - 7.0) / 15.0).clamp(0.0, 1.0);
+    1.0 - 0.74 * t * t * (3.0 - 2.0 * t)
+}
+
+/// Сколько от точки до квадрата: внутри ноль.
+fn gap(eye: Vector2, cx: i32, cz: i32, side: f32) -> f32 {
+    let d = |p: f32, c: i32| ((p - (c as f32 + 0.5) * side).abs() - side * 0.5).max(0.0);
+    d(eye.x, cx).hypot(d(eye.y, cz))
 }
 
 fn work(job: Job) -> Done {
     match job {
-        Job::Bed(k, cx, cz, side) => {
+        Job::Bed(k, cx, cz, side, _) => {
             let k = kind(k as i64);
             let mut all = land::plant_in(k, cx, cz, side);
             let rank = |p: &land::Plant| (p.seed * 7919.0).fract();
             all.sort_by(|a, b| rank(a).total_cmp(&rank(b)));
             let hard = land::trunks(k, &all).into_iter().flat_map(|(a, b, r)| [a.x, a.y, a.z, b.x, b.y, b.z, r]).collect();
             let look = all.iter().flat_map(|p| placed(p, rank(p))).collect();
-            Done::Bed(look, hard)
+            let (lo, hi, big) = all.iter().fold((Vec3::MAX, Vec3::MIN, 0f32), |(a, b, m), p| (a.min(p.at), b.max(p.at), m.max(p.size)));
+            Done::Bed(look, hard, [lo.x, lo.y, lo.z, hi.x, hi.y, hi.z, big])
         }
-        Job::Soil(cx, cz, level) if level < 0 => Done::Hard(land::solid(cx, cz)),
-        Job::Soil(cx, cz, level) => Done::Soil(Box::new(land::patch(cx, cz, level as usize))),
+        Job::Soil(cx, cz, level) if level < 0 => Done::Hard(land::solid(cx, cz).into_iter().map(|h| h / (land::GRAIN * 2.0)).collect()),
+        Job::Soil(cx, cz, level) => Done::Soil(Box::new(crate::pack::soil(&land::patch(cx, cz, level as usize)))),
     }
 }
 
@@ -319,7 +335,7 @@ impl IRefCounted for Gardener {
                 }
             });
         }
-        Self { todo, done, waiting: 0 }
+        Self { todo, done, waiting: 0, cells: Default::default() }
     }
 }
 
@@ -335,15 +351,21 @@ impl Drop for Gardener {
 impl Gardener {
     fn push(&mut self, job: Job) {
         self.waiting += 1;
-        self.todo.0.lock().unwrap().push_back(job);
+        let mut q = self.todo.0.lock().unwrap();
+        // земля под ногами нужнее травы вдали
+        if matches!(job, Job::Soil(..)) { q.push_front(job) } else { q.push_back(job) }
+        drop(q);
         self.todo.1.notify_one();
     }
 
     fn pack(job: Job, done: Done) -> VarArray {
         let floats = |v: Vec<f32>| PackedFloat32Array::from(v.as_slice());
         match (job, done) {
-            (Job::Bed(k, cx, cz, _), Done::Bed(look, hard)) => varray![k, cx, cz, &floats(look), &floats(hard)],
-            (Job::Soil(cx, cz, level), Done::Soil(t)) => varray![-1, cx, cz, level, &ground(&t)],
+            (Job::Bed(k, cx, cz, ..), Done::Bed(look, hard, b)) => {
+                let around = Aabb::from_position_end(Vector3::new(b[0], b[1], b[2]), Vector3::new(b[3], b[4], b[5]));
+                varray![k, cx, cz, &floats(look), &floats(hard), around, b[6]]
+            }
+            (Job::Soil(cx, cz, level), Done::Soil(t)) => varray![-1, cx, cz, level, &crate::sculptor::surface(&t)],
             (Job::Soil(cx, cz, _), Done::Hard(v)) => varray![-2, cx, cz, &floats(v)],
             _ => varray![],
         }
@@ -355,7 +377,55 @@ impl Gardener {
     /// Растения вида `k` в квадрате (cx, cz) со стороной `side`.
     #[func]
     fn bed(&mut self, k: i32, cx: i32, cz: i32, side: f32) {
-        self.push(Job::Bed(k, cx, cz, side));
+        self.push(Job::Bed(k, cx, cz, side, false));
+    }
+
+    /// Камера переехала: просит растения для новых квадратов, ближние вперёд, и отдаёт брошенные, по три числа.
+    /// `sides` и `reaches`: сторона квадрата и докуда видно, на каждый вид. Ноль: этот вид стоит всегда.
+    #[func]
+    fn survey(&mut self, eye: Vector2, sides: PackedFloat32Array, reaches: PackedFloat32Array, scale: f32) -> PackedInt32Array {
+        let mut want = vec![];
+        for (k, (side, reach)) in sides.as_slice().iter().zip(reaches.as_slice()).enumerate().filter(|(_, (_, r))| **r > 0.0) {
+            let far = reach * scale;
+            let n = (far / side).ceil() as i32;
+            let (x, z) = ((eye.x / side).floor() as i32, (eye.y / side).floor() as i32);
+            for cz in z - n..=z + n {
+                for cx in x - n..=x + n {
+                    let off = gap(eye, cx, cz, *side);
+                    if off < far && !self.cells.contains_key(&(k as i32, cx, cz)) {
+                        want.push((off, Job::Bed(k as i32, cx, cz, *side, true)));
+                    }
+                }
+            }
+        }
+        want.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, job) in want {
+            let Job::Bed(k, cx, cz, ..) = job else { continue };
+            self.cells.insert((k, cx, cz), -1.0);
+            self.push(job);
+        }
+        let mut gone = vec![];
+        self.cells.retain(|(k, cx, cz), _| {
+            let i = *k as usize;
+            let keep = gap(eye, *cx, *cz, sides.as_slice()[i]) <= reaches.as_slice()[i] + 12.0;
+            if !keep { gone.extend([*k, *cx, *cz]) }
+            keep
+        });
+        PackedInt32Array::from(gone.as_slice())
+    }
+
+    /// Квадраты трав, где пора показать другую долю стеблей: вид, x, z, доля.
+    #[func]
+    fn thin(&mut self, eye: Vector2, sides: PackedFloat32Array, grass: PackedInt32Array) -> PackedFloat32Array {
+        let mut out = vec![];
+        for ((k, cx, cz), was) in self.cells.iter_mut().filter(|((k, ..), _)| grass.as_slice().contains(k)) {
+            let now = crowd(gap(eye, *cx, *cz, sides.as_slice()[*k as usize]));
+            if (now - *was).abs() > 0.015 {
+                *was = now;
+                out.extend([*k as f32, *cx as f32, *cz as f32, now]);
+            }
+        }
+        PackedFloat32Array::from(out.as_slice())
     }
 
     /// Кусок земли: 0 самый подробный, 3 самый простой, -1 высоты для столкновений.
@@ -373,13 +443,15 @@ impl Gardener {
     /// Готовый кусок: растения [вид, cx, cz, посадка, стволы], земля [-1, cx, cz, подробность, сетка] или [-2, cx, cz, высоты]. Пусто, если ещё не готово.
     #[func]
     fn take(&mut self, wait: bool) -> VarArray {
-        let got = if wait { self.done.recv_timeout(std::time::Duration::from_secs(20)).ok() } else { self.done.try_recv().ok() };
-        match got {
-            Some((job, done)) => {
-                self.waiting -= 1;
-                Self::pack(job, done)
+        loop {
+            let got = if wait && self.waiting > 0 { self.done.recv_timeout(std::time::Duration::from_secs(20)).ok() } else { self.done.try_recv().ok() };
+            let Some((job, done)) = got else { return VarArray::new() };
+            self.waiting -= 1;
+            // пока готовили, камера ушла
+            let late = matches!(job, Job::Bed(k, cx, cz, _, true) if !self.cells.contains_key(&(k, cx, cz)));
+            if !late {
+                return Self::pack(job, done);
             }
-            None => VarArray::new(),
         }
     }
 }

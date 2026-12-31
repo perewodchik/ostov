@@ -1872,7 +1872,7 @@ impl Sculptor {
 }
 
 /// Кусок сетки в том виде, в каком его берёт `mesh_add_surface`.
-fn surface(s: &Surface) -> VarDictionary {
+pub fn surface(s: &Surface) -> VarDictionary {
     let mut v = VarDictionary::new();
     v.set("primitive", 3);
     v.set("format", s.format as i64);

@@ -28,6 +28,29 @@ pub const SKIN: u64 = BASE | custom(0, FLOAT4) | custom(1, HALF4) | custom(2, HA
 pub const HARD: u64 = BASE | UV | UV2;
 pub const FUR: u64 = BASE | custom(0, HALF4) | custom(1, HALF4) | custom(2, HALF4);
 
+/// Земля: без костей и касательных.
+pub const SOIL: u64 = VERSION | VERTEX | NORMAL | COLOR | UV | UV2 | INDEX;
+
+/// Кусок земли в виде для видеокарты.
+pub fn soil(t: &world::land::Terrain) -> Surface {
+    let (lo, hi) = t.pos.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+    let mut s = Surface { format: SOIL, count: t.pos.len(), lo, hi, ..Default::default() };
+    s.vertex.reserve(t.pos.len() * 16);
+    s.attribute.reserve(t.pos.len() * 20);
+    for p in &t.pos {
+        p.to_array().iter().for_each(|v| s.vertex.extend(v.to_le_bytes()));
+    }
+    for n in &t.normal {
+        oct(*n).iter().for_each(|v| s.vertex.extend(v.to_le_bytes()));
+    }
+    for i in 0..t.pos.len() {
+        s.attribute.extend(t.cover[i].map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8));
+        [t.kind[i].x, t.kind[i].y, t.way[i].x, t.way[i].y].iter().for_each(|v| s.attribute.extend(v.to_le_bytes()));
+    }
+    s.index = t.index.iter().flat_map(|i| (*i as u16).to_le_bytes()).collect();
+    s
+}
+
 /// Готовый кусок сетки.
 #[derive(Default)]
 pub struct Surface {

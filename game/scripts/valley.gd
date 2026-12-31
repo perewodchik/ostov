@@ -61,6 +61,13 @@ var _hard := {} # кусок -> тело или null, пока готовитс�
 var _beds := {} # Vector3i(вид, x, z) -> {near, far, shade, count, mid} или {} пока готовится
 var _meshes: Array[Array] = []
 var _land: ShaderMaterial
+var _woody: Array[Vector3i] = [] # где есть твёрдые стволы
+var _shy: Array[Vector3i] = [] # кусты, которых ещё нет в bushes
+var _gone: Array[Vector3i] = [] # убрать, когда будет время
+var _feet: Array[Vector3] = []
+var _mids := {} # кусок -> его середина
+var _sides := PackedFloat32Array()
+var _reaches := PackedFloat32Array()
 var _eye := Vector3.INF
 var _seen := Vector3.INF
 var _tick := 0
@@ -105,8 +112,12 @@ func _ready() -> void:
 	rim.material_override = _land
 	rim.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(rim)
+	for b: Dictionary in BEDS:
+		_sides.append(b.side)
+		_reaches.append(b.reach)
 	for j in ROW:
 		for i in ROW:
+			_mids[Vector2i(i, j)] = Land.patch_middle(i, j)
 			_soil[Vector2i(i, j)] = {node = null, level = 9, asked = 3}
 			hands.soil(i, j, 3)
 	# деревья видны издалека, поэтому стоят сразу во всей долине
@@ -137,37 +148,37 @@ func grade(level: int) -> void:
 ## Всё вокруг этого места должно быть готово сейчас: в начале игры, при переносе и для съёмки.
 func arrive(at: Vector3) -> void:
 	_eye = at
-	_ask()
-	while hands.left() > 0:
-		var got := hands.take(true)
-		if got.is_empty():
-			push_error("долина не дождалась кусков: %d" % hands.left())
-			break
-		_put(got)
-	_seen = Vector3.INF
-	_ask()
-	while hands.left() > 0: _put(hands.take(true))
+	for pass_ in 2: # сперва самое простое на всю долину, потом подробное вокруг
+		_ask()
+		while hands.left() > 0:
+			var got := hands.take(true)
+			if got.is_empty(): break
+			_put(got)
+		if hands.left() > 0: push_error("долина не дождалась кусков: %d" % hands.left())
 	_thin()
+	while _firm(): pass
 
 
-func _process(_dt: float) -> void:
+func _process(dt: float) -> void:
 	var c := get_viewport().get_camera_3d()
 	if c == null or not is_visible_in_tree():
 		return
 	_eye = c.global_position
 	_tick += 1
-	# готового за кадр ставим немного, чтобы кадр не дёрнулся
-	var till := Time.get_ticks_usec() + 1500
+	# готового за кадр ставим немного, и заботы тоже по одной в кадр: тогда ни один не дёрнется
+	var till := Time.get_ticks_usec() + 1200
 	while hands.left() > 0:
 		var got := hands.take(false)
 		if got.is_empty(): break
 		_put(got)
 		if Time.get_ticks_usec() > till: break
-	if _tick % 4 == 0 and _seen.distance_to(_eye) > 1.0:
-		_ask()
-		_thin()
-	if _tick % 16 == 0: _ground()
-	_settle_wakes(_dt)
+	match _tick % 6:
+		0: if _seen.distance_to(_eye) > 1.0: _ask()
+		2: if _seen.distance_to(_eye) > 0.0: _thin()
+		4: _ground()
+		_: _firm()
+	while _gone and Time.get_ticks_usec() < till + 300: _drop(_gone.pop_back())
+	_settle_wakes(dt)
 
 
 func _ask() -> void:
@@ -176,7 +187,7 @@ func _ask() -> void:
 	var k: float = [0.55, 0.8, 1.0][_level]
 	for c: Vector2i in _soil:
 		var s: Dictionary = _soil[c]
-		var off := _gap(at, Land.patch_middle(c.x, c.y), SIDE)
+		var off := _gap(at, _mids[c], SIDE)
 		var want := 3
 		for l in 3:
 			# обратно к простому только отойдя подальше, иначе кусок мигал бы на границе
@@ -187,55 +198,67 @@ func _ask() -> void:
 			s.asked = want
 			if s.level != want: hands.soil(c.x, c.y, want)
 	_ground()
-	for kind in BEDS.size():
-		var b: Dictionary = BEDS[kind]
-		if b.reach == 0.0: continue
-		var side: float = b.side
-		var far: float = b.reach * [0.6, 0.8, 1.0][_level]
-		var n := ceili(far / side)
-		var mid := Vector2i(floori(at.x / side), floori(at.y / side))
-		var want: Array[Vector2i] = []
-		for j in range(-n, n + 1):
-			for i in range(-n, n + 1):
-				var c := mid + Vector2i(i, j)
-				if Vector3i(kind, c.x, c.y) not in _beds and _gap(at, (Vector2(c) + Vector2(0.5, 0.5)) * side, side) < far:
-					want.append(c)
-		want.sort_custom(func(p: Vector2i, q: Vector2i) -> bool: return (p - mid).length_squared() < (q - mid).length_squared())
-		for c in want: _plant(kind, c.x, c.y)
-	for key: Vector3i in _beds.keys():
-		var b: Dictionary = BEDS[key.x]
-		if b.reach == 0.0 or _beds[key].is_empty(): continue
-		if _gap(at, (Vector2(key.y, key.z) + Vector2(0.5, 0.5)) * b.side, b.side) > b.reach + 12.0:
-			for n: Node in _beds[key].nodes: n.queue_free()
-			for c: Vector2i in _beds[key].bushes: bushes.erase(c)
-			_beds.erase(key)
+	var gone := hands.survey(at, _sides, _reaches, [0.6, 0.8, 1.0][_level])
+	for i in range(0, gone.size(), 3): _gone.append(Vector3i(gone[i], gone[i + 1], gone[i + 2]))
 
 
-## Твёрдая земля и стволы нужны только там, где есть кому на них наступить.
+func _drop(key: Vector3i) -> void:
+	if key not in _beds: return
+	for n: Node in _beds[key].nodes: n.queue_free()
+	for c: Vector2i in _beds[key].bushes: bushes.erase(c)
+	_beds.erase(key)
+
+
+## Твёрдая земля нужна только там, где есть кому на неё наступить.
 func _ground() -> void:
-	var feet: Array[Vector3] = guests.call()
-	feet.append(_eye)
+	_feet = guests.call()
+	_feet.append(_eye)
 	for c: Vector2i in _soil:
-		var mid := Land.patch_middle(c.x, c.y)
 		var off := INF
-		for f in feet: off = minf(off, _gap(Vector2(f.x, f.z), mid, SIDE))
+		for f in _feet: off = minf(off, _gap(Vector2(f.x, f.z), _mids[c], SIDE))
 		if off < 26.0 and c not in _hard:
 			_hard[c] = null
 			hands.soil(c.x, c.y, -1)
 		elif off > 70.0 and _hard.get(c):
 			_hard[c].queue_free()
 			_hard.erase(c)
-	for key: Vector3i in _beds:
+
+
+## Стволы рядом становятся твёрдыми, а кустам пора знать, что их заденут. За раз одно дело. Правда, если было что делать.
+func _firm() -> bool:
+	for key: Vector3i in _woody:
 		var bed: Dictionary = _beds[key]
-		if bed.is_empty() or bed.hard.is_empty(): continue
 		var s: float = BEDS[key.x].side
 		var off := INF
-		for f in feet: off = minf(off, _gap(Vector2(f.x, f.z), (Vector2(key.y, key.z) + Vector2(0.5, 0.5)) * s, s))
-		if off < 26.0 and bed.body == null:
+		for f in _feet: off = minf(off, _gap(Vector2(f.x, f.z), (Vector2(key.y, key.z) + Vector2(0.5, 0.5)) * s, s))
+		if off < 28.0 and bed.body == null:
 			bed.body = _trunks(bed.hard)
+			return true
 		elif off > 60.0 and bed.body:
 			bed.body.queue_free()
 			bed.body = null
+			return true
+	for key: Vector3i in _shy:
+		if key not in _beds:
+			_shy.erase(key)
+			return true
+		var s: float = BEDS[key.x].side
+		if _gap(Vector2(_eye.x, _eye.z), (Vector2(key.y, key.z) + Vector2(0.5, 0.5)) * s, s) < 14.0:
+			_shy.erase(key)
+			_know(key)
+			return true
+	return false
+
+
+func _know(key: Vector3i) -> void:
+	var look: PackedFloat32Array = _beds[key].look
+	_beds[key].look = PackedFloat32Array()
+	for k in range(0, look.size(), 16):
+		var c := Vector2i(floori(look[k + 3] * 0.5), floori(look[k + 11] * 0.5))
+		if c not in bushes:
+			bushes[c] = []
+			_beds[key].bushes.append(c)
+		bushes[c].append(Vector4(look[k + 3], look[k + 7], look[k + 11], look[k + 13] * RUSTLE[key.x]))
 
 
 ## Сколько от точки до квадрата: внутри ноль.
@@ -245,7 +268,6 @@ static func _gap(p: Vector2, mid: Vector2, side: float) -> float:
 
 
 func _plant(kind: int, x: int, z: int) -> void:
-	_beds[Vector3i(kind, x, z)] = {}
 	hands.bed(kind, x, z, BEDS[kind].side)
 
 
@@ -253,17 +275,20 @@ func _put(got: Array) -> void:
 	match got[0]:
 		-1: _put_soil(Vector2i(got[1], got[2]), got[3], got[4])
 		-2: _put_hard(Vector2i(got[1], got[2]), got[3])
-		_: _put_bed(Vector3i(got[0], got[1], got[2]), got[3], got[4])
+		_: _put_bed(Vector3i(got[0], got[1], got[2]), got[3], got[4], got[5], got[6])
 
 
-func _put_soil(c: Vector2i, level: int, arrays: Array) -> void:
+func _put_soil(c: Vector2i, level: int, surface: Dictionary) -> void:
 	var s: Dictionary = _soil[c]
 	if level != s.asked and s.level != 9: return # пока готовили, понадобился другой
 	if s.node == null:
 		s.node = MeshInstance3D.new()
 		s.node.material_override = _land
 		add_child(s.node)
-	s.node.mesh = _mesh(arrays)
+	var mesh := ArrayMesh.new()
+	RenderingServer.mesh_add_surface(mesh.get_rid(), surface)
+	mesh.custom_aabb = surface.aabb
+	s.node.mesh = mesh
 	s.node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if level < 3 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	s.level = level
 
@@ -273,9 +298,8 @@ func _put_hard(c: Vector2i, heights: PackedFloat32Array) -> void:
 	var form := HeightMapShape3D.new()
 	form.map_width = n
 	form.map_depth = n
-	# у этой формы шаг сетки всегда метр: сжимаем её саму, а высоты заранее растягиваем
+	# у этой формы шаг сетки всегда метр: сжимаем её саму, а высоты Gardener уже растянул
 	var k := SIDE / (n - 1)
-	for i in heights.size(): heights[i] /= k
 	form.map_data = heights
 	var shape := CollisionShape3D.new()
 	shape.shape = form
@@ -288,16 +312,22 @@ func _put_hard(c: Vector2i, heights: PackedFloat32Array) -> void:
 	_hard[c] = body
 
 
-func _put_bed(key: Vector3i, look: PackedFloat32Array, hard: PackedFloat32Array) -> void:
+func _put_bed(key: Vector3i, look: PackedFloat32Array, hard: PackedFloat32Array, box: AABB, big: float) -> void:
 	var kind := key.x
 	var b: Dictionary = BEDS[kind]
 	var n := look.size() / 16
-	var bed := {nodes = [] as Array[MultiMeshInstance3D], count = n, hard = hard, body = null, bushes = [] as Array[Vector2i], shade = 99}
+	if n == 0: return
+	var bed := {nodes = [] as Array[MultiMeshInstance3D], count = n, hard = hard, body = null, bushes = [] as Array[Vector2i], shade = 99, look = look if kind in RUSTLE else PackedFloat32Array()}
 	_beds[key] = bed
-	if n == 0:
-		# леса почти нигде нет, и помнить пустые квадраты незачем: их обходят каждые полсекунды
-		if b.reach == 0.0: _beds.erase(key)
-		return
+	if hard: _woody.append(key)
+	if kind in RUSTLE: _shy.append(key)
+	# граница считается от середины коробки, поэтому коробка у всех одна
+	var own: AABB = _meshes[kind][0].get_aabb()
+	var wide := maxf(maxf(-own.position.x, own.end.x), maxf(-own.position.z, own.end.z)) * big * 1.1 + 0.15
+	box = AABB(box.position - Vector3(wide, 0.6, wide), box.size + Vector3(wide * 2.0, own.end.y * big * 1.1 + 1.0, wide * 2.0))
+	bed.shade = _meshes[kind].size() if b.dark > 0.0 else 99
+	var share := 1.0
+	if kind in GRASS: share = crowd(_gap(Vector2(_eye.x, _eye.z), (Vector2(key.y, key.z) + Vector2(0.5, 0.5)) * b.side, b.side))
 	for mesh: Mesh in _meshes[kind] + ([_meshes[kind][1]] if b.dark > 0.0 else []):
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -305,26 +335,15 @@ func _put_bed(key: Vector3i, look: PackedFloat32Array, hard: PackedFloat32Array)
 		mm.mesh = mesh
 		mm.instance_count = n
 		mm.buffer = look
+		if share < 1.0: mm.visible_instance_count = ceili(n * minf(1.0, share + 0.02))
 		var node := MultiMeshInstance3D.new()
 		node.multimesh = mm
 		node.material_override = green[kind]
-		bed.nodes.append(node)
-	var box: AABB = bed.nodes[0].get_aabb().merge(bed.nodes[1].get_aabb()).grow(0.15)
-	bed.shade = _meshes[kind].size() if b.dark > 0.0 else 99
-	for i in bed.nodes.size():
-		var node: MultiMeshInstance3D = bed.nodes[i]
-		# граница считается от середины коробки, поэтому коробка у всех одна
 		node.custom_aabb = box
-		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if i == bed.shade else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if bed.nodes.size() == bed.shade else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		bed.nodes.append(node)
 		add_child(node)
 	_reach(key)
-	if kind in RUSTLE:
-		for k in range(0, look.size(), 16):
-			var c := Vector2i(floori(look[k + 3] * 0.5), floori(look[k + 11] * 0.5))
-			if c not in bushes:
-				bushes[c] = []
-				bed.bushes.append(c)
-			bushes[c].append(Vector4(look[k + 3], look[k + 7], look[k + 11], look[k + 13] * RUSTLE[kind]))
 
 
 ## Граница между подробным и простым и докуда тень.
@@ -346,13 +365,11 @@ func _reach(key: Vector3i) -> void:
 
 ## Вдали рисуем не каждый стебель: копии стоят по очереди, и лишние с конца просто не показываем.
 func _thin() -> void:
-	var at := Vector2(_eye.x, _eye.z)
-	for key: Vector3i in _beds:
-		if key.x not in GRASS or _beds[key].is_empty(): continue
-		var bed: Dictionary = _beds[key]
-		var s: float = BEDS[key.x].side
-		var off := _gap(at, (Vector2(key.y, key.z) + Vector2(0.5, 0.5)) * s, s)
-		var n := ceili(bed.count * minf(1.0, crowd(off) + 0.02))
+	var now := hands.thin(Vector2(_eye.x, _eye.z), _sides, GRASS)
+	for i in range(0, now.size(), 4):
+		var bed: Dictionary = _beds.get(Vector3i(int(now[i]), int(now[i + 1]), int(now[i + 2])), {})
+		if bed.is_empty(): continue # поставится сразу с нужной долей
+		var n := ceili(bed.count * minf(1.0, now[i + 3] + 0.02))
 		for node: MultiMeshInstance3D in bed.nodes: node.multimesh.visible_instance_count = n
 
 
