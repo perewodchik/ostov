@@ -22,9 +22,9 @@ fn pack(m: Message) -> PackedByteArray {
 }
 
 /// Снимок одним рядом чисел: часы, мс; на каждого из четырёх игроков здоровье, сытость, без сил ли, что несёт;
-/// потом по 17 на зверя: номер, вид, детёныш ли, x, z, поворот, скорость x и z, дело, на кого смотрит, злость, страх, здоровье, доверие к четверым.
+/// потом по 20 на зверя: номер, вид, детёныш ли, x, z, поворот, скорость x и z, дело, на кого смотрит, злость, страх, здоровье, доверие к четверым, рост и два числа, по которым у него свой оттенок и имя.
 pub fn flat(s: &Shot) -> PackedFloat32Array {
-    let mut v: Vec<f32> = Vec::with_capacity(HEAD + s.beasts.len() * 17);
+    let mut v: Vec<f32> = Vec::with_capacity(HEAD + s.beasts.len() * 20);
     // часы могут не влезть в f32 без потерь, поэтому они ещё и отдельным полем
     v.push(s.ms as f32);
     for f in &s.folk {
@@ -36,6 +36,7 @@ pub fn flat(s: &Shot) -> PackedFloat32Array {
             b.vel[0] as f32 * 0.1, b.vel[1] as f32 * 0.1, (b.act as u8) as f32, b.eye as f32, b.anger as f32 / 15.0, b.fear as f32 / 15.0, b.hp as f32,
         ]);
         v.extend(b.trust.map(|t| t as f32));
+        v.extend([::life::size(b.own), b.own[0] as f32, b.own[1] as f32]);
     }
     PackedFloat32Array::from(v.as_slice())
 }
@@ -111,6 +112,19 @@ pub fn deed(e: &Deed) -> VarDictionary {
             name("born");
             d.set("beast", beast as i64);
         }
+        Deed::Dug { beast, slot, dish } => {
+            name("dug");
+            d.set("beast", beast as i64);
+            d.set("slot", slot as i64);
+            d.set("dish", dish as i64);
+        }
+        Deed::Stray { beast, slot, nest, how } => {
+            name("stray");
+            d.set("beast", beast as i64);
+            d.set("slot", slot as i64);
+            d.set("nest", nest as i64);
+            d.set("how", how as i64);
+        }
         Deed::Gift { slot, gift, kind } => {
             name("gift");
             d.set("slot", slot as i64);
@@ -158,9 +172,11 @@ pub fn plea(p: &Plea) -> VarDictionary {
         }
         Plea::Roar => name("roar"),
         Plea::Call => name("call"),
-        Plea::Old { kind } => {
+        Plea::Old { kind, own } => {
             name("old");
             d.set("kind", kind as i64);
+            d.set("own", own[0] as i64);
+            d.set("own2", own[1] as i64);
         }
     }
     d
@@ -180,7 +196,7 @@ pub fn unplea(d: &VarDictionary) -> Option<Plea> {
         "sign" => Plea::Sign { sign: [Sign::Song, Sign::Bow, Sign::Hop][n("sign")?.min(2) as usize] },
         "roar" => Plea::Roar,
         "call" => Plea::Call,
-        "old" => Plea::Old { kind: n("kind")? },
+        "old" => Plea::Old { kind: n("kind")?, own: [n("own")?, n("own2")?] },
         _ => return None,
     })
 }
@@ -342,4 +358,4 @@ impl Fauna {
 }
 
 // номера, на которые опирается life.gd
-const _: () = assert!(Act::Stalk as u8 == 15 && Dish::Bone as u8 == 4 && Gift::Bone as u8 == 2 && Sign::Hop as u8 == 2);
+const _: () = assert!(Act::Lost as u8 == 16 && ::life::Stray::Home as u8 == 2 && Dish::Bone as u8 == 4 && Gift::Bone as u8 == 2 && Sign::Hop as u8 == 2);

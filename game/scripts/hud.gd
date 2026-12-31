@@ -338,12 +338,12 @@ func remind() -> void:
 	_keys_left = 9.0
 
 
-## Одно слово вверху экрана на пару секунд.
-func tell(text: String) -> void:
+## Одно слово вверху экрана на несколько секунд.
+func tell(text: String, secs := 2.2) -> void:
 	_said.text = text
 	_said.reset_size()
 	_said.position = Vector2((_said.get_viewport_rect().size.x - _said.size.x) * 0.5, 62)
-	_said_left = 2.2
+	_said_left = secs
 
 
 ## H или F1: на берегу клавиши внизу, за лепкой они в настройках.

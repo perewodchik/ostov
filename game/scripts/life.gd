@@ -10,15 +10,22 @@ const SHOT := 0.1
 const LATE := 0.15
 const FOLK := 14
 const HEAD := 17
-const EACH := 17
+const EACH := 20
 const REACH := 14.0 # ближе этого зверь твёрдый
 const FRIEND := 15
-enum { STAND, WALK, GRAZE, DRINK, SLEEP, REST, ALERT, CURIOUS, FLEE, THREAT, FIGHT, FOLLOW, PLAY, FEAST, DOWN, STALK }
+enum { STAND, WALK, GRAZE, DRINK, SLEEP, REST, ALERT, CURIOUS, FLEE, THREAT, FIGHT, FOLLOW, PLAY, FEAST, DOWN, STALK, LOST }
 enum { BERRY, FRUIT, SHELL, MEAT, BONE }
 const DISHES := ["ягоды", "плод", "ракушка", "мясо", "кость"]
 const SKOK := 3
 ## К какой еде это относится у хозяина: растение, мясо, рыба, ракушка.
 const SORT := [0, 0, 3, 1, 1]
+
+## Как зовут зверя: по числу, которое у него одно на всю жизнь.
+const NAMES := ["Кнопка", "Репей", "Шишка", "Уголёк", "Пуговка", "Кисель", "Пончик", "Буся", "Жук", "Тучка", "Сыч", "Ириска", "Кекс", "Бублик", "Мята", "Дымок",
+	"Клёпа", "Финик", "Гвоздик", "Морошка", "Кисточка", "Чижик", "Лапша", "Персик", "Орешек", "Пряник", "Изюм", "Горошек", "Тыковка", "Бука", "Зефир", "Плюшка",
+	"Тапок", "Вафля", "Соня", "Искра", "Галька", "Щепка", "Грибок", "Капля", "Фантик", "Брусника", "Хвостик", "Батон", "Клякса", "Пятка", "Компот", "Ватрушка",
+	"Ёжик", "Нюша", "Рыжик", "Сухарик", "Тефтеля", "Умка", "Чудик", "Шорох", "Юла", "Ягодка", "Лоскут", "Мармелад", "Огурчик", "Сметана", "Топтыжка", "Фасолька"]
+const COATS := ["", "белый", "чёрный", "золотой"]
 
 ## Моё здоровье, сытость и ноша изменились.
 signal ailed
@@ -42,6 +49,9 @@ var tasty: Dictionary = {}
 var asks := {}
 ## Номер зверя -> сколько секунд ещё видно, что доверие изменилось.
 var pulses := {}
+## Детёныш, который идёт за мной к своим, и где их гнездо.
+var led := -1
+var led_to := Vector3.ZERO
 ## Сколько секунд мой зверь лежит без сил.
 var faint := 0.0
 ## Съедено и угощено за игру: для проверок.
@@ -64,6 +74,7 @@ var _panel := LifeHud.new()
 var _pad := {}
 var _down := false # мой зверь лежит без сил
 var _skip := 0
+var _heard := {} # о каких потерявшихся уже сказано
 var _nested := false # гнёзда уже стоят
 
 
@@ -141,6 +152,15 @@ func id_of(b: CreatureView) -> int:
 
 func is_friend(b: CreatureView) -> bool:
 	return trust(b) >= FRIEND
+
+
+## Как его зовут.
+func name_of(b: CreatureView) -> String:
+	return name_by(b.get_meta("own", Vector2i.ZERO))
+
+
+static func name_by(own: Vector2i) -> String:
+	return NAMES[(own.x * 7 + own.y) % NAMES.size()]
 
 
 ## Доверие зверя ко мне, 0..15.
@@ -236,6 +256,8 @@ func _process(dt: float) -> void:
 	_carry()
 	_health()
 	if visible: _aim()
+	if visible and main.walk.on: _pity()
+	if led >= 0 and led not in beasts: led = -1
 	_buttons()
 
 
@@ -386,7 +408,7 @@ func _show(dt: float) -> void:
 				if tr.gone: _tracks.erase(id)
 				continue
 			fresh -= 1
-			b = _add(id, int(tr.now[1]), tr.now[2] > 0.5)
+			b = _add(id, int(tr.now[1]), tr.now[2] > 0.5, Vector2i(int(tr.now[18]), int(tr.now[19])))
 			# вдали появляется сразу, рядом вырастает: детёныш вылупился или зверь вышел из-за края
 			tr.grown = 1.0 if at.distance_to(me) > 60.0 or _tracks.size() > beasts.size() + 2 else 0.0
 		tr.grown = move_toward(tr.grown, 0.0 if tr.gone else 1.0, dt * 2.0)
@@ -408,7 +430,8 @@ func _show(dt: float) -> void:
 			vel.y = 4.0 * high * (1.0 - 2.0 * tr.hop) / 0.34
 			air = tr.hop > 0.10 and tr.hop < 0.86
 		b.drive(minf(dt, 0.05) if visible else minf(dt, 0.1), at, s[1], vel, air)
-		if tr.grown < 1.0 or b.scale.x < 1.0: b.scale = Vector3.ONE * maxf(smoothstep(0.0, 1.0, tr.grown), 0.02)
+		var size := tr.now[17] * maxf(smoothstep(0.0, 1.0, tr.grown), 0.02)
+		if not is_equal_approx(b.scale.x, size): b.scale = Vector3.ONE * size
 		b.anger = move_toward(b.anger, tr.now[10], dt * 3.0)
 		b.fear = move_toward(b.fear, tr.now[11], dt * 3.0)
 		var busy := _browse(tr, dt)
@@ -427,7 +450,7 @@ func _show(dt: float) -> void:
 			_hulls.append(h)
 
 
-func _add(id: int, kind: int, cub: bool) -> Beast:
+func _add(id: int, kind: int, cub: bool, own: Vector2i) -> Beast:
 	var b := Beast.make(kind, cub)
 	b.set_meta("id", id)
 	b.set_meta("kin", Vector2i(kind, int(cub)))
@@ -437,6 +460,8 @@ func _add(id: int, kind: int, cub: bool) -> Beast:
 	b.lifted.connect(func(at: Vector3, r: float, force: float, way: Vector3) -> void: if _seen_here(at): traces.lift(at, r, force, way))
 	b.fell.connect(func(at: Vector3, speed: float, r: float, way: Vector3) -> void: if _seen_here(at): traces.fall(at, speed, r, way))
 	add_child(b)
+	b.set_meta("own", own)
+	b.own(own.x, own.y)
 	beasts[id] = b
 	return b
 
@@ -505,6 +530,7 @@ func _pose(b: CreatureView, act: int, jaws := -1.0) -> void:
 		THREAT: bristle = 1.0
 		FIGHT: bristle = 0.6
 		STALK: crouch = 1.0
+		LOST: crouch = 0.35
 		DOWN: limp = 1.0
 	_hold(b, stoop, high, lie, limp, crouch, bristle)
 	if b.body.has_method("set_chew"): b.body.call("set_chew", chew if jaws < 0.0 else jaws)
@@ -595,8 +621,44 @@ func _deed(d: Dictionary) -> void:
 			if d.who == me: main.hud.tell("Без сил. Очнёшься у своего гнезда")
 		"woke":
 			if d.slot == me: _rise(true)
+		"dug":
+			if d.beast in beasts and visible:
+				var b: Beast = beasts[d.beast]
+				_glow(b, 4)
+				if d.slot == me: main.hud.tell("%s зовёт: смотри, %s!" % [name_of(b), DISHES[d.dish]], 3.0)
+		"stray": _strayed(d)
 		"born":
 			if d.beast in beasts and visible: Sounds.cry(beasts[d.beast], Sounds.GLAD)
+
+
+## Потерявшийся детёныш: пошёл за мной, отстал или уже дома.
+func _strayed(d: Dictionary) -> void:
+	if d.slot != main.net.slot:
+		return
+	var b: Beast = beasts.get(d.beast)
+	match int(d.how):
+		0:
+			led = d.beast
+			led_to = Fauna.nests()[d.nest].at
+			main.hud.tell("Детёныш идёт за тобой. Отведи его к своим", 4.0)
+			if b: _glow(b, 5)
+		1:
+			led = -1
+			main.hud.tell("Детёныш отстал и снова зовёт", 3.0)
+		2:
+			led = -1
+			main.hud.tell("Детёныш дома. Стая это запомнит", 4.0)
+			if b and visible:
+				_gesture(b, 2)
+				_glow(b, 14)
+
+
+## Кто-то рядом потерялся: сказать об этом один раз.
+func _pity() -> void:
+	for b in near(12, 34.0):
+		if act_of(b) == LOST and id_of(b) not in _heard:
+			_heard[id_of(b)] = true
+			main.hud.tell("Кто-то жалобно зовёт: рядом потерялся детёныш", 4.0)
 
 
 func _ear(v: CreatureView, far: float) -> bool:
@@ -608,7 +670,7 @@ func _trusted(d: Dictionary) -> void:
 	var b: Beast = beasts.get(d.beast)
 	if b == null:
 		return
-	var name_: String = kinds[b.get_meta("kin").x].name
+	var name_: String = "%s по имени %s" % [kinds[b.get_meta("kin").x].name, name_of(b)] if d.up else kinds[b.get_meta("kin").x].name as String
 	pulses[d.beast] = 1.6
 	if d.up and d.now >= FRIEND: _befriended(b, name_)
 	elif not d.up and d.now == 0: main.hud.tell("%s тебе больше не верит" % name_)
@@ -618,7 +680,7 @@ func _trusted(d: Dictionary) -> void:
 
 ## Подружились: поют оба, и вокруг тёплые искры.
 func _befriended(b: Beast, name_: String) -> void:
-	main.hud.tell("%s теперь твой друг и пойдёт за тобой" % name_)
+	main.hud.tell("%s теперь твой друг и пойдёт за тобой" % name_, 4.0)
 	if not visible: return
 	_gesture(b, 0)
 	_glow(b, 14)

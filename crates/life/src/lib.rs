@@ -6,6 +6,7 @@ mod ground;
 mod herd;
 pub mod kinds;
 mod mind;
+mod pals;
 pub mod props;
 mod spy;
 mod steer;
@@ -62,9 +63,11 @@ pub enum Act {
     Down,
     /// Крадётся к добыче.
     Stalk,
+    /// Детёныш потерялся: стоит и зовёт.
+    Lost,
 }
 
-pub const ACTS: u8 = 16;
+pub const ACTS: u8 = 17;
 
 /// Один зверь в снимке. Мелкие числа: снимок уходит десять раз в секунду.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -89,6 +92,8 @@ pub struct Seen {
     pub hp: u8,
     /// Доверие к каждому игроку, 0..15. Пятнадцать: друг.
     pub trust: [u8; PLAYERS],
+    /// Кто он такой: по этому числу у всех игроков одни и те же рост, оттенок и имя, см. [`size`].
+    pub own: [u8; 2],
 }
 
 /// Здоровье и сытость игрока, 0..100. Считает хозяин.
@@ -173,8 +178,21 @@ pub enum Deed {
     Woke { slot: u8 },
     /// Вылупился детёныш.
     Born { beast: u8 },
+    /// Друг откопал еду или кость и зовёт посмотреть.
+    Dug { beast: u8, slot: u8, dish: Dish },
+    /// Потерявшийся детёныш: пошёл за игроком, отстал или вернулся к своим. `nest`: чьё гнездо, номер в [`nests`].
+    Stray { beast: u8, slot: u8, nest: u8, how: Stray },
     /// Игрок нашёл или заслужил: см. [`Gift`].
     Gift { slot: u8, gift: Gift, kind: u8 },
+}
+
+/// Что с потерявшимся детёнышем.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum Stray {
+    Led,
+    Left,
+    Home,
 }
 
 /// Жесты, которыми знакомятся.
@@ -221,7 +239,7 @@ pub enum Plea {
     /// Позвал своих.
     Call,
     /// Привёл с собой друга из прошлой игры: он ждёт у гнезда игрока.
-    Old { kind: u8 },
+    Old { kind: u8, own: [u8; 2] },
 }
 
 /// Что хозяин знает об игроке в этот миг.
@@ -253,6 +271,11 @@ pub mod cry {
     pub const SNARL: u8 = 7;
     pub const FEAR: u8 = 8;
     pub const GROWL: u8 = 9;
+}
+
+/// Во сколько раз этот зверь крупнее обычного для своего вида.
+pub fn size(own: [u8; 2]) -> f32 {
+    0.93 + 0.14 * own[0] as f32 / 255.0
 }
 
 /// Номер зверя в [`Deed`] и [`Seen::eye`].

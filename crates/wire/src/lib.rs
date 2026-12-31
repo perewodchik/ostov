@@ -5,7 +5,7 @@ use life::{ACTS, BEASTS, DISHES, Deed, FOODS, Food, KINDS, NOBODY, Plea, Shot};
 use serde::{Deserialize, Serialize};
 
 /// Меняется, когда старая и новая сборки перестают понимать друг друга.
-pub const PROTOCOL: u16 = 11;
+pub const PROTOCOL: u16 = 12;
 pub const PLAYERS: u8 = 4;
 /// Сильнее чужой удар никого не толкнёт, м/с.
 pub const SHOVE: f32 = 12.0;
@@ -160,6 +160,8 @@ fn fine_deed(d: &Deed) -> bool {
         Deed::Fell { who, by } => body(who) && (body(by) || by == NOBODY),
         Deed::Woke { slot } => slot < PLAYERS,
         Deed::Born { beast } => (beast as usize) < BEASTS,
+        Deed::Dug { beast, slot, .. } => (beast as usize) < BEASTS && slot < PLAYERS,
+        Deed::Stray { beast, slot, nest, .. } => (beast as usize) < BEASTS && slot < PLAYERS && nest < 64,
         Deed::Gift { slot, kind, .. } => slot < PLAYERS && species(kind),
     }
 }
@@ -169,7 +171,7 @@ fn fine_plea(p: &Plea) -> bool {
         Plea::Hit { beast, at, push, power, .. } => (beast as usize) < BEASTS && near(at) && push_ok(push) && part(power),
         Plea::Give { beast } => (beast as usize) < BEASTS,
         Plea::Fed { what, much } => what < 4 && part(much),
-        Plea::Old { kind } => species(kind),
+        Plea::Old { kind, .. } => species(kind),
         Plea::Eat { .. } | Plea::Take { .. } | Plea::Drop | Plea::Sign { .. } | Plea::Roar | Plea::Call => true,
     }
 }
@@ -199,16 +201,18 @@ mod tests {
             Message::Deed { deed: Deed::Struck { who: 10, by: 3, at: Vec3::ONE, push: Vec3::new(1.0, 2.0, 3.0), power: 0.5 } },
             Message::Deed { deed: Deed::Trust { beast: 119, slot: 3, now: 15, up: true } },
             Message::Deed { deed: Deed::Gift { slot: 1, gift: Gift::Friend, kind: 7 } },
+            Message::Deed { deed: Deed::Dug { beast: 119, slot: 3, dish: Dish::Bone } },
+            Message::Deed { deed: Deed::Stray { beast: 4, slot: 0, nest: 22, how: life::Stray::Home } },
             Message::Deed { deed: Deed::Swing { who: 129, n: 250, bite: true, aim: [0.5, 1.0] } },
             Message::Plea { who: 2, plea: Plea::Hit { beast: 7, at: Vec3::ONE, push: Vec3::X, power: 1.0, bite: false } },
             Message::Plea { who: 2, plea: Plea::Sign { sign: Sign::Hop } },
-            Message::Plea { who: 2, plea: Plea::Old { kind: 7 } },
+            Message::Plea { who: 2, plea: Plea::Old { kind: 7, own: [255, 3] } },
             Message::Plea { who: 2, plea: Plea::Fed { what: 2, much: 0.3 } },
         ]
     }
 
     fn crowd(n: usize) -> Shot {
-        let one = |i: usize| Seen { id: i as u8 + 60, kind: 7, cub: true, at: [-28_000, 28_000], yaw: 250, vel: [-70, 70], act: Act::Stalk, eye: 129, anger: 15, fear: 15, hp: 100, trust: [15; 4] };
+        let one = |i: usize| Seen { id: i as u8 + 60, kind: 7, cub: true, at: [-28_000, 28_000], yaw: 250, vel: [-70, 70], act: Act::Lost, eye: 129, anger: 15, fear: 15, hp: 100, trust: [15; 4], own: [255; 2] };
         Shot { ms: 3_600_000, beasts: (0..n).map(one).collect(), folk: [Vital { hp: 100, food: 100, down: true, holds: 5 }; 4] }
     }
 
@@ -248,7 +252,7 @@ mod tests {
             bad(Message::Deed { deed: Deed::Swing { who: 11, n: 1, bite: true, aim: [v, 0.0] } });
         }
         bad(Message::Plea { who: 4, plea: Plea::Roar });
-        bad(Message::Plea { who: 1, plea: Plea::Old { kind: 8 } });
+        bad(Message::Plea { who: 1, plea: Plea::Old { kind: 8, own: [0; 2] } });
         bad(Message::Deed { deed: Deed::Cry { who: 7, what: 1 } });
         bad(Message::Deed { deed: Deed::Gift { slot: 0, gift: Gift::Bone, kind: 8 } });
     }

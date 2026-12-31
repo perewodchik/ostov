@@ -60,7 +60,7 @@ void fragment() {
 	c = mix(c, vec3(0.62, 0.16, 0.17), flesh);
 	float soak = max(smoothstep(0.17, 0.0, (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).y + 0.32), 0.62 * soaked);
 	c *= mix(1.0, 0.50, soak);
-	ALBEDO = max(c * dye.rgb, vec3(0.004));
+	ALBEDO = max(coat(c), vec3(0.004));
 	ROUGHNESS = mix(0.62, 0.30, max(more.y, bare_ * 0.5));
 	SPECULAR = 0.28;
 	AO = mix(1.0, COLOR.r, 0.5);

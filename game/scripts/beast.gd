@@ -89,6 +89,7 @@ var _was := MeshInstance3D.new()
 var _dark := MeshInstance3D.new()
 var _tufts: Array[MeshInstance3D] = []
 var _dye := Color.WHITE
+var _coat := 0.0 # редкий окрас, см. wild.gdshaderinc
 var _acc := 0.0
 var _asleep := true
 var _far := 0.0
@@ -177,10 +178,21 @@ func _make() -> void:
 	_eyes.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_eyes)
 	visible = false
-	# чуть темнее или светлее, теплее или холоднее соседа
-	var lum := randf_range(0.88, 1.10)
-	var warm := randf_range(-0.05, 0.05)
+	own(randi() % 256, 8 + randi() % 248)
+
+
+## Кто он такой. По этим двум числам у всех игроков одно и то же: чуть темнее или светлее, теплее или холоднее соседа.
+func own(a: int, b: int) -> void:
+	var lum := 0.84 + 0.30 * fposmod(a * 0.618 + b * 0.37, 1.0)
+	var warm := 0.16 * (fposmod(a * 0.414 + b * 0.732, 1.0) - 0.5)
 	_dye = Color(lum * (1.0 + warm), lum, lum * (1.0 - warm))
+	_coat = rare(b)
+	_tint(_now, _t)
+
+
+## Редкий окрас: 1 белый, 2 чёрный, 3 золотой, 0 обычный.
+static func rare(b: int) -> int:
+	return 1 if b < 3 else 2 if b < 5 else 3 if b < 7 else 0
 
 
 func _dress(n: MeshInstance3D) -> void:
@@ -328,7 +340,7 @@ func _change(to: int) -> void:
 	_hang(_now, breed.meshes[to])
 	if from == GONE: _hang(_was, null)
 	_t = 0.0 if from != GONE else 1.0
-	_now.set_instance_shader_parameter("mien", Vector4(0, 0.0 if to == NEAR else FLUFF, 0, 0))
+	_now.set_instance_shader_parameter("mien", Vector4(0, 0.0 if to == NEAR else FLUFF, 0, _coat))
 	_tint(_now, _t)
 
 
@@ -355,7 +367,7 @@ func _show(dt: float) -> void:
 	_eyes.set_instance_shader_parameter("lids", Vector4(maxf(sin(_blink * PI), body.drowse()), m.x, m.y, 0))
 	if level == NEAR:
 		if _furry: _comb()
-		_now.set_instance_shader_parameter("mien", Vector4(m.x, FLUFF * (1.0 - _full), _full, 0))
+		_now.set_instance_shader_parameter("mien", Vector4(m.x, FLUFF * (1.0 - _full), _full, _coat))
 
 
 ## Чем ближе, тем больше кусков меха: каждый кусок это пучки вразброс по всему телу, и растёт он пучок за пучком.
@@ -371,7 +383,9 @@ func _comb() -> void:
 		var n := _tufts[i]
 		var much := clampf(many - i, 0.0, 1.0)
 		if (n.mesh != null) != (much > 0.0): _hang(n, breed.fur[i] if much > 0.0 else null)
-		if much > 0.0: _tint(n, much)
+		if much > 0.0:
+			_tint(n, much)
+			n.set_instance_shader_parameter("mien", Vector4(0, 0, 0, _coat))
 
 
 func _calm_tufts() -> void:

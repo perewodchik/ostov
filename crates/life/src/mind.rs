@@ -26,6 +26,9 @@ impl Wild {
             self.beasts[i] = b;
             return;
         }
+        if b.lost > 0.0 {
+            return self.stray(i, dt);
+        }
         if let Some(s) = b.friend {
             return self.follow(i, s as usize);
         }
@@ -58,7 +61,7 @@ impl Wild {
                 continue;
             }
             let d = p.at.distance(b.at);
-            if d > 34.0 || b.friend == Some(s as u8) {
+            if d > 34.0 || b.friend == Some(s as u8) || b.lead == Some(s as u8) {
                 continue;
             }
             let tr = b.tr(s);
@@ -73,7 +76,7 @@ impl Wild {
             let mut far = 2.3 + 3.0 * size * nerve + coming * 1.5 * size.sqrt() * (1.0 - 0.55 * k.brave);
             far *= 1.0 - 0.62 * p.calm;
             far *= (1.0 - 0.85 * tr) * if treat { 0.5 } else { 1.0 } * (1.0 + 1.6 * b.grudge[s]) * (1.0 + 0.25 * p.f.sharp) * if p.f.flying { 1.35 } else { 1.0 };
-            if asleep {
+            if asleep || b.lost > 0.0 {
                 far *= 0.55;
             }
             let guard = k.guard * if b.cub { 0.0 } else { 1.0 };
@@ -283,6 +286,10 @@ impl Wild {
         let d = b.at.distance(p.at);
         let called = self.time < p.call;
         let slow = p.vel.length() < 0.4;
+        if self.dig(i, s, called) {
+            return;
+        }
+        let mut b = self.beasts[i];
         let side = [0.55, -0.55, 0.0][nth % 3];
         let back = Vec2::from_angle(-(p.f.yaw + std::f32::consts::PI + side)).perp();
         let spot = p.at + back * (gap + 1.5 + if nth == 2 { 1.2 } else { 0.0 });

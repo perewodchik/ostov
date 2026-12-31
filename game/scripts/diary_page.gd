@@ -43,6 +43,7 @@ func refresh() -> void:
 	if not is_visible_in_tree():
 		return
 	_count.text = "Найдено %d из %d" % [diary.found(), Diary.KINDS]
+	if diary.pals: _count.text += ". С тобой: " + ", ".join(diary.pal_names())
 	for c: Kin in _grid.get_children(): c.show_kin()
 	_tell(_over)
 

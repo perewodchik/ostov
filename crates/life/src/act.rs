@@ -174,12 +174,14 @@ impl Wild {
     pub(crate) fn wound(&mut self, j: usize, harm: f32, push: Vec2, by: u8, kill: bool) {
         let from = self.body(by);
         let mut b = self.beasts[j];
+        // друга побьют, но он отлежится
+        let kill = kill && b.friend.is_none();
         b.push += push * (60.0 / b.kilos().max(8.0)).powf(0.4).clamp(0.4, 1.6);
         b.push = b.push.clamp_length_max(7.0);
         b.hp -= harm;
         if b.down > 0.0 {
             self.beasts[j] = b;
-            if kill || b.hp < -0.6 * b.full_hp() {
+            if kill || b.friend.is_none() && b.hp < -0.6 * b.full_hp() {
                 self.beasts[j].hp = f32::MIN;
                 self.beasts[j].down = self.beasts[j].down.min(0.5);
             }
@@ -210,7 +212,7 @@ impl Wild {
         let kin = b.kin();
         let pals = self.beasts.iter().filter(|p| p.herd == b.herd && p.id != b.id && !p.cub && p.down <= 0.0 && p.at.distance(b.at) < 12.0).count() as f32;
         let size = (o.kilos / b.kilos()).powf(0.35);
-        let will = kin.brave * b.bold / size + 0.10 * pals.min(3.0) * kin.brave + if b.hp > 0.6 * b.full_hp() { 0.08 } else { -0.15 } - 0.5 * b.beaten;
+        let will = kin.brave * b.bold / size + 0.10 * pals.min(3.0) * kin.brave + if b.hp > 0.6 * b.full_hp() { 0.08 } else if kin.meat { -0.04 } else { -0.15 } - 0.5 * b.beaten;
         if b.friend.is_some() || will > 0.42 && !b.cub {
             if b.foe != Some(by) {
                 self.beasts[j].foe = Some(by);

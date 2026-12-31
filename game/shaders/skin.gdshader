@@ -128,7 +128,7 @@ void fragment() {
 		c = c * mix(0.52, 1.0, bare);
 		rough = mix(0.95, rough, bare);
 	}
-	ALBEDO = max(c * dye.rgb, vec3(0.004));
+	ALBEDO = max(coat(c), vec3(0.004));
 	vec3 bent = normalize(n - (slope - dot(slope, n) * n));
 	NORMAL = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(bent, 0.0)).xyz);
 	ROUGHNESS = clamp(rough + 0.16 * (fold.w - 0.5), 0.12, 1.0);

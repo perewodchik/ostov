@@ -29,7 +29,7 @@ void vertex() {
 }
 
 void fragment() {
-	ALBEDO = tint * dye.rgb;
+	ALBEDO = coat(tint);
 	NORMAL = FRONT_FACING ? NORMAL : NORMAL;
 	ROUGHNESS = 0.62;
 	SPECULAR = 0.28;

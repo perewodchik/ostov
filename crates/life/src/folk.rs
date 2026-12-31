@@ -44,7 +44,7 @@ pub(crate) struct Person {
     /// Сколько старых друзей уже привёл.
     olds: usize,
     ate_at: f32,
-    sign_at: f32,
+    pub sign_at: f32,
     roar_at: f32,
     was_on: bool,
 }
@@ -231,6 +231,9 @@ impl Wild {
                     b.friend = None;
                     b.task = Task::Free;
                 }
+                if b.lead == Some(slot) {
+                    b.lead = None;
+                }
                 if b.foe == Some(slot) {
                     b.foe = None;
                 }
@@ -339,7 +342,7 @@ impl Wild {
             }
             Plea::Sign { sign } => self.answer(s, sign),
             Plea::Roar => self.roar(s),
-            Plea::Old { kind } => self.old_friend(s, kind),
+            Plea::Old { kind, own } => self.old_friend(s, kind, own),
             Plea::Call => {
                 self.folk[s].call = now + 9.0;
                 // кто дружен, но жил дома, теперь пойдёт следом
@@ -352,8 +355,8 @@ impl Wild {
         }
     }
 
-    /// Старый друг ждёт у гнезда игрока: доверяет сразу, подарка за него второй раз не дают.
-    fn old_friend(&mut self, s: usize, kind: u8) {
+    /// Тот самый друг из прошлой игры ждёт у гнезда игрока: доверяет сразу, подарка за него второй раз не дают.
+    fn old_friend(&mut self, s: usize, kind: u8, own: [u8; 2]) {
         let me = self.folk[s];
         let many = self.beasts.iter().filter(|b| b.friend == Some(s as u8)).count();
         if me.olds >= PALS || many >= PALS || kind as usize >= KINDS.len() || me.at.distance(PLACES[s]) > PORCH {
@@ -366,6 +369,7 @@ impl Wild {
         let Some(i) = self.join(h, at, false).and_then(|id| self.index(id)) else { return };
         self.folk[s].olds += 1;
         let b = &mut self.beasts[i];
+        b.own = own;
         (b.trust[s], b.friend, b.shy, b.hunger, b.yaw) = (15.0, Some(s as u8), 0.0, 0.2, yaw_to(me.at - at));
         self.cry(i, cry::GLAD, 1.0);
     }

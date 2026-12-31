@@ -902,7 +902,7 @@ func _reel_friend(many: int) -> void:
 	_behind(home, Vector3(4, 0, 6))
 	await wait(1.0)
 	for k: String in args.get("pals", "0,6,3").split(","):
-		life._ask({plea = "old", kind = int(k)})
+		life._ask({plea = "old", kind = int(k), own = 90 + int(k) * 20, own2 = 200})
 		await wait(1.0)
 	await until(func() -> bool: return life.near(20, 20.0).filter(func(b: Beast) -> bool: return life.is_friend(b)).all(func(b: Beast) -> bool: return b.is_ready()), 20.0)
 	life.summon()
