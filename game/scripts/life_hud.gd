@@ -121,7 +121,9 @@ func _over(b: Beast) -> Variant:
 	var at := b.global_position + Vector3.UP * (b.box().end.y + 0.25)
 	if cam == null or cam.is_position_behind(at) or cam.global_position.distance_to(at) > 26.0: return null
 	var p := cam.unproject_position(at) * (size / get_viewport().get_visible_rect().size)
-	return Vector2(clampf(p.x, 90.0, size.x - 90.0), maxf(p.y, 98.0)) # над именем ещё встанет знак
+	# над именем ещё встанет знак, а под верхней строкой, пока она видна, всё чуть ниже
+	var top := 184.0 if life.main.hud._said_left > 0.0 else 98.0
+	return Vector2(clampf(p.x, 90.0, size.x - 90.0), maxf(p.y, top))
 
 
 func _text(p: Vector2, text: String, s: int, c: Color) -> void:

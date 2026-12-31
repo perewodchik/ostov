@@ -638,6 +638,7 @@ func _fade(all: Dictionary, dt: float) -> void:
 	for id: int in all.keys():
 		var left: float = (all[id].left if all[id] is Dictionary else all[id]) - dt
 		if left <= 0.0 or id not in beasts: all.erase(id)
+		elif all[id] is Dictionary and (act_of(beasts[id]) in [FLEE, FIGHT, THREAT, DOWN, SLEEP] or trust(beasts[id]) >= FRIEND): all.erase(id)
 		elif all[id] is Dictionary: all[id].left = left
 		else: all[id] = left
 
@@ -738,7 +739,7 @@ func _dish_mesh(dish: int, _kind: int) -> Node3D:
 func _carry() -> void:
 	for slot in 4:
 		var v: CreatureView = main.views.get(slot)
-		var what := holds(slot) if v else -1
+		var what := holds(slot) if v and vitals[slot * 4 + 2] < 0.5 else -1
 		var h: Array = _held.get(slot, [-1, null])
 		if h[0] != what:
 			if h[1]: h[1].queue_free()
