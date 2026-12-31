@@ -243,15 +243,15 @@ func stride(dt: float, at: Vector3, yaw: float, vel: Vector3, air: bool) -> void
 
 
 ## Сидит верхом: место даёт чужая спина, а сам лежит на ней, как на полу, и лапы никуда не шагают.
-func sit(dt: float, on: Transform3D, first: bool) -> void:
+func sit(dt: float, on: Transform3D, first: bool, back: PackedFloat32Array, big: float) -> void:
 	_walks = true
 	_sag = 0.0
 	global_transform = on
 	if first:
 		body.set_pose(0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
 		body.rouse(Vector3.ZERO, 0.0, Vector3.ZERO)
-		for i in 12: body.stride(0.05, Vector3.ZERO, 0.0, Vector3.ZERO, false, _floor(), _skeletons)
-	body.stride(dt, Vector3.ZERO, 0.0, Vector3.ZERO, false, _floor(), _skeletons)
+		for i in 12: body.stride(0.05, Vector3.ZERO, 0.0, Vector3.ZERO, false, _floor(back, big), _skeletons)
+	body.stride(dt, Vector3.ZERO, 0.0, Vector3.ZERO, false, _floor(back, big), _skeletons)
 	_see()
 	for d in _shades: d.visible = false
 	_fall = 0.0
@@ -259,14 +259,21 @@ func sit(dt: float, on: Transform3D, first: bool) -> void:
 
 ## Слез: снова на своих лапах.
 func stand_up(at: Vector3, yaw: float) -> void:
+	body.set_saddle(-1.0, 0.0)
 	body.set_pose(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 	global_transform = Transform3D(Basis(Vector3.UP, yaw), at)
 	body.rouse(at, yaw, Vector3.ZERO)
 
 
-func _floor() -> PackedFloat32Array:
+## Чужая спина вместо земли: её высота под каждой точкой тела.
+func _floor(back: PackedFloat32Array, big: float) -> PackedFloat32Array:
 	var out := PackedFloat32Array()
-	out.resize(body.probes(Vector3.ZERO, 0.0, Vector3.ZERO).size())
+	var n := body.nodes()
+	var mid := 0.0
+	for p in n: mid += p.z / n.size()
+	for p in body.probes(Vector3.ZERO, 0.0, Vector3.ZERO):
+		var k := clampf((p.z - mid) / big * 10.0 + 16.0, 0.0, 31.99)
+		out.append(lerpf(back[int(k)], back[int(k) + 1], k - int(k)) * big)
 	return out
 
 

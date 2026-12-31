@@ -97,6 +97,7 @@ fn ready_made(i: i64) -> Genome {
         4..=8 => creature::wild::more()[i as usize - 4].clone(),
         9 => creature::wild::flyer().clone(),
         10..=12 => creature::wild::dressed()[i as usize - 10].clone(),
+        13..=18 => zoo::freaks()[i as usize - 13].clone(),
         20..=27 => creature::species::species(i as usize - 20).clone(),
         40..=47 => creature::species::cub(i as usize - 40).clone(),
         _ => zoo::all()[i.rem_euclid(3) as usize].clone(),
@@ -1559,6 +1560,12 @@ impl Sculptor {
     #[func]
     fn set_pose(&mut self, stoop: f32, stoop_y: f32, lie: f32, limp: f32, crouch: f32, bristle: f32) {
         self.walker.ask = motion::Ask { stoop, stoop_y, lie, limp, crouch, bristle, ..self.walker.ask };
+    }
+
+    /// Сидит верхом на спине такой полуширины и в стольких метрах от земли. Отрицательная ширина: уже нет.
+    #[func]
+    fn set_saddle(&mut self, wide: f32, drop: f32) {
+        self.walker.saddle = (wide >= 0.0).then_some((wide, drop));
     }
 
     /// Нагибается без усердия: не задирает зад, а берёт траву там, куда достал.

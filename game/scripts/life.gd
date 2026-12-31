@@ -17,6 +17,7 @@ enum { STAND, WALK, GRAZE, DRINK, SLEEP, REST, ALERT, CURIOUS, FLEE, THREAT, FIG
 enum { BERRY, FRUIT, SHELL, MEAT, BONE }
 const DISHES := ["ягоды", "плод", "ракушка", "мясо", "кость"]
 const SKOK := 3
+const LONG := 1 # Тонконог
 ## К какой еде это относится у хозяина: растение, мясо, рыба, ракушка.
 const SORT := [0, 0, 3, 1, 1]
 
@@ -440,6 +441,8 @@ func _show(dt: float) -> void:
 		var rider := int(tr.now[9]) if int(tr.now[8]) == RIDDEN else -1
 		if rider >= 0 and _ridden(b, rider):
 			_pose(b, STAND)
+			# длинная шея под седоком вытянута вперёд, а не торчит сквозь него
+			if b.kind == LONG: _hold(b, 0.9, b.body.frame().z * 0.72, 0.0, 0.0, 0.0, 0.0)
 			b.look_free()
 			# мой зверь сам себе не помеха, а чужой твёрд, как все
 			if rider != main.net.slot: _solid(tr, b)

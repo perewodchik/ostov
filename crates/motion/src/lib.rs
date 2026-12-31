@@ -183,6 +183,8 @@ pub struct Walker {
     pub flight: wing::Flight,
     /// О какой позе просят и что от неё сейчас видно.
     pub ask: Ask,
+    /// Верхом: полуширина чужой спины и сколько от неё до земли, м.
+    pub saddle: Option<(f32, f32)>,
     mien: Mien,
     fresh: bool,
     pub bones: Vec<Affine3A>,
@@ -293,6 +295,7 @@ impl Walker {
             tilt_v: 0.0,
             flight: wing::Flight::default(),
             ask: Ask::default(),
+            saddle: None,
             mien: Mien::default(),
             fresh: true,
             bones: vec![Affine3A::IDENTITY; BONES],
@@ -520,6 +523,7 @@ impl Walker {
 
         // лёжа и нагнувшись он дышит и смотрит по-своему
         let ask = if self.gait_free() { self.ask } else { Ask { stoop: 0.0, ..self.ask } };
+        self.mien.astride = self.saddle.is_some();
         let thud = self.mien.step(&ask, dt, d.air, d.desk, self.jolt.x + 0.4 * self.tilt);
         self.dip_v -= 1.1 * thud * self.hip_height().min(1.0);
 
@@ -1121,12 +1125,15 @@ impl Walker {
             // лежачему ноги кладёт поза
             let mut laid = 0.0;
             if posed > 1e-3 {
-                let t = self.tuck(i, l, hinge, hip, crook, trunk, d);
+                let t = match self.saddle {
+                    Some((wide, drop)) => Leg::of(l, hinge).astride(l, hip, wide, drop),
+                    None => self.tuck(i, l, hinge, hip, crook, trunk, d),
+                };
                 laid = t.much * posed;
                 dir = dir.lerp(t.dir, laid).normalize_or(dir);
                 ball = ball.lerp(t.ankle - t.dir * m, laid);
                 // по пути ни стопа, ни пятка землю не режут
-                let floor = self.foot_floor(i, d) + 0.02 * laid.min(0.5) * 2.0;
+                let floor = self.saddle.map_or_else(|| self.foot_floor(i, d), |s| -s.1) + 0.02 * laid.min(0.5) * 2.0;
                 ball.y = ball.y.max(floor + l.ball.y.min(0.3 * l.thick) * (1.0 - laid));
                 let up = (floor + 0.02 - ball.y) / m.max(0.01);
                 if dir.y < up { dir = (dir.with_y(0.0).normalize_or(Vec3::NEG_Z) * (1.0 - up * up).max(0.0).sqrt()).with_y(up) }
@@ -1168,7 +1175,16 @@ impl Walker {
             let splay = Quat::from_axis_angle((ankle - hip).normalize_or(Vec3::NEG_Y), -SPLAY * l.side * smooth(0.0, 0.35, tuck) * go * (3.0 * crook.z).clamp(-1.0, 1.0));
             let (mut bent, mut pin) = (splay * bent, splay * pin);
             if laid > 1e-3 || self.mien.stirred() || self.lay > 0.01 || self.feet[i].bent.is_finite() {
-                (bent, pin) = self.clear_knee(i, l, hip, ankle, (bent, pin), self.foot_floor(i, d), laid, dt);
+                if self.saddle.is_some() {
+                    // колено наружу и вперёд: бедро обнимает чужую спину, а не режет её
+                    let way = (ankle - hip).normalize_or(Vec3::NEG_Y);
+                    let flat = |v: Vec3| (v - way * v.dot(way)).normalize_or(way.any_orthonormal_vector());
+                    let (from, to) = (flat(bent), flat(Vec3::new(0.75 * l.side, 0.45, 0.65)));
+                    let q = Quat::from_axis_angle(way, way.dot(from.cross(to)).atan2(from.dot(to)) * laid);
+                    (bent, pin) = (q * bent, q * pin);
+                }
+                let floor = self.saddle.map_or_else(|| self.foot_floor(i, d), |s| -s.1);
+                (bent, pin) = self.clear_knee(i, l, hip, ankle, (bent, pin), floor, laid, dt);
             }
             if l.extra > 0 {
                 let (mut b, end) = chain::pose(l, hinge, hip, ankle, pin);

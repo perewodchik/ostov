@@ -247,6 +247,8 @@ pub struct Mien {
     easy: Ease,
     down: Ease,
     sleep: Ease,
+    /// Едет верхом, см. [`Leg::astride`].
+    pub(crate) astride: bool,
     limp: Ease,
     chew: Ease,
     crouch: Ease,
@@ -388,6 +390,10 @@ impl Mien {
 
     /// Насколько шея лежит на земле. Просто отдыхает с поднятой головой, а уснёт, и голова опустится.
     pub(crate) fn nape(&self) -> f32 {
+        // верхом смотрит вперёд, а не кладёт голову
+        if self.astride {
+            return 0.0;
+        }
         self.sleep.x.clamp(0.0, 1.0).max(self.limp()).max(0.45)
     }
 
@@ -441,8 +447,13 @@ impl Mien {
         s.roll += self.heel();
         // на брюхе сворачивается: шея в одну сторону, хвост навстречу
         let own = down * (1.0 - limp);
+        // верхом сидит ровно, хвост свисает назад
+        let own = own * if self.astride { 0.12 } else { 1.0 };
         s.curl += self.side * own * (0.22 + (b.curl - 0.22) * smooth(0.0, 1.0, self.sleep.x));
         s.wrap -= self.side * own * b.wrap;
+        if self.astride {
+            s = s.plus(Shape { neck: 0.30, face: -0.12, ..Shape::default() }.times(down));
+        }
         let c = self.crouch.x;
         s = s.plus(Shape { low: 0.78 * b.low, neck: -(b.rise - 0.02).clamp(-0.1, 1.5) * 0.92, tip: if b.two { 0.16 } else { 0.05 }, push: 0.05 * b.h, tail: -0.10, ..Shape::default() }.times(c));
         let shiver = 0.012 * (self.beat * 3.0).sin();
@@ -555,6 +566,21 @@ impl Leg {
         let ankle = Vec3::new(hip.x + (x - hip.x).clamp(-side, side), own.max(hip.y - 0.95 * long), hip.z + z.clamp(-far, far));
         let up = ((ankle.y - pad) / self.m.max(0.01)).clamp(-0.4, 0.7);
         Tuck { ankle, dir: Vec3::new(0.0, up, -(1.0 - up * up).sqrt()), much: 1.0 - sprawl }
+    }
+
+    /// Верхом: бедро поверх чужой спины, голень свисает по боку. `wide`: полуширина того, на ком сидит, `drop`: сколько от него до земли.
+    pub fn astride(&self, l: &RestLimb, hip: Vec3, wide: f32, drop: f32) -> Tuck {
+        let long = self.l1 + self.l2;
+        let out = (wide + 0.55 * l.thick + 0.02).max(hip.x.abs()) - hip.x.abs();
+        let z = 0.16 * long;
+        // короткой ноге до бока не достать: она лежит на спине в сторону
+        let side = out.min(0.80 * long);
+        let down = ((0.88 * long).powi(2) - side * side - z * z).max(0.0).sqrt();
+        let over = smooth(0.0, 0.15 * long, out - side);
+        let y = (hip.y - down).max(self.m + 0.06 - drop);
+        let y = y + ((0.4 * l.thick).max(y) - y) * over;
+        let dir = Vec3::new(0.0, 0.88, -0.48).lerp(Vec3::new(0.0, 0.15, -0.99), over).normalize();
+        Tuck { ankle: Vec3::new(hip.x + l.side * side, y, hip.z + z), dir, much: 1.0 }
     }
 
     /// Нога, которую никто не держит: лежит на земле там, куда упала. `heel`: насколько тело на боку, от 0 до 1, `under`: нога на той стороне, которой он лёг.
