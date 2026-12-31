@@ -43,6 +43,7 @@ var tally := {}
 var _wild: Fauna
 var _tracks := {} # номер -> Track
 var _clock := INF # насколько мои часы впереди хозяйских, с учётом дороги
+var _lags := PackedFloat64Array()
 var _time := 0.0 # свои часы: в записи ролика кадр длиннее секундомера
 var _step_in := 0.0
 var _shot_in := 0.0
@@ -101,6 +102,7 @@ func _clear() -> void:
 	_tracks.clear()
 	_late.clear()
 	_clock = INF
+	_lags.clear()
 	_rev = -1
 	_shot_in = 0.0
 	if _down: _rise()
@@ -207,7 +209,7 @@ func _process(dt: float) -> void:
 
 ## Хозяин: шаг мира, снимок себе и гостям.
 func _rule(dt: float) -> void:
-	_step_in += minf(dt, 0.25)
+	_step_in += minf(dt, 1.0)
 	while _step_in >= STEP:
 		_step_in -= STEP
 		_wild.step(STEP, _folk(), main.weather.hour, main.weather.rain)
@@ -266,13 +268,20 @@ func _sharp(v: CreatureView) -> float:
 func _take(ms: int, seen: PackedFloat32Array) -> void:
 	var t := ms / 1000.0
 	var now := _time
+	# самая быстрая посылка из последних двух секунд точнее всех говорит о разнице часов.
+	# Хозяин мог и запнуться, тогда разница вырастет, и мы к ней плавно подойдём
+	_lags.append(now - t)
+	if _lags.size() > 20: _lags.remove_at(0)
+	var lag := INF
+	for v in _lags: lag = minf(lag, v)
 	if _clock == INF or absf(now - t - _clock) > 2.0:
-		_clock = now - t # хозяин надолго задумался или начал новый мир
+		_clock = now - t
+		_lags = PackedFloat64Array([_clock])
 		for k: Track in _tracks.values():
 			k.ts.clear()
 			k.at.clear()
 	else:
-		_clock = minf(_clock + 0.0005, now - t)
+		_clock = lag if lag < _clock else move_toward(_clock, lag, 0.03)
 	if seen.slice(1, HEAD) != vitals:
 		vitals = seen.slice(1, HEAD)
 		ailed.emit()
