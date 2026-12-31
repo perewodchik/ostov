@@ -20,6 +20,7 @@ var weather := Weather.new()
 var prey := Prey.new()
 var updraft := Updraft.new()
 var mood := Mood.new()
+var critters := Critters.new()
 
 
 func _ready() -> void:
@@ -65,6 +66,8 @@ func _ready() -> void:
 	add_child(prey)
 	mood.main = self
 	add_child(mood)
+	critters.main = self
+	add_child(critters)
 	hud.walk_wanted.connect(go)
 	meter.still = not OS.get_cmdline_user_args().is_empty()
 	meter.picked.connect(func(level: int) -> void:
