@@ -100,8 +100,8 @@ func _ready() -> void:
 		n.robot = self
 		n.args = args
 		add_child(n)
-	elif "plant" in args or "storm" in args or "cost" in args or "count" in args or "round" in args or "looks" in args or "fists" in args or "pan" in args or "one" in args or "renew" in args or "world" in args or "flicker" in args or args.get("ui", "1") != "1":
-		var n: Node = load("res://dev/%s.gd" % ("world" if "world" in args else "renew" if "renew" in args else "flicker" if "flicker" in args else "pan" if "pan" in args else "one" if "one" in args else "ui" if args.get("ui", "1") != "1" else "plant" if "plant" in args else "storm" if "storm" in args else "cost" if "cost" in args or "count" in args else "round" if "round" in args else "fists" if "fists" in args else "looks")).new()
+	elif "plant" in args or "storm" in args or "cost" in args or "count" in args or "round" in args or "looks" in args or "fists" in args or "pan" in args or "one" in args or "renew" in args or "world" in args or "marks" in args or "flicker" in args or args.get("ui", "1") != "1":
+		var n: Node = load("res://dev/%s.gd" % ("world" if "world" in args else "marks" if "marks" in args else "renew" if "renew" in args else "flicker" if "flicker" in args else "pan" if "pan" in args else "one" if "one" in args else "ui" if args.get("ui", "1") != "1" else "plant" if "plant" in args else "storm" if "storm" in args else "cost" if "cost" in args or "count" in args else "round" if "round" in args else "fists" if "fists" in args else "looks")).new()
 		n.main = main
 		n.args = args
 		add_child(n)

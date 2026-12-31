@@ -35,6 +35,12 @@ pub fn taken(p: Vec2) -> bool {
         || (p.x > 156.0 && p.x < 207.0 && map::along(p, &map::STREAM).0 < 2.6)
 }
 
+/// Внутри скелета ветер сгладил гребни дюн: зверь проходит под рёбрами, а не съезжает с крутого бока.
+pub fn sheltered(p: Vec2) -> f32 {
+    let z = (p - BONES).dot(FACE).clamp(-5.0, 6.0);
+    smooth(5.5, 2.6, p.distance(BONES + FACE * z))
+}
+
 /// Тут лежит череп: трава сквозь кость не растёт.
 fn skull_lies(p: Vec2) -> bool {
     p.distance_squared(BONES + FACE * 10.5) < 1.9
@@ -485,7 +491,7 @@ pub fn bones() -> Mark {
             let high = c.y * 0.5 + 0.35;
             let back = 0.55 + 0.45 * t + 0.3 * (r(2) - 0.5);
             let point = |a: f32| {
-                let q = Vec3::new(side * wide * a.sin().max(0.0).powf(0.85), c.y - high + high * a.cos(), s - back * (a / 2.0).powi(2) + 0.12 * a.sin());
+                let q = Vec3::new(side * wide * if a < 1.57 { a.sin().powf(0.85) } else { 1.0 - 0.30 * ((a - 1.57) / 1.2).powi(2) }, c.y - high + high * a.cos(), s - back * (a / 2.0).powi(2) + 0.12 * a.sin());
                 place(q + Vec3::X * c.x * (1.0 - a / 3.0))
             };
             let mut end: f32 = 1.2;
@@ -782,31 +788,39 @@ pub fn needles() -> Mark {
 fn stair(p: Vec2) -> f32 {
     let o = p - STEPS;
     let land_ = 3.3;
-    let up = land_ + 5.4 - 0.62 * (o * Vec2::new(0.95, 0.80)).length();
+    let up = land_ + 4.0 - 0.46 * (o * Vec2::new(0.95, 0.80)).length();
     let sea = 6.6 - 0.98 * (-o.x - 0.5 * o.y).max(0.0);
     let round = 0.9 * (noise(Vec3::new(p.x * 0.35, 0.0, p.y * 0.35), 51) - 0.5);
     up.min(sea) + round
 }
 
+/// Сколько метров от столба до столба.
+const POST: f32 = 1.0;
+
+fn seat(i: i32, j: i32) -> Vec2 {
+    let r = |k: i32| hash(i, j, k, 52);
+    STEPS + Vec2::new(i as f32 + 0.5 * (j & 1) as f32 + 0.30 * (r(1) - 0.5), j as f32 * 0.866 + 0.30 * (r(2) - 0.5)) * POST
+}
+
+/// Верх столба, если он тут есть. Край рваный, но без одиноких столбов.
+fn post(i: i32, j: i32) -> Option<f32> {
+    let c = seat(i, j);
+    let edge = 9.6 + 2.2 * (noise(Vec3::new(c.x * 0.4, 0.0, c.y * 0.4), 54) - 0.5) * 2.0;
+    // столбы ломаются по одним и тем же слоям, поэтому выходят террасы, а с одной на другую можно запрыгнуть
+    let top = ((stair(c) + 0.50 * (hash(i, j, 3, 53) - 0.5)) / 0.43).round() * 0.43 + 0.07 * hash(i, j, 4, 53);
+    (c.distance(STEPS) <= edge && top >= land::height(c).max(land::WATER) + 0.12).then_some(top)
+}
+
 /// Шестигранные столбы вплотную друг к другу: середины сдвинуты с сетки, а границы проведены поровну между соседями.
 pub fn steps() -> Mark {
     let mut m = Mark { name: "столбы", ..Default::default() };
-    const S: f32 = 1.0;
-    let seat = |i: i32, j: i32| {
-        let r = |k: i32| hash(i, j, k, 52);
-        STEPS + Vec2::new(i as f32 + 0.5 * (j & 1) as f32 + 0.30 * (r(1) - 0.5), j as f32 * 0.866 + 0.30 * (r(2) - 0.5)) * S
-    };
+    const S: f32 = POST;
     for j in -14..=14 {
         for i in -13..=13 {
             let c = seat(i, j);
             let ground = land::height(c);
             let r = |k: i32| hash(i, j, k, 53);
-            // край рваный, но без одиноких столбов
-            let edge = 9.6 + 2.2 * (noise(Vec3::new(c.x * 0.4, 0.0, c.y * 0.4), 54) - 0.5) * 2.0;
-            let top = stair(c) + 0.75 * (r(3) - 0.5);
-            if c.distance(STEPS) > edge || top < ground.max(land::WATER) + 0.12 {
-                continue;
-            }
+            let Some(top) = post(i, j) else { continue };
             let mut poly: Vec<Vec2> = (0..8).map(|k| Vec2::from_angle(k as f32 * 0.785) * S).collect();
             for dj in -2..=2 {
                 for di in -2..=2 {
@@ -1141,6 +1155,22 @@ mod tests {
                 assert!((0.6..8.9).contains(&r) && land::height(q) - at.y > -1.7, "игла {i}: {r}");
             }
         }
+    }
+
+    /// Прыжок самого обычного зверя 0,67 м: по столбам можно забраться с земли доверху.
+    #[test]
+    fn steps_can_be_climbed() {
+        let all: Vec<(Vec2, f32)> = (-14..=14).flat_map(|j| (-13..=13).filter_map(move |i| post(i, j).map(|t| (seat(i, j), t)))).collect();
+        let mut got: Vec<bool> = all.iter().map(|(c, t)| c.x > STEPS.x && t - land::height(*c) < 0.51).collect();
+        assert!(got.iter().any(|g| *g));
+        for _ in 0..60 {
+            for a in 0..all.len() {
+                got[a] |= (0..all.len()).any(|b| got[b] && all[a].0.distance(all[b].0) < 1.4 && all[a].1 - all[b].1 < 0.51);
+            }
+        }
+        let high = all.iter().map(|a| a.1).fold(f32::MIN, f32::max);
+        let best = all.iter().zip(&got).filter(|(_, g)| **g).map(|(a, _)| a.1).fold(f32::MIN, f32::max);
+        assert!(best > high - 0.5, "самый высокий {high}, допрыгнуть можно до {best}");
     }
 
     #[test]

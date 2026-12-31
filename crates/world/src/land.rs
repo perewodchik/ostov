@@ -256,6 +256,7 @@ fn lay(p: Vec2) -> f32 {
         let wave = p.x * 0.17 + p.y * 0.07 + 2.6 * flat(p, 0.06, 59);
         let k = wave - wave.floor();
         let ridge = if k < 0.72 { smooth(0.0, 0.72, k) } else { smooth(1.0, 0.72, k) };
+        let ridge = ridge + (0.45 - ridge) * landmarks::sheltered(p);
         h += (0.9 + 1.7 * ridge * (0.45 + 1.1 * noise(Vec3::new(p.x * 0.07, 3.0, p.y * 0.07), 58)) - h) * dune * 0.9;
     }
     // мыс: плита из тёмного камня, обрывается в море
