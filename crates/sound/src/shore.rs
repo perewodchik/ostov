@@ -266,12 +266,43 @@ pub(crate) fn level(mut sides: Vec<Wave>, want: f32) -> Vec<Wave> {
     sides
 }
 
+/// Дождь: ровный шорох дальних капель, а рядом слышна каждая. Капля по листу щёлкает, по луже булькает.
+fn rain(secs: f32) -> [Wave; 2] {
+    both(1.2, |ear| {
+        let mut d = Dice::new(1500 + ear);
+        let mut p = Pink::default();
+        let (mut a, mut b, mut c) = (Sieve::default(), Sieve::default(), Sieve::default());
+        let over = 3.0;
+        let mut out = close((0..len(secs + over)).map(|i| {
+            let g = gust(i as f32 / RATE % secs, secs, 0.4 * ear as f32);
+            let hush = b.pass(a.pass(d.hiss(), 1700.0, 0.6).high, 7200.0, 0.6).low;
+            let low = c.pass(p.next(&mut d), 420.0, 0.7).mid;
+            (hush * 0.050 + low * 0.09) * (0.75 + 0.35 * g)
+        }).collect(), over);
+        let mut t = 0.0;
+        while t < secs {
+            let mut w = vec![];
+            if d.unit() < 0.3 {
+                let r = d.about(0.0022, 0.4).clamp(0.0012, 0.004);
+                bubble(&mut w, 0.0, r, 0.05 * d.unit(), 0.1);
+            } else {
+                let (f, amp) = (d.about(3200.0, 0.5), 0.075 * d.unit().powi(2));
+                burst(&mut w, &mut d, 0.0, f * 0.6, f * 1.8, 0.0006, 0.004, amp);
+            }
+            wrap(&mut out, &w, t, 1.0);
+            t += d.within(0.002, 0.028);
+        }
+        out
+    })
+}
+
 pub fn all() -> Vec<Sound> {
     let ring = |name: &str, sides: Vec<Wave>, want: f32| Sound { name: name.into(), sides: level(sides, want), ring: true };
     let mut v = vec![
         ring("surf", surf(11, 47.0).into(), 0.085),
         ring("wind", wind(37.0).into(), 0.050),
         ring("insects", insects(23.0).into(), 0.030),
+        ring("rain", rain(29.0).into(), 0.060),
         ring("lap", vec![lap(19.0)], 0.060),
     ];
     v.extend(dwellers().into_iter().enumerate().map(|(i, w)| Sound::one(format!("far_{i}"), finish(w, 0.10))));

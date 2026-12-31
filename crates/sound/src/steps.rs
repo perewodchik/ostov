@@ -206,6 +206,51 @@ fn wood(d: &mut Dice) -> Wave {
     w
 }
 
+/// Пасть захлопнулась: мягкий хлопок губ, стук зубов чуть вразнобой и пустота рта за ними.
+fn jaws(d: &mut Dice) -> Wave {
+    let mut w = vec![];
+    // перед щелчком воздух выходит из пасти
+    swell(&mut w, d, 0.0, 0.05, |t| (300.0, 1500.0, 0.20 * hump(t, 0.036, 0.012)));
+    let at = 0.040;
+    burst(&mut w, d, at, 260.0, 2400.0, 0.0008, 0.012, 1.0);
+    for i in 0..6 {
+        let (t, much) = (at + d.within(0.0, 0.010), 0.7 - 0.08 * i as f32);
+        for (f, fall, amp) in [(1450.0, 0.0050, 0.55), (2650.0, 0.0032, 0.42), (4700.0, 0.0016, 0.24)] {
+            ring(&mut w, t, d.about(f, 0.12), fall, amp * much, 0.98, d.within(0.0, 1.0));
+        }
+    }
+    for (f, fall, amp) in [(310.0, 0.020, 0.7), (620.0, 0.014, 0.45), (150.0, 0.026, 0.4)] {
+        ring(&mut w, at, d.about(f, 0.08), fall, amp, 0.82, 0.0);
+    }
+    w
+}
+
+/// Клюв клацнул: две сухие роговые створки, звонко и коротко, второй стук тише.
+fn beak(d: &mut Dice) -> Wave {
+    let mut w = vec![];
+    let k = d.about(1.0, 0.08);
+    for (at, much) in [(0.0, 1.0), (d.within(0.026, 0.040), 0.42)] {
+        for (f, fall, amp) in [(980.0, 0.010, 0.55), (1870.0, 0.0085, 0.80), (3120.0, 0.0050, 0.50), (5200.0, 0.0024, 0.28)] {
+            ring(&mut w, at, f * k * d.about(1.0, 0.03), fall, amp * much, 0.985, d.within(0.0, 1.0));
+        }
+        burst(&mut w, d, at, 1900.0, 8500.0, 0.0004, 0.0018, 0.65 * much);
+    }
+    w
+}
+
+/// Хобот шлёпнул: мокрая тяжёлая плеть, щелчок кончика и мясистый хлопок.
+fn trunk(d: &mut Dice) -> Wave {
+    let mut w = vec![];
+    burst(&mut w, d, 0.0, 700.0, 6200.0, 0.0006, 0.010, 1.0);
+    burst(&mut w, d, 0.004, 180.0, 1300.0, 0.002, 0.045, 1.3);
+    for (f, fall, amp) in [(122.0, 0.050, 0.5), (236.0, 0.034, 0.42)] {
+        ring(&mut w, 0.002, d.about(f, 0.07), fall, amp, 0.66, 0.0);
+    }
+    let end = d.within(0.055, 0.075);
+    burst(&mut w, d, end, 500.0, 3200.0, 0.002, 0.014, 0.35);
+    w
+}
+
 /// Брюхо едет по песку: шорох без шагов, то плотнее, то легче.
 fn drag_sand(secs: f32) -> Wave {
     let mut d = Dice::new(6101);
@@ -272,7 +317,7 @@ pub fn all() -> Vec<Sound> {
         out.push(Sound { name: name.into(), sides: crate::shore::level(vec![w], want), ring: true });
     }
     type Make = fn(&mut Dice) -> Wave;
-    let list: [(&str, Make, u64, f32); 15] = [
+    let list: [(&str, Make, u64, f32); 18] = [
         ("step_sand", sand, TAKES, 0.115),
         ("step_wet", wet, TAKES, 0.12),
         ("step_grass", grass, TAKES, 0.105),
@@ -298,6 +343,10 @@ pub fn all() -> Vec<Sound> {
             }
             w
         }, 3, 0.18),
+        // новое дописывайте в конец: от места в списке зависит случай, и прежние файлы изменились бы
+        ("bite_jaws", jaws, 4, 0.19),
+        ("bite_beak", beak, 4, 0.17),
+        ("bite_trunk", trunk, 3, 0.19),
     ];
     for (k, (name, make, takes, want)) in list.into_iter().enumerate() {
         for i in 0..takes {

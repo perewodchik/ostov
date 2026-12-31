@@ -1,5 +1,5 @@
 extends Node
-# Кадры интерфейса: tools/robot.sh ui=папка [poses=eyes,hover,carry,part,paint,beasts,net,gear,run] [who=0] [SIZE=1920x1080]
+# Кадры интерфейса: tools/robot.sh ui=папка [poses=eyes,hover,carry,part,paint,beasts,net,gear,run] [who=0] [joints=2] [SIZE=1920x1080]
 var main: Node3D
 var args := {}
 var ed: Editor
@@ -14,19 +14,24 @@ func _ready() -> void:
 	var who: String = args.get("who", "0")
 	if who.begins_with("s"): b.surprise(int(who.substr(1)))
 	else: b.preset(int(who))
+	for i in b.parts(): b.set_joints(i, int(args.get("joints", "1")))
 	RenderingServer.render_loop_enabled = false
 	main.mine._blink_in = 1000.0
 	for i in 5: await get_tree().process_frame
 	while not b.settled(): await get_tree().process_frame
 	ed.look_whole()
-	for pose: String in args.get("poses", "eyes,part,carry,cover,pattern,dyes,sets,beasts,net,gear").split(","):
+	for pose: String in args.get("poses", "eyes,part,tips,carry,cover,pattern,dyes,sets,beasts,net,gear").split(","):
 		await _pose(pose)
 		await _snap(pose)
 		await _clear()
 	get_tree().quit()
 
 
+var _at := Vector2.ZERO
+
+
 func _mouse(at: Vector2, press := -1) -> void:
+	_at = at
 	var k := get_viewport().get_screen_transform()
 	var m := InputEventMouseMotion.new()
 	m.position = k * at
@@ -101,10 +106,20 @@ func _pose(pose: String) -> void:
 					break
 			main.camera.snap()
 			await _mouse(ed.screen(b.nodes()[5]) if pose == "skin" else ed.screen(ed._handles.joints[1]) if pose == "limb" else ed._tip_bead())
-		"cover": await _open(9)
-		"pattern": await _open(10)
-		"dyes": await _open(11)
-		"sets": await _open(12)
+		"mouth", "yell":
+			# морда во весь экран: рот как обычно и рот на рыке
+			var cam: Orbit = main.camera
+			cam.yaw = float(args.get("yaw", "0.95"))
+			cam.frame(main.mine.global_transform * b.nodes()[0] + Vector3(0, 0, 0.12), 0.34)
+			if pose == "yell": b.say(1.0, 4.0)
+			await _mouse(Vector2(1000, 60))
+		"vertebra":
+			ed.select_node(4)
+			await _mouse(Vector2(900, 200))
+		"cover": await _open(Tray.PAINT)
+		"pattern": await _open(Tray.PATTERN)
+		"dyes": await _open(Tray.DYES)
+		"sets": await _open(Tray.SETS)
 		"beasts", "net", "gear":
 			await _open(0)
 			if pose == "beasts" and Herd.names().is_empty():
@@ -131,6 +146,12 @@ func _pose(pose: String) -> void:
 			v.body.preset(1)
 			while not v.body.settled(): await get_tree().process_frame
 			await _open(4)
+		"tips":
+			await _open(3)
+			for i in b.parts():
+				if Sculptor.design_group(b.part_look(i)) == 0: ed.select(i)
+			for i in 3: await get_tree().process_frame
+			await _mouse(main.hud.card.get_node("copy").get_global_rect().get_center())
 		"run":
 			main.go(true)
 			for i in 20: await get_tree().process_frame
@@ -149,6 +170,8 @@ func _snap(pose: String) -> void:
 	main.camera.snap()
 	RenderingServer.render_loop_enabled = true
 	for i in int(args.get("frames", "9")): await get_tree().process_frame
+	# настоящая мышь могла увести наведение: перед снимком ставим его заново
+	await _mouse(_at)
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png("%s/%s.png" % [args.ui, pose.replace(":", "_")])
 	RenderingServer.render_loop_enabled = false

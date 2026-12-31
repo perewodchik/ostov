@@ -1,7 +1,7 @@
 extends Node
 # Буря: робот наугад лепит, тянет, гнёт, растит, удаляет, отменяет, меняет зверей и бегает,
 # а после каждого кадра проверяется вся показанная сетка.
-#   tools/robot.sh storm=сколько жестов [seed=1]
+#   tools/robot.sh storm=сколько жестов [seed=1] [joints=0: без суставов и позвонков]
 
 var main: Node3D
 var args := {}
@@ -80,7 +80,7 @@ func _spot() -> Vector2:
 
 
 func _gesture(i: int) -> void:
-	var kind := rng.randi() % 20
+	var kind := rng.randi() % (20 if args.get("joints", "1") == "0" else 24)
 	var steps := rng.randi_range(2, 14)
 	match kind:
 		0, 1, 2, 3, 4:
@@ -111,6 +111,17 @@ func _gesture(i: int) -> void:
 				doing = "гнёт %s #%d" % [Look.part_name(b.part_look(p)), i]
 				var from := ed.screen(j[1 + rng.randi() % (j.size() - 1)]) if j.size() > 1 else ed._tip_bead()
 				await _drag(from, from + Vector2(rng.randf_range(-500, 500), rng.randf_range(-400, 400)), steps)
+		20, 21:
+			doing = "суставы #%d" % i
+			for k in rng.randi_range(1, 4):
+				var p := rng.randi() % maxi(b.parts(), 1)
+				if b.joints(p) > 0: b.set_joints(p, rng.randi_range(1, 3))
+				await _frame(rng.randi_range(1, 12))
+		22, 23:
+			doing = "позвонки #%d" % i
+			for k in rng.randi_range(1, 4):
+				b.change_vertebra(rng.randi() % b.nodes().size(), rng.randf() < 0.5)
+				await _frame(rng.randi_range(1, 12))
 		11, 12:
 			doing = "колесо #%d" % i
 			bot.mouse("move", _spot())

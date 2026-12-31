@@ -39,7 +39,7 @@ fn bare(nodes: Vec<Node>, chest: u8, hip: u8, tone: f32, hide: Hide) -> Genome {
 
 const LEG: Limb = Limb {
     stand: true, end: End::Paw, thick: 0.1, thin: 0.03, reach: Vec3::new(0.0, 0.0, -0.03), upper: 0.48, straight: 0.9, bend: 0.25, meta: 0.2, heel: 0.5,
-    toes: 4, foot: 0.15, claw: 0.2,
+    toes: 4, foot: 0.15, claw: 0.2, extra: 0, mids: [Mid::NONE; EXTRA],
 };
 
 /// Пушистый лазутчик: две ноги, руки с пальцами, огромные уши, хвост для равновесия.

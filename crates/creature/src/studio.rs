@@ -102,6 +102,16 @@ impl Studio {
         (now, changed)
     }
 
+    /// Добавляет позвонок рядом с `i` или убирает его. Номер нового или ближайшего.
+    pub fn vertebra(&mut self, i: usize, add: bool) -> (usize, bool) {
+        let mut now = i;
+        let changed = self.change(|g| {
+            let (g, k) = if add { g.with_vertebra(i) } else { g.without_vertebra(i) };
+            now = k;
+            g
+        });
+        (now, changed)
+    }
 }
 
 #[cfg(test)]

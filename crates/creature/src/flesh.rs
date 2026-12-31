@@ -81,9 +81,18 @@ fn hermite(y0: f32, y1: f32, m0: f32, m1: f32, h: f32, t: f32) -> f32 {
     (2.0 * t3 - 3.0 * t2 + 1.0) * y0 + (t3 - 2.0 * t2 + t) * h * m0 + (3.0 * t2 - 2.0 * t3) * y1 + (t3 - t2) * h * m1
 }
 
-impl Flesh {
-    /// `cell` = шаг будущей сетки: тоньше двух ячеек тело не бывает, иначе в нём появятся дыры.
-    pub fn new(g: &Genome, cell: f32) -> Flesh {
+/// Гладкая ось тела и его толщина: кривая через позвонки, на которой держится всё остальное.
+pub(crate) struct Curve {
+    /// Место вдоль тела для каждого позвонка, м.
+    pub marks: Vec<f32>,
+    at: [Vec<f32>; 2],
+    way: [Vec<f32>; 2],
+    size: [Vec<f32>; 2],
+    grow: [Vec<f32>; 2],
+}
+
+impl Curve {
+    pub fn new(g: &Genome) -> Curve {
         let n = g.nodes.len();
         let centre = |q: &Node| q.at + Vec2::Y * q.sag;
         let mut marks = vec![0.0];
@@ -106,19 +115,36 @@ impl Flesh {
                 })
                 .collect()
         };
-        let (mx, my) = (slope(&px), slope(&py));
-        let (mw, mh) = (monotone(&marks, &w), monotone(&marks, &h));
+        let way = [slope(&px), slope(&py)];
+        let grow = [monotone(&marks, &w), monotone(&marks, &h)];
+        Curve { at: [px, py], way, size: [w, h], grow, marks }
+    }
+
+    /// Центр сечения и его полуоси за позвонком `i` на доле `t` пути к следующему.
+    pub fn at(&self, i: usize, t: f32) -> (Vec2, Vec2) {
+        let l = self.marks[i + 1] - self.marks[i];
+        let f = |y: &[f32], m: &[f32]| hermite(y[i], y[i + 1], m[i], m[i + 1], l, t);
+        let both = |y: &[Vec<f32>; 2], m: &[Vec<f32>; 2]| Vec2::new(f(&y[0], &m[0]), f(&y[1], &m[1]));
+        (both(&self.at, &self.way), both(&self.size, &self.grow))
+    }
+}
+
+impl Flesh {
+    /// `cell` = шаг будущей сетки: тоньше двух ячеек тело не бывает, иначе в нём появятся дыры.
+    pub fn new(g: &Genome, cell: f32) -> Flesh {
+        let n = g.nodes.len();
+        let curve = Curve::new(g);
         let mut rings = Vec::with_capacity((n - 1) * PER_SEGMENT + 1);
         for i in 0..n - 1 {
-            let l = marks[i + 1] - marks[i];
+            let l = curve.marks[i + 1] - curve.marks[i];
             for k in 0..PER_SEGMENT + usize::from(i == n - 2) {
                 let t = k as f32 / PER_SEGMENT as f32;
-                let f = |y: &[f32], m: &[f32]| hermite(y[i], y[i + 1], m[i], m[i + 1], l, t);
+                let (at, size) = curve.at(i, t);
                 rings.push(Ring {
-                    at: Vec2::new(f(&px, &mx), f(&py, &my)),
+                    at,
                     dir: Vec2::ZERO,
-                    size: Vec2::new(f(&w, &mw), f(&h, &mh)).max(Vec2::splat(cell * 1.4)),
-                    s: marks[i] + l * t,
+                    size: size.max(Vec2::splat(cell * 1.4)),
+                    s: curve.marks[i] + l * t,
                 });
             }
         }
@@ -150,6 +176,7 @@ impl Flesh {
             rings[i].dir = dirs[i].normalize_or(rings[i].dir);
         }
 
+        let marks = curve.marks;
         let (chest, hip) = (marks[g.chest as usize], marks[g.hip as usize]);
         let lean = 1.0 - smooth(0.0, 0.45, g.tone);
         let fat = smooth(0.55, 1.0, g.tone);

@@ -11,6 +11,9 @@ permissions:
 
 env:
   GODOT: 4.8-stable
+  # Полка: открытый репозиторий, откуда игры берут обновления. Имя лежит в переменной SHELF, ключ в секрете SHELF_KEY.
+  # Не заданы: выпуск ложится сюда же, и обновления работают, только если этот репозиторий открыт.
+  SHELF: ${{ vars.SHELF || github.repository }}
   RELEASES: https://github.com/godotengine/godot/releases/download
 
 jobs:
@@ -36,13 +39,13 @@ jobs:
       - name: Rust
         run: rustup toolchain install stable --profile minimal && rustup default stable
 
-      - name: Мост
+      - name: Мост и запускалка
         env:
           # без установки Visual C++ на компьютере игрока
           RUSTFLAGS: -C target-feature=+crt-static
         run: |
-          cargo build --release -p bridge
-          mkdir -p game/bin && cp target/release/bridge.dll game/bin/
+          cargo build --release -p bridge -p launcher --target-dir target/ship
+          mkdir -p game/bin && cp target/ship/release/bridge.dll game/bin/
 
       - name: Godot
         run: |
@@ -72,23 +75,27 @@ jobs:
 
       - name: Сборка
         run: |
-          mkdir -p build/Ostov
-          ./godot/godot_console.exe --headless --path game --export-release Windows ../build/Ostov/Ostov.exe
-          cp "tools/Прочти меня.txt" game/fonts/*OFL.txt build/Ostov/
-          ls -la build/Ostov
-          test -s build/Ostov/Ostov.exe && test -s build/Ostov/bridge.dll
-          (cd build && 7z a -mx=7 Ostov-windows.zip Ostov > /dev/null)
+          tag="${GITHUB_REF#refs/tags/v}"; case "$tag" in [0-9]*) ;; *) tag=0.0.1 ;; esac
+          python tools/release.py --skip-rust --godot ./godot/godot_console.exe --version "$tag" --source "https://github.com/$SHELF/releases"
+
+      - name: Обновление
+        timeout-minutes: 10
+        run: |
+          python tools/release.py --skip-rust --godot ./godot/godot_console.exe --version 0.0.2 --source http://127.0.0.1:47999/releases --out build/try
+          python tools/updates_check.py build/try
 
       - name: Готовая игра запускается
         run: |
-          ./build/Ostov/Ostov.exe --headless --quit-after 200 --log-file "$PWD/run.txt" || true
+          ./build/Ostov/game/Ostov.exe --headless --quit-after 200 --log-file "$PWD/run.txt" || true
           cat run.txt
           ! grep -E "SCRIPT ERROR|Can't open|not declared|Failed" run.txt
 
       - uses: actions/upload-artifact@v4
         with:
           name: Ostov-windows
-          path: build/Ostov-windows.zip
+          path: |
+            build/Ostov-windows.zip
+            build/site/*
 
   release:
     name: Выпуск
@@ -101,5 +108,5 @@ jobs:
         with:
           name: Ostov-windows
       - env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" Ostov-windows.zip --title "Остов ${GITHUB_REF_NAME#v}" --notes-file tools/release.md
+          GH_TOKEN: ${{ secrets.SHELF_KEY || github.token }}
+        run: gh release create "$GITHUB_REF_NAME" Ostov-windows.zip site/* --repo "$SHELF" --latest --title "Остов ${GITHUB_REF_NAME#v}" --notes-file tools/release.md

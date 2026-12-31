@@ -6,6 +6,7 @@ signal quality_wanted
 signal walk_wanted(on: bool)
 
 const EDGE := 56.0
+const CARD := {tint = "Цвет глаза", tune = "Подстроить", copy = "Сделать ещё одну", trash = "Убрать", toes_minus = "Меньше пальцев", toes_plus = "Больше пальцев"}
 
 var net: Net
 var body: Sculptor
@@ -22,6 +23,14 @@ var _page := ""
 var _wash := TextureRect.new()
 var _heading := Look.word("", Look.BIG, Look.PAPER, true)
 var _net_box := VBoxContainer.new()
+var updates: Updates
+var weather: Weather
+var _said := Look.over(Look.word("", 27)) # короткий ответ на клавишу на берегу
+var _said_left := 0.0
+var _sky_acts: Array[Button] = []
+var _renew: RoundButton # видна, когда новая версия уже скачана
+var _version := Look.note("", 21)
+var _version_act: Button
 var _undo: RoundButton
 var _redo: RoundButton
 var _icons := {}
@@ -31,7 +40,9 @@ var _sculpt: RoundButton
 var _dye: RoundButton
 var _tip := Look.over(Look.word("", 25))
 var _sheet := [] # всё, что нужно только за лепкой
-var _keys := Look.over(Look.word("WASD бежать     Левая кнопка: удар     Shift рывок     Ctrl шагом     Пробел прыжок     Tab обратно к лепке", 25))
+var _keys := KeyStrip.new() # что можно на берегу
+var _keys_shade: TextureRect
+var _list := KeyStrip.new() # то же в настройках
 var _keys_left := 0.0
 var _hello := 14.0 # столько секунд в начале подсказывает, как крутить
 var _message := ""
@@ -60,21 +71,7 @@ func _ready() -> void:
 	card.tray = tray
 	root.add_child(editor)
 	# низ экрана мягко темнеет: слова читаются и на белом мехе
-	var low := TextureRect.new()
-	var g := GradientTexture2D.new()
-	g.fill_from = Vector2(0, 0)
-	g.fill_to = Vector2(0, 1)
-	g.gradient = Gradient.new()
-	g.gradient.interpolation_mode = Gradient.GRADIENT_INTERPOLATE_CUBIC
-	g.gradient.set_color(0, Color(Look.NIGHT, 0.0))
-	g.gradient.set_color(1, Color(Look.NIGHT, 0.86))
-	g.gradient.set_offset(1, 0.75)
-	low.texture = g
-	low.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(low)
-	low.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	low.offset_top = -230
-	low.offset_bottom = 0
+	var low := _shade(root, 300.0, 0.88)
 	root.add_child(tray)
 	tray.taken.connect(editor.take)
 	tray.opened.connect(editor.look_for)
@@ -87,6 +84,9 @@ func _ready() -> void:
 	card.throw_wanted.connect(editor.throw_away)
 	card.copy_wanted.connect(editor.copy_part)
 	editor.selected.connect(card.show_part)
+	# значки у детали без слов: под мышью подпись говорит, что будет
+	card.child_entered_tree.connect(func(c: Node) -> void:
+		if c is RoundButton and c.name in CARD: _explain(c, CARD[c.name], true))
 
 	# внизу справа: лепить, красить, побегать
 	var ways := _ways
@@ -110,6 +110,8 @@ func _ready() -> void:
 	var right := HBoxContainer.new()
 	right.add_theme_constant_override("separation", 4)
 	right.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_renew = _word(right, "renew", "Обновить", updates.restart)
+	_renew.visible = false
 	_undo = _round(right, "undo", "undo", "Отменить", back)
 	_redo = _round(right, "redo", "redo", "Вернуть", forth)
 	_round(right, "beasts", "beasts", "Звери", func() -> void: turn_page("beasts"))
@@ -126,14 +128,17 @@ func _ready() -> void:
 	_fps.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 22)
 	_fps.grow_vertical = Control.GROW_DIRECTION_BEGIN
 
+	root.add_child(_said)
+	_said.modulate.a = 0.0
 	root.add_child(_tip)
 	_tip.modulate.a = 0.0
-	_keys.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	root.add_child(_keys)
-	_keys.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 40)
+	_keys_shade = _shade(root, 150.0, 0.55)
+	_keys_shade.modulate.a = 0.0
+	_keys_shade.add_child(_keys)
+	_keys.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	_keys.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_keys.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_keys.modulate.a = 0.0
+	_keys.offset_bottom = -34
 	root.add_child(over)
 	_dusk.color = Color(Look.NIGHT, 0.0)
 	_dusk.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -149,6 +154,36 @@ func _ready() -> void:
 		if why != "" and tray.visible: turn_page("house", true)
 		refresh_net())
 	refresh_net()
+	updates.changed.connect(_fresh_version)
+	_fresh_version()
+
+
+func _fresh_version() -> void:
+	_renew.visible = updates.state == Updates.READY
+	_version_act.visible = updates.state != Updates.OFF
+	_version_act.disabled = updates.state in [Updates.ASKING, Updates.LOADING]
+	_version_act.text = "Перезапустить и обновить" if _renew.visible else "Проверить обновления"
+	_version.text = updates.words()
+
+
+## Снизу мягко темнеет: светлые слова читаются и на песке, и на белом мехе.
+func _shade(root: Control, high: float, much: float) -> TextureRect:
+	var low := TextureRect.new()
+	var g := GradientTexture2D.new()
+	g.fill_from = Vector2(0, 0)
+	g.fill_to = Vector2(0, 1)
+	g.gradient = Gradient.new()
+	g.gradient.interpolation_mode = Gradient.GRADIENT_INTERPOLATE_CUBIC
+	g.gradient.set_color(0, Color(Look.NIGHT, 0.0))
+	g.gradient.set_color(1, Color(Look.NIGHT, much))
+	g.gradient.set_offset(1, 0.75)
+	low.texture = g
+	low.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(low)
+	low.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	low.offset_top = -high
+	low.offset_bottom = 0
+	return low
 
 
 ## Правая колонка без плашки: край экрана мягко темнеет, и слова лежат прямо на нём.
@@ -189,9 +224,32 @@ func _column(root: Control) -> void:
 		_refit())
 	var more := VBoxContainer.new()
 	more.add_theme_constant_override("separation", 18)
+	var picture := VBoxContainer.new()
+	picture.add_theme_constant_override("separation", 0)
 	_quality = Look.press("", func() -> void: quality_wanted.emit())
-	more.add_child(_quality)
+	picture.add_child(_quality)
+	picture.add_child(Look.note("Нажми, чтобы сменить. F3 показывает, сколько стоит кадр", 21))
+	more.add_child(picture)
+	var sky := VBoxContainer.new()
+	sky.add_theme_constant_override("separation", 0)
+	for time: bool in [true, false]:
+		var b := Look.press(weather.words(time), Callable())
+		b.pressed.connect(func() -> void: b.text = weather.turn(time))
+		_sky_acts.append(b)
+		sky.add_child(b)
+	more.add_child(sky)
 	more.add_child(SoundPanel.new())
+	var about := VBoxContainer.new()
+	about.add_theme_constant_override("separation", 0)
+	_version_act = Look.press("", func() -> void:
+		if updates.state == Updates.READY: updates.restart()
+		else: updates.check())
+	about.add_child(_version_act)
+	about.add_child(_version)
+	more.add_child(about)
+	_list.columns = 2
+	_list.text_size = 21
+	more.add_child(_list)
 	_pages = {beasts = ["Звери", herd], house = ["Играть вместе", _net_box], gear = ["Настройки", more]}
 	for p: Array in _pages.values():
 		p[1].visible = false
@@ -211,6 +269,9 @@ func turn_page(which: String, stay := false) -> void:
 		if k in _icons: _icons[k].on = k == _page
 	if _page:
 		_heading.text = _pages[_page][0]
+	if _page == "gear":
+		for i in 2: _sky_acts[i].text = weather.words(i == 0)
+		_list.lay(KeyStrip.shore(_winged()) + ([["Ctrl", "шагом"], ["H", "подсказка"]] as Array[Array]))
 	# список зверей показывает их целиком, а закрыв его, возвращаемся к начатому
 	if _page == "beasts":
 		editor.look_whole(true)
@@ -231,7 +292,42 @@ func walking(on: bool) -> void:
 	shut()
 	for c: Control in _sheet:
 		c.visible = not on
-	_keys_left = 7.0 if on else 0.0
+	_keys_left = 0.0
+	if on:
+		remind()
+
+
+func _winged() -> bool:
+	return body.has_method("wings") and body.call("wings")
+
+
+## Показывает клавиши берега на несколько секунд, а видимые прячет.
+func remind() -> void:
+	if _keys_left > 0.0:
+		_keys_left = 0.0
+		return
+	_keys.lay(KeyStrip.shore(_winged()) + ([["H", "подсказка"]] as Array[Array]))
+	_keys_left = 9.0
+
+
+## Одно слово вверху экрана на пару секунд.
+func tell(text: String) -> void:
+	_said.text = text
+	_said.reset_size()
+	_said.position = Vector2((_said.get_viewport_rect().size.x - _said.size.x) * 0.5, 62)
+	_said_left = 2.2
+
+
+## H или F1: на берегу клавиши внизу, за лепкой они в настройках.
+func _unhandled_key_input(e: InputEvent) -> void:
+	var k := e as InputEventKey
+	if k == null or not k.pressed or k.echo or k.ctrl_pressed or not (k.physical_keycode == KEY_H or k.keycode == KEY_F1):
+		return
+	if tray.visible:
+		turn_page("gear")
+	else:
+		remind()
+	get_viewport().set_input_as_handled()
 
 
 ## Экран на миг темнеет и мягко открывается.
@@ -253,16 +349,23 @@ func _round(row: Control, name_: String, icon: String, word: String, act: Callab
 	b.icon = icon
 	b.name = name_
 	b.pressed.connect(act)
+	_explain(b, word)
+	_icons[name_] = b
+	row.add_child(b)
+	return b
+
+
+## Подпись к значку, пока мышь на нём. `above`: над значком, если внизу экрана нет места.
+func _explain(b: RoundButton, word: String, above := false) -> void:
 	b.hovered.connect(func(on: bool) -> void:
 		_under.visible = on
 		if on:
 			_under.text = word
 			_under.reset_size()
 			var r := b.get_global_rect()
-			_under.position = Vector2(minf(r.get_center().x - _under.size.x * 0.5, _under.get_viewport_rect().size.x - EDGE - _under.size.x), r.end.y + 2))
-	_icons[name_] = b
-	row.add_child(b)
-	return b
+			_under.position = Vector2(minf(r.get_center().x - _under.size.x * 0.5, _under.get_viewport_rect().size.x - EDGE - _under.size.x), r.position.y - _under.size.y + 4 if above else r.end.y + 2))
+	# значок исчез прямо под мышью: с ним уходит и подпись
+	b.tree_exiting.connect(func() -> void: if _under.text == word: _under.visible = false)
 
 
 func _word(row: Control, name_: String, text: String, act: Callable) -> RoundButton:
@@ -345,7 +448,7 @@ func refresh_net() -> void:
 			if net.games.is_empty():
 				_net_box.add_child(Look.note("Ищу игры в домашней сети. Пока никого."))
 			for a: String in net.strangers:
-				_net_box.add_child(Look.note("По адресу %s другая версия игры." % a))
+				_net_box.add_child(Look.note("По адресу %s другая версия игры. Обновите обе." % a))
 			_net_box.add_child(Look.press("Открыть игру для других", func() -> void: _say(net.host())))
 			var row := HBoxContainer.new()
 			row.add_theme_constant_override("separation", 18)
@@ -381,11 +484,19 @@ func _leave() -> void:
 
 
 func _process(dt: float) -> void:
+	# слово «Обновить» занимает то же место вверху
+	_tip.self_modulate.a = 0.0 if _renew.visible and _tip.get_global_rect().end.x > _renew.get_global_rect().position.x else 1.0
 	_keys_left -= dt
+	_said_left -= dt
+	_said.modulate.a = move_toward(_said.modulate.a, 1.0 if _said_left > 0.0 else 0.0, dt * 5.0)
 	_hello -= dt
 	_dusk.color.a = maxf(_dusk.color.a - dt * 2.8, 0.0)
-	_keys.modulate.a = move_toward(_keys.modulate.a, 1.0 if _keys_left > 0.0 else 0.0, dt * 2.0)
+	_keys_shade.modulate.a = move_toward(_keys_shade.modulate.a, 1.0 if _keys_left > 0.0 else 0.0, dt * 2.0)
+	# подсказка клавиш занимает то же место внизу
+	_fps.modulate.a = 1.0 - _keys_shade.modulate.a
 	_fps.text = "%d кадров/с" % Engine.get_frames_per_second()
+	if updates.state == Updates.LOADING:
+		_version.text = updates.words()
 	_undo.disabled = not body.can_undo()
 	_redo.disabled = not body.can_redo()
 	if _sculpt.on == tray.painting():

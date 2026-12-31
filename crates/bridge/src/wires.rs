@@ -5,6 +5,15 @@ fn pack(m: Message) -> PackedByteArray {
     PackedByteArray::from(seal(&m).as_slice())
 }
 
+/// Прицел в двух байтах.
+fn short(aim: Vector2) -> [i8; 2] {
+    [(aim.x * 100.0).clamp(-127.0, 127.0) as i8, if aim.y.is_nan() { -128 } else { (aim.y / 0.03).clamp(-127.0, 127.0) as i8 }]
+}
+
+fn long(aim: [i8; 2]) -> Vector2 {
+    Vector2::new(aim[0] as f32 * 0.01, if aim[1] == -128 { f32::NAN } else { aim[1] as f32 * 0.03 })
+}
+
 /// Сообщения домашней сети для GDScript.
 #[derive(GodotClass)]
 #[class(no_init, base = Object)]
@@ -38,17 +47,23 @@ impl Wire {
         pack(Message::Bye { who: who as u8 })
     }
 
-    /// `how`: 0 на столе, 1 по земле, 2 в прыжке.
+    /// `how`: 0 на столе, 1 по земле, 2 в прыжке, 3 летит.
     #[func]
     fn step(who: i64, ms: i64, at: Vector3, yaw: f32, vel: Vector3, how: i64) -> PackedByteArray {
-        let how = [How::Desk, How::Ground, How::Air][how.clamp(0, 2) as usize];
+        let how = [How::Desk, How::Ground, How::Air, How::Fly][how.clamp(0, 3) as usize];
         pack(Message::Move { who: who as u8, ms: ms as u32, at: at.to_array(), yaw, vel: vel.to_array(), how })
     }
 
     /// `aim`: куда, вбок от носа, рад, и на какой высоте цель, м (NAN без цели).
     #[func]
     fn blow(who: i64, ms: i64, n: i64, aim: Vector2) -> PackedByteArray {
-        pack(Message::Blow { who: who as u8, ms: ms as u32, n: n as u8, aim: [(aim.x * 100.0).clamp(-127.0, 127.0) as i8, if aim.y.is_nan() { -128 } else { (aim.y / 0.03).clamp(-127.0, 127.0) as i8 }] })
+        pack(Message::Blow { who: who as u8, ms: ms as u32, n: n as u8, aim: short(aim) })
+    }
+
+    /// Укус: всё то же, что у удара.
+    #[func]
+    fn bite(who: i64, ms: i64, n: i64, aim: Vector2) -> PackedByteArray {
+        pack(Message::Bite { who: who as u8, ms: ms as u32, n: n as u8, aim: short(aim) })
     }
 
     #[func]
@@ -61,6 +76,18 @@ impl Wire {
     #[func]
     fn cry(who: i64, what: i64) -> PackedByteArray {
         pack(Message::Cry { who: who as u8, what: what as u8 })
+    }
+
+    /// Время и погода от хозяина.
+    #[func]
+    fn sky(hour: f32, kind: i64, runs: bool) -> PackedByteArray {
+        pack(Message::Sky { hour: (hour.rem_euclid(24.0) * 100.0) as u16 % 2400, kind: kind as u8, runs })
+    }
+
+    /// Что у зверя в лапах.
+    #[func]
+    fn hold(who: i64, what: i64) -> PackedByteArray {
+        pack(Message::Hold { who: who as u8, what: what as u8 })
     }
 
     /// Проверенное сообщение словарём. Мусор даёт пустой словарь.
@@ -104,7 +131,14 @@ impl Wire {
                     d.set("who", who as i64);
                     d.set("ms", ms as i64);
                     d.set("n", n as i64);
-                    d.set("aim", Vector2::new(aim[0] as f32 * 0.01, if aim[1] == -128 { f32::NAN } else { aim[1] as f32 * 0.03 }));
+                    d.set("aim", long(aim));
+                }
+                Message::Bite { who, ms, n, aim } => {
+                    d.set("kind", "bite");
+                    d.set("who", who as i64);
+                    d.set("ms", ms as i64);
+                    d.set("n", n as i64);
+                    d.set("aim", long(aim));
                 }
                 Message::Hit { who, ms, whom, at, push, power } => {
                     d.set("kind", "hit");
@@ -117,6 +151,17 @@ impl Wire {
                 }
                 Message::Cry { who, what } => {
                     d.set("kind", "cry");
+                    d.set("who", who as i64);
+                    d.set("what", what as i64);
+                }
+                Message::Sky { hour, kind, runs } => {
+                    d.set("kind", "sky");
+                    d.set("hour", hour as f32 * 0.01);
+                    d.set("sky", kind as i64);
+                    d.set("runs", runs);
+                }
+                Message::Hold { who, what } => {
+                    d.set("kind", "hold");
                     d.set("who", who as i64);
                     d.set("what", what as i64);
                 }

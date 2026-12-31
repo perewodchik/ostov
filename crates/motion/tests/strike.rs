@@ -1,7 +1,7 @@
 //! Удар на самых разных телах: рука не рвётся, не улетает, не лезет в своё тело и в землю и возвращается к бегу.
 use creature::glam::{Affine3A, Quat, Vec2, Vec3};
 use creature::plan::Piece;
-use creature::rig::{HEAD, LIMB, PER_LIMB, Rest};
+use creature::rig::{Chew, HEAD, LIMB, PER_LIMB, Rest};
 use creature::{Creature, Genome, zoo};
 use motion::{Drive, Walker};
 
@@ -31,6 +31,17 @@ fn beasts() -> Vec<(String, Genome)> {
         let four = base.clone().with_piece(Piece { u: 3.0, dir: spots[0].2, ..Piece::new(31) }, 5).with_piece(Piece { u: 4.2, dir: spots[3].2, ..Piece::new(33) }, 5);
         all.push((format!("{b}, четыре руки"), four));
     }
+    // те же руки с двумя и тремя суставами
+    for k in 0..all.len() {
+        if k % 3 == 0 {
+            let (name, mut g) = all[k].clone();
+            let count = 2 + k / 3 % 2;
+            for i in 0..g.pieces.len() {
+                g = Creature::new(&g, 0.03).jointed(&g, i, count);
+            }
+            all.push((format!("{name}, суставов {count}"), g));
+        }
+    }
     all.iter_mut().for_each(|g| g.1.fix(5));
     all
 }
@@ -54,12 +65,12 @@ fn watch(name: &str, w: &Walker, last: &mut Option<Vec<Affine3A>>, seen: &mut Se
     let mut say = |t: String| seen.bad.push(format!("{name}: {t}"));
     for (i, l) in w.rest.limbs.iter().enumerate() {
         let b = |k: usize| w.bones[LIMB + i * PER_LIMB + k];
-        for (k, p) in [(0, l.knee), (1, l.ankle)] {
-            let gap = b(k).transform_point3(p).distance(b(k + 1).transform_point3(p));
+        for (k, next, p) in l.joints() {
+            let gap = b(k).transform_point3(p).distance(b(next).transform_point3(p));
             if gap > 0.03 * w.hip_height().max(1.0) { say(format!("сустав {k} конечности {i} разошёлся на {gap:.3}")); }
         }
         if l.stand { continue; }
-        for k in 0..4 {
+        for k in (0..4).chain(4..4 + l.extra as usize) {
             let m = b(k);
             if !m.is_finite() || (m.matrix3.determinant() - 1.0).abs() > 0.02 { say(format!("кость {k} руки {i} растянута")); }
             if let Some(old) = last {
@@ -108,7 +119,8 @@ fn a_strike_keeps_every_arm_whole() {
                         far = w.cuts.iter().map(|c| (c.to - c.root).dot(way)).fold(far, f32::max);
                     });
                     if cut < 3 { seen.bad.push(format!("{what}: ничем не ударил")); }
-                    if arms > 0 && !by_head {
+                    if arms > 0 && by_head { seen.bad.push(format!("{what}: руки есть, а бьёт головой")); }
+                    if arms > 0 {
                         let most = w.rest.limbs.iter().filter(|l| !l.stand).map(motion::strike::long).fold(0.0, f32::max);
                         if far < if aim.y.is_nan() { 0.55 } else { 0.30 } * most { seen.bad.push(format!("{what}: рука не дошла вперёд, {far:.2} из {most:.2}")); }
                     }
@@ -205,4 +217,131 @@ fn a_worm_hits_with_its_head() {
     let mut cuts = 0;
     go(&mut w, &mut d, 0.0, 1.0, DT, |w, _| cuts += w.cuts.len());
     assert!(cuts > 2, "голова ничего не задела");
+}
+
+/// Каждым ртом, какой есть на лотке, на обычной и на длинной шее, и вовсе без рта.
+fn biters() -> Vec<(String, Genome)> {
+    let mut all = beasts();
+    for (b, base) in [("охотник", zoo::hunter()), ("ходок", zoo::strider()), ("пушистый", zoo::fluff())] {
+        for look in (0..creature::design::count() as u8).filter(|l| creature::design::design(*l).is_some_and(|d| d.group == creature::design::Group::Mouths)) {
+            let mut g = base.clone();
+            let i = g.pieces.iter().position(|p| p.design().group == creature::design::Group::Mouths).unwrap();
+            let size = g.pieces[i].size;
+            g.pieces[i] = Piece { size, u: g.pieces[i].u, dir: g.pieces[i].dir, twin: false, ..Piece::new(look) };
+            g.fix(5);
+            all.push((format!("{b}, рот {look}"), g));
+        }
+    }
+    all
+}
+
+/// Укус: рот долетает до цели и низко, и высоко, в землю не входит, голова не рвётся, руки ни при чём.
+#[test]
+fn a_bite_reaches_and_stays_above_ground() {
+    let mut seen = Seen { bad: vec![] };
+    let mut kinds = std::collections::HashSet::new();
+    let mut runs = (0, 0);
+    for (name, g) in biters() {
+        let mut w = Walker::new(rest(&g));
+        let Some(m) = w.rest.maw else { continue };
+        kinds.insert(format!("{:?}", m.chew));
+        let jog = w.speeds().1;
+        let tall = w.rest.nodes[0].y;
+        let mut d = Drive::default();
+        for speed in [0.0, jog] {
+            go(&mut w, &mut d, speed, 1.0, DT, |_, _| {});
+            for aim in [Vec2::new(0.0, f32::NAN), Vec2::new(0.0, 0.1), Vec2::new(0.5, 0.6), Vec2::new(-0.5, 1.2), Vec2::new(0.0, tall)] {
+                let what = format!("{name}, {:?}, скорость {speed:.1}, куда {aim}", m.chew);
+                let still = w.bones[m.bone].transform_point3(m.tip);
+                let mut last = None;
+                let next = w.bite(0, aim);
+                assert!((0.12..1.8).contains(&next), "{what}: ждать {next}");
+                let (mut cut, mut far, mut near, mut low, mut fast) = (0, f32::MIN, f32::MAX, f32::MAX, 0.0f32);
+                let mut was: Option<Vec3> = None;
+                go(&mut w, &mut d, speed, 2.6, DT, |w, d| {
+                    watch(&what, w, &mut last, &mut seen);
+                    let tip = w.bones[m.bone].transform_point3(m.tip);
+                    if w.blow.on {
+                        low = low.min(tip.y - still.y.min(0.8 * m.r));
+                        if let Some(was) = was { fast = fast.max(tip.distance(was)); }
+                    }
+                    was = Some(tip);
+                    for c in &w.cuts {
+                        assert!(c.limb.is_none(), "{what}: кусает рукой");
+                        cut += 1;
+                        let p = Quat::from_rotation_y(-d.yaw) * (c.to - d.pos);
+                        far = far.max(p.z);
+                        if !aim.y.is_nan() { near = near.min((p.y - aim.y).abs()); }
+                    }
+                });
+                if cut < 3 { seen.bad.push(format!("{what}: ничего не задел")); }
+                if low < -0.03 { seen.bad.push(format!("{what}: рот в земле на {low:.2}")); }
+                if m.chew != Chew::Trunk && speed == 0.0 && aim.y.is_nan() && far < m.tip.z { seen.bad.push(format!("{what}: не дошёл вперёд, {far:.2} из {:.2}", m.tip.z)); }
+                if fast > 1.0 { seen.bad.push(format!("{what}: рот прыгнул за кадр на {fast:.2}")); }
+                if speed == 0.0 && !aim.y.is_nan() {
+                    runs.0 += 1;
+                    if near > 0.25 { runs.1 += 1; println!("{what}: мимо по высоте на {near:.2}"); }
+                }
+            }
+        }
+    }
+    assert!(seen.bad.is_empty(), "{} бед\n{}", seen.bad.len(), seen.bad.join("\n"));
+    assert_eq!(kinds.len(), 3, "не все рты проверены: {kinds:?}");
+    println!("по высоте мимо {} из {}", runs.1, runs.0);
+    assert!(runs.1 * 10 < runs.0, "по высоте мимо {} из {}", runs.1, runs.0);
+}
+
+/// Без рта кусать нечем: кивнул, никого не задел.
+#[test]
+fn no_mouth_no_bite() {
+    let mut g = zoo::hunter();
+    let i = g.pieces.iter().position(|p| p.design().group == creature::design::Group::Mouths).unwrap();
+    g.pieces.truncate(i);
+    let mut w = Walker::new(rest(&g));
+    assert!(w.rest.maw.is_none());
+    let mut d = Drive::default();
+    go(&mut w, &mut d, 0.0, 0.5, DT, |_, _| {});
+    w.bite(0, Vec2::new(0.0, 0.5));
+    assert!(w.blow.on && w.blow.way == motion::strike::Way::Huff);
+    go(&mut w, &mut d, 0.0, 1.0, DT, |w, _| assert!(w.cuts.is_empty()));
+}
+
+/// Рот раскрывается перед укусом, смыкается к его концу и возвращается; на голос открывается и закрывается сам.
+#[test]
+fn the_jaw_opens_and_shuts() {
+    use creature::rig::{Chew, LOOSE};
+    let mut tried = 0;
+    for (name, g) in biters() {
+        let mut w = Walker::new(rest(&g));
+        let Some(m) = w.rest.maw.filter(|m| m.chew != Chew::Trunk) else { continue };
+        let Some(k) = w.rest.loose.iter().position(|l| l.jaw.is_some() && l.own == m.bone) else { panic!("{name}: рот без челюсти") };
+        tried += 1;
+        let l = w.rest.loose[k];
+        let (axis, rest_turn) = (l.jaw.unwrap().axis, -l.jaw.unwrap().ajar);
+        // на сколько челюсть повёрнута относительно черепа, в плюс открыта
+        let open = |w: &Walker| {
+            let q = Quat::from_mat3a(&(w.bones[l.own].inverse() * w.bones[LOOSE + k]).matrix3);
+            2.0 * Vec3::new(q.x, q.y, q.z).dot(axis).atan2(q.w) - rest_turn
+        };
+        let mut d = Drive::default();
+        let mut idle = 0.0f32;
+        go(&mut w, &mut d, 0.0, 0.5, 1.0 / 60.0, |w, _| idle = idle.max(open(w).abs()));
+        assert!(idle < 1e-3, "{name}: рот сам открылся на {idle}");
+        w.bite(0, Vec2::ZERO);
+        let (mut most, mut at, mut last, mut end) = (0.0f32, 0, 0.0, 0.0f32);
+        let mut n = 0;
+        go(&mut w, &mut d, 0.0, 4.0, 1.0 / 60.0, |w, _| {
+            let now = open(w);
+            assert!((now - last).abs() < 0.45, "{name}: челюсть прыгнула с {last} на {now}");
+            if now > most { (most, at) = (now, n) }
+            (last, end, n) = (now, now, n + 1);
+        });
+        assert!(most > 0.35, "{name}: рот раскрылся только на {most}");
+        assert!(at < 90 && end.abs() < 1e-3, "{name}: рот остался открыт на {end}");
+        w.say(1.0, 0.8);
+        let (mut most, mut end) = (0.0f32, 0.0);
+        go(&mut w, &mut d, 0.0, 1.0, 1.0 / 60.0, |w, _| { end = open(w); most = most.max(end) });
+        assert!(most > 0.35 && end.abs() < 1e-3, "{name}: на рыке {most}, после {end}");
+    }
+    assert!(tried >= 3, "ртов с челюстью проверено всего {tried}");
 }

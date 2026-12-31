@@ -41,6 +41,12 @@ func _init() -> void:
 	_around.collision_mask = SOLID
 
 
+## Камни, которые проходят под брюхом: о них не спотыкаются.
+func pass_over(low: Array[RID]) -> void:
+	_ask.exclude = low
+	_around.exclude = low
+
+
 func shape(body: Sculptor) -> void:
 	var c := body.hull()
 	bones.clear()

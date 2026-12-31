@@ -26,10 +26,11 @@ enum { IDLE, TURN, SLIDE, NODE, SKIN, PRESS, CARRY, END, TIP, RING, JOINT }
 var mode := IDLE
 var part := -1 # выбранная часть
 var part_flip := false
+var node := -1 # выбранный позвонок: части тогда не выбраны
 var _mouse := Vector2.ZERO
 var _was := Vector2.ZERO # где нажали
 var _hit := {} # что под мышью
-var _grip := "" # ручка под мышью: tip, ring, joint1..3, node3
+var _grip := "" # ручка под мышью: tip, ring, joint1..5, node3
 var _from := Vector3.ZERO
 var _plane := Vector3.ZERO
 var _node := 0
@@ -123,17 +124,20 @@ func look_for(drawer: int) -> void:
 	var box := view.box()
 	var high := box.position.y + box.size.y
 	var at := Vector3(0, high * 0.5, box.get_center().z)
-	centre = CLOSE if drawer in [0, 1, 2, 3, 8] else WHOLE
+	centre = CLOSE if drawer in [0, 1, 2, 3, 8, 9] else WHOLE
 	var r := _whole(box)
-	_fit = r if drawer not in [0, 1, 2, 3, 7, 8] else -1.0
+	_fit = r if drawer not in [0, 1, 2, 3, 7, 8, 9] else -1.0
 	var long := n[0].distance_to(n[last])
 	# ноги, руки и стопы ставят на зверя целиком: видно, достанут ли до земли
 	var low := 0.0
 	# к полке поворачивается тот конец зверя, к которому несут: морда или хвост
 	var tail := drawer == 8
-	if drawer in [0, 1, 2, 3, 8] and (sin(camera.yaw) > 0.0) == tail:
+	if drawer in [0, 1, 2, 3, 8, 9] and (sin(camera.yaw) > 0.0) == tail:
 		camera.swing(-camera.yaw)
 	match drawer:
+		9: # гривы и хохолки сажают на голову и шею
+			at = Vector3(0, n[1].y, n[1].z).lerp(Vector3(0, n[3].y, n[3].z), 0.5)
+			r = minf(maxf(long * 0.30, maxf(high * 0.34, 0.30)), r)
 		0, 1, 2, 3:
 			var head := n[0]
 			var size := 0.0
@@ -152,7 +156,7 @@ func look_for(drawer: int) -> void:
 		8:
 			at = Vector3(0, n[last].y, n[last].z).lerp(Vector3(0, n[last - 3].y, n[last - 3].z), 0.5)
 			r = minf(maxf(long * 0.24, maxf(high * 0.28, 0.30)), r)
-	if drawer in [0, 1, 2, 3, 7, 8] and r < high * 0.55: low = r * (0.42 if drawer != 7 else 0.25) # само место ниже середины, ближе к деталям
+	if drawer in [0, 1, 2, 3, 7, 8, 9] and r < high * 0.55: low = r * (0.42 if drawer != 7 else 0.25) # само место ниже середины, ближе к деталям
 	camera.frame(view.home + at + Vector3(0, low, 0), r)
 	_spine = body().rest_nodes()
 
@@ -177,8 +181,28 @@ func busy() -> bool:
 func select(i: int, flipped := false) -> void:
 	part = i
 	part_flip = flipped
+	node = -1
 	_handles = body().handles(i, flipped) if i >= 0 else {}
 	selected.emit(i)
+
+
+func select_node(i: int) -> void:
+	select(-1)
+	node = i
+
+
+## Про какой позвонок речь: выбранный или тот, что под мышью. Когда выбрана часть, ни про какой.
+func vertebra() -> int:
+	if part >= 0 or _look >= 0: return -1
+	return node if node >= 0 else int(_grip.substr(4)) if _grip.begins_with("node") else -1
+
+
+## Добавить позвонок рядом с выбранным или убрать его.
+func change_vertebra(add: bool) -> void:
+	if node < 0 or busy() or body().waking() or not body().can_vertebra(add):
+		return
+	node = body().change_vertebra(node, add)
+	used.emit()
 
 
 ## Точка под мышью на плоскости через `p`.
@@ -441,7 +465,10 @@ func _release() -> void:
 		NODE, SKIN, TIP, RING, JOINT:
 			body().release()
 			used.emit()
-			if part >= 0:
+			# щёлкнули по позвонку, а не потянули: выбран он. Если ничего другого не выбрано, то и после того, как потянули
+			if mode == NODE and (part < 0 or _mouse.distance_to(_was) < 4.0):
+				select_node(int(_grip.substr(4)))
+			elif part >= 0:
 				select(part, part_flip)
 		TURN:
 			if _mouse.distance_to(_was) < 4.0:
@@ -668,6 +695,8 @@ func _process(dt: float) -> void:
 		_handles = body().handles(part, part_flip)
 		if _handles.is_empty():
 			select(-1)
+	if node >= body().nodes().size():
+		node = -1
 	# живая реакция: следит за мышью и за тем, что ему лепят
 	view.pinned = mode in [CARRY, END]
 	view.calm = busy() or _grip != "" or _wheel_quiet > 0.0 or not _hit.is_empty()
@@ -685,7 +714,7 @@ func _process(dt: float) -> void:
 	view.hot = part if mode == CARRY else -1 if busy() else _limb if mode == END else _hit.get("part", -1)
 	if mode == END:
 		view.hot = _limb
-	var want: float = 1.0 if skeleton or busy() or _wheel_quiet > 0.0 or _hit or _grip or part >= 0 else 0.0
+	var want: float = 1.0 if skeleton or busy() or _wheel_quiet > 0.0 or _hit or _grip or part >= 0 or node >= 0 else 0.0
 	_seen = move_toward(_seen, want, dt * 6.0)
 	_ghost = move_toward(_ghost, 0.0 if _landed else 1.0, dt * 7.0)
 	_swing = lerpf(_swing, clampf((_mouse.x - _seen_at.x) / maxf(dt, 0.004) * 0.0006, -0.6, 0.6), 1.0 - exp(-dt * 8.0))
@@ -740,7 +769,7 @@ func _draw() -> void:
 		return
 	var nodes := body().nodes()
 	var sections := body().sections()
-	var trunk: bool = mode in [NODE, SKIN] or _grip.begins_with("node") or skeleton or (mode == IDLE and _hit.get("part", 0) < 0) or (_wheel_quiet > 0.0 and _wheel_on == "body")
+	var trunk: bool = mode in [NODE, SKIN] or node >= 0 or _grip.begins_with("node") or skeleton or (mode == IDLE and _hit.get("part", 0) < 0) or (_wheel_quiet > 0.0 and _wheel_on == "body")
 	if trunk:
 		var ink := Color(Look.PAPER, 0.85 * _seen)
 		var line := PackedVector2Array()
@@ -754,8 +783,10 @@ func _draw() -> void:
 			_hoop(nodes, sections, int(_grip.substr(4)), Color(Look.OCHRE, _seen), 3.0)
 		elif _hit.has("node"):
 			_hoop(nodes, sections, _wheel_at if _wheel_quiet > 0.0 else float(_hit.node), Color(Look.OCHRE, _seen), 3.0)
+		if node >= 0 and _grip != "node%d" % node and mode != NODE:
+			_hoop(nodes, sections, node, Color(Look.OCHRE, _seen), 3.0)
 		for i in line.size():
-			_bead(line[i], 9.0 if _grip == "node%d" % i else 6.0, _grip == "node%d" % i or i == 0 or i == line.size() - 1)
+			_bead(line[i], 9.0 if _grip == "node%d" % i or i == node else 6.0, _grip == "node%d" % i or i == node or i == 0 or i == line.size() - 1)
 	if part < 0 or _handles.is_empty() or mode in [NODE, SKIN]:
 		return
 	var joints: PackedVector3Array = _handles.joints

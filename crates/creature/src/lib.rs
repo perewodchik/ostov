@@ -13,12 +13,15 @@ pub mod genome;
 pub mod limbs;
 pub mod lump;
 pub mod mesh;
+pub mod old;
 pub mod plan;
+pub mod plume;
 pub mod rig;
 pub mod skull;
 pub mod stick;
 pub mod studio;
 pub mod surprise;
+pub mod web;
 pub mod wild;
 pub mod zoo;
 

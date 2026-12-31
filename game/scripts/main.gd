@@ -15,6 +15,11 @@ var meter := Meter.new()
 var strikes := Strikes.new()
 var far := {} # камень -> FarWalk
 var sounds := Sounds.new()
+var updates := Updates.new()
+var weather := Weather.new()
+var prey := Prey.new()
+var updraft := Updraft.new()
+var mood := Mood.new()
 
 
 func _ready() -> void:
@@ -24,7 +29,13 @@ func _ready() -> void:
 	add_child(stage)
 	add_child(camera)
 	add_child(net)
+	weather.shore = shore
+	weather.net = net
+	add_child(weather)
+	add_child(updates)
 	hud = Hud.new(net)
+	hud.updates = updates
+	hud.weather = weather
 	mine = _view(0)
 	hud.body = mine.body
 	add_child(hud)
@@ -34,14 +45,22 @@ func _ready() -> void:
 	hud.editor.camera = camera
 	walk.view = mine
 	walk.camera = camera
+	walk.boulders = shore.boulders
 	walk.others = func() -> Array[Hull]:
 		var all: Array[Hull] = []
 		for f: FarWalk in far.values():
-			all.append(f.hull)
+			if f.view != prey.partner: all.append(f.hull)
 		return all
 	add_child(walk)
 	strikes.main = self
 	add_child(strikes)
+	updraft.weather = weather
+	shore.add_child(updraft)
+	walk.updraft = updraft
+	prey.main = self
+	add_child(prey)
+	mood.main = self
+	add_child(mood)
 	hud.walk_wanted.connect(go)
 	meter.still = not OS.get_cmdline_user_args().is_empty()
 	meter.picked.connect(func(level: int) -> void:
@@ -128,6 +147,7 @@ func _warm() -> void:
 func _studio(on: bool) -> void:
 	stage.visible = on
 	shore.visible = not on
+	shore.desk = on
 	camera.environment = stage.env if on else null
 
 
@@ -174,6 +194,7 @@ func _take_place(slot: int) -> void:
 
 
 func _process(_dt: float) -> void:
+	shore.part_leaves(camera.global_position, camera.target, 1.0 if walk.on else 0.0)
 	var busy := hud.visible and not walk.on
 	camera.covered = 172.0 if busy else 0.0
 	camera.roof = 125.0 if busy else 0.0
@@ -192,7 +213,7 @@ func _process(_dt: float) -> void:
 		if v.visible: who.append(v.footing())
 	shore.trample(who)
 	net.offer(mine.body.bytes())
-	net.walk(mine.position, walk.yaw if walk.on else 0.0, walk.velocity if walk.on else Vector3.ZERO, (2 if walk.air else 1) if walk.on else 0)
+	net.walk(mine.position, walk.yaw if walk.on else 0.0, walk.velocity if walk.on else Vector3.ZERO, (3 if walk.fly else 2 if walk.air else 1) if walk.on else 0)
 	if walk.on:
 		# смотрит туда же, куда камера, а если она заглядывает ему в морду, то на неё
 		var ahead := -camera.global_basis.z
@@ -209,6 +230,8 @@ func _input(e: InputEvent) -> void:
 		camera.turn(e.relative)
 	elif walk.on and e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
 		strikes.press(e.pressed)
+	elif walk.on and e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_RIGHT:
+		strikes.press(e.pressed, true)
 	elif walk.on and e is InputEventMouseButton and e.pressed and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		camera.dist = clampf(camera.dist * (0.9 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 1.11), 1.6, 12.0)
 
@@ -221,6 +244,8 @@ func _unhandled_key_input(e: InputEvent) -> void:
 	if walk.on and key != KEY_F11:
 		if key == KEY_ESCAPE:
 			go(false)
+		elif key in [KEY_T, KEY_Y] and not e.echo:
+			hud.tell(weather.turn(key == KEY_T))
 		return
 	if e.is_command_or_control_pressed():
 		if key == KEY_Z and not e.shift_pressed:

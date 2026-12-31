@@ -200,6 +200,7 @@ fn left_and_right_are_the_same() {
 fn legs_reach_the_ground() {
     let mut all: Vec<Genome> = zoo::all().to_vec();
     all.extend(creature::wild::more().iter().cloned());
+    all.push(creature::wild::flyer().clone());
     all.extend((0..150).map(Genome::surprise));
     all.extend((0..150).map(Genome::wild));
     all.extend((0..100).map(torture));
@@ -218,6 +219,141 @@ fn legs_reach_the_ground() {
         }
     }
     assert!(legs > 300);
+}
+
+/// Измученное тело, у которого ногам и рукам ещё и добавили суставов и растащили их в стороны.
+fn jointed(seed: u64) -> Genome {
+    let mut d = Dice::new(seed + 4242);
+    let mut g = if seed % 3 == 0 { torture(seed) } else { Genome::wild(seed) };
+    for i in 0..g.pieces.len() {
+        if g.pieces[i].limb.is_none() {
+            continue;
+        }
+        let count = 2 + d.pick(2);
+        g = Creature::new(&g, 0.03).jointed(&g, i, count);
+        assert_eq!(g.joints(i), count);
+        for k in 0..count - 1 {
+            let c = Creature::new(&g, 0.03);
+            let Body::Limb(r) = &c.grown[i].body else { continue };
+            let by = Vec3::new(d.range(-0.1, 0.2), d.range(-0.15, 0.15), d.range(-0.2, 0.2)) * r.hip.distance(r.ankle);
+            g = c.bend(&g, i, Joint::Mid(k as u8), r.mids[k] + by).tweak(i, |p| if let Some(l) = &mut p.limb { l.mids[k].fat *= d.range(0.6, 1.6) });
+        }
+        assert!(g.valid(), "зерно {seed}: сустав вывел тело за пределы");
+    }
+    g
+}
+
+#[test]
+fn extra_joints_leave_no_holes() {
+    use rayon::prelude::*;
+    // у дикого 17 концы пальцев режет соседняя стопа, и с обычными ногами тоже
+    (0..48u64).into_par_iter().filter(|s| *s != 17).for_each(|seed| {
+        let g = jointed(seed);
+        let what = if seed % 3 == 0 { "измученное, суставы" } else { "дикое, суставы" };
+        check(&g, cell_for(g.length(), true), &format!("{what} {seed}, черновик"));
+        if seed % 4 == 1 {
+            check(&g, cell_for(g.length(), false), &format!("{what} {seed}"));
+        }
+        assert_eq!(Genome::from_bytes(&g.to_bytes()).as_ref(), Some(&g), "зерно {seed}");
+    });
+}
+
+/// Новый сустав не сдвигает старые, не трогает стопу и то, что на ноге сидит, а потом снимается почти без следа.
+#[test]
+fn a_joint_comes_and_goes_in_place() {
+    let all = zoo::all().iter().chain(creature::wild::more()).cloned().chain((0..20).map(Genome::wild));
+    for (n, g) in all.enumerate() {
+        for i in 0..g.pieces.len() {
+            if g.pieces[i].limb.is_none() {
+                continue;
+            }
+            // глаз на голени и шип у бедра
+            let on = i as u8 + 1;
+            let g = [1.4f32, 0.5, 2.6].iter().fold(g.clone(), |g, u| g.with_piece(Piece { on, u: *u, dir: Vec3::new(0.8, 0.0, 0.6), size: 0.03, ..Piece::new(0) }, 5));
+            let rig = |c: &Creature| { let Body::Limb(r) = &c.grown[i].body else { panic!() }; let mut v = vec![r.hip, r.knee]; v.extend(r.middle()); v.extend([r.ankle, r.ball, r.toe]); v };
+            let a = Creature::new(&g, 0.02);
+            let mut now = (g.clone(), Creature::new(&g, 0.02));
+            for count in [2, 3, 2, 1] {
+                let next = now.1.jointed(&now.0, i, count);
+                assert!(next.valid() && next.joints(i) == count);
+                let c = Creature::new(&next, 0.02);
+                let (old, new) = (rig(&a), rig(&c));
+                assert_eq!(new.len(), 5 + count - 1);
+                // у почти прямой ноги пределы сгиба чуть сдвигают колено
+                let far = |p: Vec3| new.windows(2).map(|w| { let d = w[1] - w[0]; p.distance(w[0] + d * ((p - w[0]).dot(d) / d.length_squared().max(1e-9)).clamp(0.0, 1.0)) }).fold(f32::MAX, f32::min);
+                let long = old[0].distance(old[2]);
+                for p in &old {
+                    assert!(far(*p) < 0.08 * long, "зверь {n}, часть {i}, суставов {count}: сустав ушёл на {:.3} при ноге {long:.2}", far(*p));
+                }
+                for k in g.pieces.iter().enumerate().filter(|(_, p)| p.on == on).map(|(k, _)| k) {
+                    let off = a.grown[k].seat.p.distance(c.grown[k].seat.p);
+                    assert!(off < 0.16 * long + 0.02, "зверь {n}, часть {k} на ноге {i} уехала на {off:.3}, суставов {count}");
+                }
+                now = (next, c);
+            }
+        }
+    }
+}
+
+/// Позвонок добавляется и убирается, а тело и всё, что на нём сидит, остаётся на месте.
+#[test]
+fn a_vertebra_comes_and_goes_in_place() {
+    let all = zoo::all().iter().chain(creature::wild::more()).cloned().chain((0..60).map(Genome::wild)).chain((0..60).map(torture));
+    let (mut added, mut removed) = (0, 0);
+    for (n, g) in all.enumerate() {
+        let a = Creature::new(&g, 0.03);
+        let count = g.nodes.len();
+        for i in 0..count {
+            for add in [true, false] {
+                let can = g.can_vertebra(add);
+                let (next, k) = if add { g.with_vertebra(i) } else { g.without_vertebra(i) };
+                let what = format!("тело {n}, позвонок {i} из {count}, {}", if add { "новый" } else { "лишний" });
+                assert!(next.valid(), "{what}: тело вне пределов");
+                if !can {
+                    assert_eq!(next, g, "{what}: нельзя, а тело изменилось");
+                    continue;
+                }
+                assert_eq!(next.nodes.len(), if add { count + 1 } else { count - 1 }, "{what}");
+                assert!(k < next.nodes.len() && next.pieces.len() == g.pieces.len(), "{what}");
+                *(if add { &mut added } else { &mut removed }) += 1;
+                // убранный позвонок уносит свой изгиб, новый ничего не меняет
+                let slack = if add { 0.05 } else { 0.25 };
+                assert!((next.length() - g.length()).abs() < slack * g.length(), "{what}: длина была {}, стала {}", g.length(), next.length());
+                if add && n < 60 {
+                    let c = Creature::new(&next, 0.03);
+                    for (p, (x, y)) in a.grown.iter().zip(&c.grown).enumerate().filter(|(p, _)| g.pieces[*p].on == 0) {
+                        let far = x.seat.p.distance(y.seat.p);
+                        assert!(far < 0.06, "{what}: часть {p} уехала на {far:.3}");
+                    }
+                }
+            }
+        }
+        // до упора в обе стороны
+        let (mut up, mut down) = (g.clone(), g.clone());
+        while up.can_vertebra(true) { up = up.with_vertebra(up.nodes.len() / 2).0; }
+        while down.can_vertebra(false) { down = down.without_vertebra(down.nodes.len() / 2).0; }
+        assert!(up.valid() && down.valid() && up.nodes.len() <= 16 && down.nodes.len() >= 4);
+    }
+    assert!(added > 100 && removed > 100);
+}
+
+/// Файлы, записанные до того, как у ног появились лишние суставы.
+#[test]
+fn old_files_still_open() {
+    let known = [zoo::all()[0].clone(), zoo::all()[1].clone(), creature::wild::more()[0].clone(), creature::wild::more()[1].clone()];
+    let files: [&[u8]; 6] = [include_bytes!("old/f3_0.zver"), include_bytes!("old/f3_1.zver"), include_bytes!("old/f3_3.zver"), include_bytes!("old/f3_4.zver"), include_bytes!("old/f3_12.zver"), include_bytes!("old/f3_25.zver")];
+    for (i, b) in files.iter().enumerate() {
+        assert_eq!(b[0], 3);
+        let g = Genome::from_bytes(b).unwrap_or_else(|| panic!("файл {i} не открылся"));
+        assert!(g.valid() && g.pieces.len() > 3 && g.pieces.iter().filter_map(|p| p.limb).all(|l| l.extra == 0));
+        if let Some(k) = known.get(i) {
+            assert_eq!(&g, k, "файл {i} открылся другим зверем");
+        }
+        // и дальше живёт уже в новом виде
+        assert_eq!(Genome::from_bytes(&g.to_bytes()).as_ref(), Some(&g));
+        assert!(Genome::from_bytes(&b[..b.len() - 1]).is_none(), "обрезанный файл");
+    }
+    assert!(Genome::from_bytes(&[2, 0, 0]).is_none(), "ещё более старых описаний не бывает");
 }
 
 #[test]
@@ -311,5 +447,83 @@ fn who_fell() {
         }
         let m = Mesh::surface(&c, cell, None, &[], None, creature::mesh::NEVER);
         println!("{:.2?}", m.piece_boxes());
+    }
+}
+
+/// Поставленный на задние лапы: хребет почти стоймя, ноги идут вниз мимо живота и хвоста.
+fn upright(seed: u64) -> Genome {
+    let mut d = Dice::new(seed ^ 0x55);
+    let mut g = match d.pick(5) { 0 => zoo::hunter(), 1 => zoo::strider(), 2 => zoo::all()[2].clone(), 3 => Genome::surprise(seed as _), _ => Genome::wild(seed as _) };
+    let hip = g.hip as usize;
+    let (a, o) = (d.range(0.6, 1.7), g.nodes[hip].at);
+    for n in g.nodes.iter_mut() {
+        n.at = o + creature::glam::Vec2::from_angle(a * d.range(0.95, 1.05)).rotate(n.at - o);
+    }
+    g.fix(hip);
+    for _ in 0..d.pick(3) {
+        let i = d.pick(g.nodes.len());
+        let to = g.nodes[i].at + creature::glam::Vec2::new(d.range(-0.4, 0.4), d.range(-0.3, 0.5));
+        g = g.drag(i, to).0;
+    }
+    g.fix(hip);
+    g
+}
+
+/// Нога не отрывается от тела, как его ни поверни: щель между чужими местами не проходит поперёк неё.
+#[test]
+fn legs_stay_on_an_upright_body() {
+    use rayon::prelude::*;
+    let bad: Vec<String> = (0..60).into_par_iter().filter_map(|s| {
+        let g = upright(s);
+        let cell = cell_for(g.length(), false);
+        let c = Creature::new(&g, cell);
+        let m = Mesh::surface(&c, cell, None, &[], None, creature::mesh::NEVER);
+        let all = m.piece_boxes();
+        let crumbs: usize = all[1..].iter().map(|b| b.0).sum();
+        (crumbs * 50 > m.pos.len()).then(|| {
+            let limbs: Vec<_> = c.solids.iter().filter(|s| !s.flip).filter_map(|s| if let Body::Limb(r) = &c.grown[s.piece].body { Some(format!("облик {} бедро {:.2?} колено {:.2?} щиколотка {:.2?} толщина {:.2} {}", g.pieces[s.piece].look, r.hip.to_array(), r.knee.to_array(), r.ankle.to_array(), r.limb.thick, r.told())) } else { None }).collect();
+            format!("{s}: {all:.2?}\n    {}", limbs.join("\n    "))
+        })
+    }).collect();
+    assert!(bad.is_empty(), "оторванных {}\n{}", bad.len(), bad.join("\n"));
+}
+
+/// Готовые звери целы: ни одна деталь не потерялась, у каждого есть глаза, и описание переживает запись.
+#[test]
+fn ready_beasts_keep_all_their_parts() {
+    use creature::wild;
+    for g in wild::dressed().iter().chain(wild::more()).chain([wild::flyer()]) {
+        assert!(g.valid());
+        assert!(g.pieces.iter().any(|p| p.design().group == Group::Eyes), "зверь без глаз");
+        assert_eq!(Genome::from_bytes(&g.to_bytes()).as_ref(), Some(g));
+    }
+}
+
+/// Перья, гривы и панцири: ничего не весят, держатся за живые кости и числа у них настоящие.
+#[test]
+fn plumes_are_light_and_hold_on() {
+    let base = creature::zoo::fluff();
+    let bare = Creature::new(&base, 0.03);
+    let light = |c: &Creature| Mesh::build(c, 0.03, true).weigh(c).0;
+    let was = light(&bare);
+    for look in 48..count() as u8 {
+        let d = design(look).unwrap();
+        for tune in [0.0f32, 0.5, 1.0] {
+            for (on, u, dir) in [(0u8, 2.0, Vec3::Y), (0, 5.0, Vec3::new(0.9, 0.3, 0.0)), (0, base.nodes.len() as f32 - 1.0, Vec3::NEG_Z)] {
+                let g = base.with_piece(Piece { on, u, dir: dir.normalize(), size: base.natural_size(look, on, u), tune: [tune; 4], ..Piece::new(look) }, 5);
+                assert!(g.valid() && g.pieces.len() == base.pieces.len() + 1);
+                let c = Creature::new(&g, 0.03);
+                let h = &c.hard;
+                assert!(h.pos.iter().chain(&h.normal).all(|p| p.is_finite()), "{look}: не числа");
+                assert_eq!(h.pos.len(), c.hard_bind.len());
+                assert!(c.hard_bind.iter().all(|b| (b.share.iter().sum::<f32>() - 1.0).abs() < 0.01), "{look}: точка ни за что не держится");
+                assert!(h.pos.len() > bare.hard.pos.len() || d.family == creature::design::Family::Fluke, "{look}: детали не видно");
+                if tune == 0.5 && g.limb_pairs() == base.limb_pairs() && d.family != creature::design::Family::Fluke {
+                    // у веера и лент мясистый корешок, на грубой сетке он кажется толще
+                    let most = if matches!(d.family, creature::design::Family::Fan { .. }) { 0.07 } else { 0.01 };
+                    assert!((light(&c) / was - 1.0).abs() < most, "{look}: весит {} против {was}", light(&c));
+                }
+            }
+        }
     }
 }

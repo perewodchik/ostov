@@ -41,6 +41,8 @@ impl Part {
 
     /// Эллипсоид с осями `x`, `y`, `z` и полуосями `r`.
     pub fn ball(c: Vec3, axes: Mat3, r: Vec3, k: f32) -> Part {
+        // у эллипсоида тоньше листа расстояние вдоль него почти ноль и за полметра: мышца смятой ноги рвала бы кожу
+        let r = r.max(Vec3::splat(0.12 * r.max_element()));
         Part { form: Form::Ball { c, r, turn: axes.transpose() }, flat: None, k, centre: c, reach: r.max_element() }
     }
 

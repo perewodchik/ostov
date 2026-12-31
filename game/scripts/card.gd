@@ -1,6 +1,6 @@
 class_name Card
 extends Control
-# Строка про выбранную деталь: имя и что с ней можно сделать. Точная подстройка спрятана за значком.
+# Строка про выбранную деталь или позвонок: имя и что с ними можно сделать. Точная подстройка спрятана за значком.
 
 signal throw_wanted
 signal copy_wanted
@@ -8,11 +8,14 @@ signal copy_wanted
 const TUNES := {
 	eye = ["Раскрыть", "Стебель", "Надбровье"], jaws = ["Длина", "Ширина", "Пасть", "Зубы"], ear = ["Ширина"], horn = ["Завиток", "Толщина"],
 	trunk = ["Завиток", "Толщина"], beak = ["Длина", "Высота"], row = ["Вдоль тела", "Чаще"], fin = ["Длина"],
+	ruff = ["Ширина", "Гуще"], shell = ["Вдоль тела", "Обхват"], fan = ["Размах", "Гуще"], fluke = ["Размах"],
 }
 
 var body: Sculptor
 var tray: Tray
 var part := -1
+var editor: Editor # сосед по экрану: он знает, какой позвонок выбран
+var _node := false
 var open := "" # tune или tint
 var _built := []
 var _sync: Array[Callable] = []
@@ -21,6 +24,8 @@ var _held := false
 
 func _ready() -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
+	for c in get_parent().get_children():
+		if c is Editor: editor = c
 
 
 static func kind(look: int) -> String:
@@ -33,6 +38,12 @@ static func kind(look: int) -> String:
 	if look in range(25, 34): return "limb"
 	if look in range(40, 43): return "row"
 	if look == 43: return "fin"
+	if look in [48, 49]: return "row"
+	if look in [50, 51]: return "ruff"
+	if look in [53, 54]: return "shell"
+	if look in [52, 55, 56, 57]: return "fan"
+	if look == 58: return "fluke"
+	if look in [47, 59, 60]: return "limb"
 	return ""
 
 
@@ -48,6 +59,9 @@ func _fill() -> void:
 		remove_child(c)
 		c.queue_free()
 	_sync.clear()
+	if _node:
+		var end := _stepper("vertebrae", 0.0, 176, func() -> String: return "Позвонки %d" % body.nodes().size(), func(by: int) -> void: editor.change_vertebra(by > 0), func(by: int) -> bool: return body.can_vertebra(by > 0))
+		size = Vector2(end, 60)
 	if part < 0:
 		return
 	var look := body.part_look(part)
@@ -68,16 +82,11 @@ func _fill() -> void:
 		dye.on = open == "tint"
 		x += 62
 	if k == "limb":
-		for step: Array in [["minus", -1], ["plus", 1]]:
-			var b := _button("toes_" + step[0], x, func() -> void: body.set_toes(part, body.toes(part) + step[1]))
-			b.icon = step[0]
-			x += 58
-			if step[1] < 0:
-				var many := Look.over(Look.word("", Look.SMALL))
-				add_child(many)
-				many.position = Vector2(x + 2, 16)
-				_sync.append(func() -> void: many.text = "%d пальца" % body.toes(part) if body.toes(part) in [2, 3, 4] else "%d палец" % body.toes(part) if body.toes(part) == 1 else "%d пальцев" % body.toes(part))
-				x += 116
+		# у ноги счётчиков два, поэтому они строкой выше: внизу им тесно рядом с «Лепить»
+		var up := _stepper("joints", -16.0, 122, func() -> String: return "Суставы %d" % body.joints(part), func(by: int) -> void: body.set_joints(part, body.joints(part) + by),
+			func(by: int) -> bool: return body.joints(part) + by in range(1, Sculptor.most_joints() + 1), -62.0) + 14
+		_stepper("toes", up, 116, func() -> String: return "%d пальца" % body.toes(part) if body.toes(part) in [2, 3, 4] else "%d палец" % body.toes(part) if body.toes(part) == 1 else "%d пальцев" % body.toes(part), func(by: int) -> void: body.set_toes(part, body.toes(part) + by),
+			func(by: int) -> bool: return body.toes(part) + by in range(1, 6), -62.0)
 	if k in TUNES:
 		_button("tune", x, func() -> void: open = "" if open == "tune" else "tune").on = open == "tune"
 		x += 62
@@ -108,6 +117,25 @@ func _fill() -> void:
 		tray.palette_grid(self, Vector2(28, -104), 12, Tray.COLORS.size(), func() -> String: return "", func(c: Color) -> void: body.set_tint(part, c))
 
 
+## Минус, число и плюс. На пределе кнопка гаснет. Возвращает, где строка кончилась.
+func _stepper(which: String, x: float, wide: float, text: Callable, step: Callable, can: Callable, y := 0.0) -> float:
+	for by: int in [-1, 1]:
+		var b := _button(which + ("_minus" if by < 0 else "_plus"), x, func() -> void: step.call(by))
+		b.icon = "minus" if by < 0 else "plus"
+		b.position.y = y
+		_sync.append(func() -> void: b.disabled = not can.call(by))
+		x += 58
+		if by < 0:
+			var many := Look.over(Look.word("", Look.SMALL))
+			add_child(many)
+			many.position = Vector2(x + 2, y + 16)
+			many.custom_minimum_size.x = wide - 4
+			many.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			_sync.append(func() -> void: many.text = text.call())
+			x += wide
+	return x
+
+
 func _button(which: String, x: float, act: Callable) -> RoundButton:
 	var b := RoundButton.new(60)
 	b.icon = which if which in Look.ICONS else ""
@@ -125,7 +153,8 @@ func _process(_dt: float) -> void:
 		return
 	if part >= body.parts():
 		part = -1
-	var now := [part, body.part_look(part) if part >= 0 else -1, open]
+	_node = part < 0 and editor != null and editor.vertebra() >= 0
+	var now := [part, body.part_look(part) if part >= 0 else -1, open, _node]
 	if now != _built:
 		_built = now
 		_fill()

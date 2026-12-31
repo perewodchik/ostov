@@ -20,6 +20,9 @@ void vertex() {
 	if (only >= 0.0 && CUSTOM1.x < 0.5 && distance(CUSTOM0.xyz, crop.xyz) > crop.w) VERTEX = vec3(0.0); // чужой пучок: стянут в точку и не виден
 	VERTEX = plop(VERTEX, NORMAL);
 	vec3 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	// мокрый мех темнеет и слипается
+	float soak = max(smoothstep(0.17, 0.0, w.y + 0.32), 0.62 * soaked);
+	tint *= mix(1.0, 0.50, soak);
 	VERTEX += vec3(sin(TIME * 1.7 + w.z * 5.0 + w.y * 3.0), 0.0, cos(TIME * 1.3 + w.x * 6.0)) * 0.0035 * t * t * wind;
 }
 

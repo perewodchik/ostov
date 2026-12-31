@@ -37,6 +37,7 @@ fn main() {
                     Mouths => (0.0, Vec3::Z),
                     Ears | Horns => (1.0, Vec3::new(0.6, 0.8, 0.0)),
                     Legs | Arms | Ends => (1.5, Vec3::new(0.9, -0.4, 0.0)),
+                    Plumes => (1.0, Vec3::Y),
                     Spikes => (1.5, Vec3::Y),
                     Fins => (1.5, Vec3::new(0.9, 0.3, 0.0)),
                 };

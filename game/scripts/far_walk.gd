@@ -13,7 +13,11 @@ var view: CreatureView
 var home := true
 ## В прыжке ли он и как быстро бежит: по ним его слышно.
 var air := false
+var fly := false
 var pace := 0.0
+## Его несут: место тогда не из сети, а в лапах того, кто держит.
+var pin := Vector3.INF
+var snug := 0.0
 var _path: Array[Dictionary] = []
 var _events: Array[Dictionary] = []
 var _clock := INF # насколько наши часы впереди его, с учётом дороги
@@ -75,13 +79,15 @@ func _process(dt: float) -> void:
 		return
 	var s := at(now() - _clock - LATE)
 	home = s.how == 0
-	air = s.how == 2
+	air = s.how >= 2
+	fly = s.how == 3
 	pace = Vector2(s.vel.x, s.vel.z).length()
 	if home:
 		_events.clear()
 		view.at_home()
 	else:
-		view.stride(minf(dt, 0.05), s.at + hull.calm(dt), s.yaw, s.vel, s.how == 2)
+		view.body.set_flying(s.how == 3)
+		view.stride(minf(dt, 0.05), pin if pin.is_finite() else s.at + hull.calm(dt), s.yaw, s.vel, s.how >= 2)
 	hull.at = view.position
 	hull.yaw = view.rotation.y
 	hull.vel = Vector3.ZERO if home else s.vel

@@ -8,7 +8,7 @@ const UNIT := 100.0 # столько точек экрана в метре по�
 ## Где ровно отрезать деталь от тела, в долях её длины: стебель, клювы, хобот, висячее ухо.
 const HEAD := {4: 0.26, 12: 0.05, 13: 0.05, 14: 0.12, 18: 0.44, 45: 0.32}
 const WAY := {0: Vector3(0.95, 0.10, 0.42), 1: Vector3(0.80, 0.12, 0.62), 2: Vector3(0.70, 0.35, 0.75), 3: Vector3(0.75, 0.30, 0.75),
-	4: Vector3(1.0, 0.12, 0.45), 5: Vector3(0.8, 0.2, 0.8), 6: Vector3(0.9, 0.35, 0.75), 7: Vector3(1.0, 0.30, 0.35), 8: Vector3(1.0, 0.3, -0.35)}
+	4: Vector3(1.0, 0.12, 0.45), 5: Vector3(0.8, 0.2, 0.8), 6: Vector3(0.9, 0.35, 0.75), 7: Vector3(1.0, 0.30, 0.35), 8: Vector3(1.0, 0.3, -0.35), 9: Vector3(1.0, 0.30, 0.35)}
 ## Образцы красок лежат на той же полке: 100 + узор, 110 + покров, 120 + набор красок.
 const PATTERN := 100
 const COVER := 110
@@ -205,6 +205,8 @@ func _pose(it: Item) -> void:
 		var along := (j[1] - j[0]).normalized()
 		if g == 5: along = (along + (j[3] - j[0]).normalized()).normalized()
 		trim = Vector4(along.x, along.y, along.z, (j[0] + along * h.wide * (1.0 if g == 5 else 1.6)).dot(along))
+	elif look in [52, 55, 56, 57]:
+		pass # перья и волосы шейдер рисует сами, без комочка под ними
 	elif g in [1, 2, 8] or look == 4:
 		var root: Vector3 = h.at + h.axis * h.reach * (HEAD.get(look, {1: 0.16, 2: 0.30, 8: 0.24}.get(g, 0.2)) as float)
 		trim = Vector4(h.axis.x, h.axis.y, h.axis.z, root.dot(h.axis))
@@ -222,6 +224,7 @@ func _pose(it: Item) -> void:
 	cap.set_shader_parameter("back", lift(body.hide().back))
 	way = (WAY[g] as Vector3).normalized()
 	if look == 4: way = Vector3(0.62, 0.10, 0.80).normalized()
+	if look in [55, 56, 58, 59, 60]: way = Vector3(0.45, 1.0, 0.25).normalized()
 	if look == 43: way = Vector3(0.25, 1.0, 0.45).normalized()
 	var side := Vector3.UP.cross(way).normalized()
 	var up := way.cross(side)

@@ -5,12 +5,12 @@ extends Control
 signal taken(look: int, tile: Tile, at: Vector2)
 signal opened(drawer: int)
 
-const PAINT := 9
-const PATTERN := 10
-const DYES := 11
-const SETS := 12
-const ICONS := ["eye", "mouth", "ear", "horn", "leg", "hand", "foot", "spike", "tail", "cover", "stripe", "drop", "set"]
-const NAMES := ["Глаза", "Рот", "Уши", "Рога", "Ноги", "Руки", "Стопы и кисти", "Шипы", "Хвост", "Покров", "Рисунок", "Цвета", "Готовые"]
+const PAINT := 10
+const PATTERN := 11
+const DYES := 12
+const SETS := 13
+const ICONS := ["eye", "mouth", "ear", "horn", "leg", "hand", "foot", "spike", "tail", "plume", "cover", "stripe", "drop", "set"]
+const NAMES := ["Глаза", "Рот", "Уши", "Рога", "Ноги", "Руки", "Стопы и кисти", "Шипы и панцири", "Хвосты", "Перья и гривы", "Покров", "Рисунок", "Цвета", "Готовые"]
 const COLORS := ["#f4ead8", "#d8cdb8", "#a79a86", "#6b5646", "#3a3a40", "#1c202c",
 	"#7a4a2c", "#b0713a", "#ec7028", "#e9b23c", "#f2cf4a", "#c9d24a",
 	"#7fae3f", "#3d7d4a", "#1f5a55", "#2f9a94", "#58c8c0", "#7fb6e6",
@@ -18,7 +18,7 @@ const COLORS := ["#f4ead8", "#d8cdb8", "#a79a86", "#6b5646", "#3a3a40", "#1c202c
 const POTS := [["back", "Спина"], ["belly", "Живот"], ["accent", "Гребень"], ["mark", "Метки"]]
 const WIDE := 580.0
 ## Длинные лапы на полке крупнее круглых глаз.
-const BOX := {4: 200.0, 5: 176.0, 7: 184.0, 8: 160.0}
+const BOX := {4: 200.0, 5: 176.0, 7: 184.0, 8: 160.0, 9: 176.0}
 const X := [250.0, 434.0]
 
 var body: Sculptor
@@ -179,7 +179,7 @@ func _covers() -> void:
 	var y := size.y * 0.5 - 250.0
 	for i in 3:
 		tiles[Shelf.COVER + i] = _blob("cover", i, ["Гладкая кожа", "Чешуя", "Шерсть"][i], Vector2(X[i % 2], y + 216 * (i / 2)), func(k: int) -> bool: return body.hide().cover == k)
-	shelf.lay(tiles, 190)
+	shelf.lay(tiles, 172)
 	# покров точнее: длина шерсти, блеск, грива
 	for k: int in [0, 2, 3]:
 		var d := _dial(["", "", "Блеск", "Грива"][k], y + [400, 0, 478, 556][k], func() -> float: return body.coat_tune(k), func(v: float) -> void: body.set_coat_tune(k, v))
@@ -194,7 +194,7 @@ func _patterns() -> void:
 	var y := size.y * 0.5 - 304.0
 	for i in 4:
 		tiles[Shelf.PATTERN + i] = _blob("pattern", i, ["Гладкий", "Полосы", "Пятна", "Сетка"][i], Vector2(X[i % 2], y + 216 * (i / 2)), func(k: int) -> bool: return body.hide().pattern == k)
-	shelf.lay(tiles, 190)
+	shelf.lay(tiles, 172)
 	_pot = 3
 	_dyes(y + 400.0, 12, false)
 	_dial("Размер рисунка", y + 690.0, func() -> float: return body.coat_tune(1), func(v: float) -> void: body.set_coat_tune(1, v))

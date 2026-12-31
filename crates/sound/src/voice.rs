@@ -44,9 +44,13 @@ pub enum Cry {
     Oof,
     /// Больно.
     Pain,
+    /// Зовёт: две ноты, вторая выше и тянется. Слышно через весь берег.
+    Call,
+    /// Огрызнулся на выпаде: коротко и зло.
+    Snarl,
 }
 
-pub const CRIES: [Cry; 6] = [Cry::Murmur, Cry::Glad, Cry::Roar, Cry::Effort, Cry::Oof, Cry::Pain];
+pub const CRIES: [Cry; 8] = [Cry::Murmur, Cry::Glad, Cry::Roar, Cry::Effort, Cry::Oof, Cry::Pain, Cry::Call, Cry::Snarl];
 
 /// Как звучит один крик: линии по времени от 0 до 1.
 struct Line<'a> {
@@ -102,7 +106,7 @@ impl Throat {
                     let long = stray(&mut d, 0.26) * slow;
                     self.sing(&mut w, &mut d, 0.50 * slow, Line { long, note: &[(0.0, 1.0), (1.0, 0.78)], open: &[(0.0, 0.05), (0.4, 0.14), (1.0, 0.03)], force: &[(0.0, 0.0), (0.3, 0.6), (1.0, 0.0)], rough: 0.15, air: 0.4 });
                 }
-                0.045
+                0.070
             }
             Cry::Glad => {
                 let n = 2 + (take % 2) as usize;
@@ -132,7 +136,7 @@ impl Throat {
             Cry::Effort => {
                 let long = stray(&mut d, 0.15) * slow;
                 self.sing(&mut w, &mut d, 0.0, Line { long, note: &[(0.0, 1.05), (0.3, 1.30), (1.0, 0.95)], open: &[(0.0, 0.10), (0.4, 0.42), (1.0, 0.2)], force: &[(0.0, 0.0), (0.18, 1.0), (1.0, 0.0)], rough: 0.25, air: 0.75 });
-                0.060
+                0.095
             }
             Cry::Oof => {
                 let long = stray(&mut d, 0.24) * slow;
@@ -144,6 +148,23 @@ impl Throat {
                 let top = stray(&mut d, 2.05);
                 self.sing(&mut w, &mut d, 0.0, Line { long, note: &[(0.0, 1.2), (0.13, top), (0.5, top * 0.80), (1.0, 1.0)], open: &[(0.0, 0.2), (0.15, 0.95), (1.0, 0.2)], force: &[(0.0, 0.0), (0.06, 1.0), (0.45, 0.75), (1.0, 0.0)], rough: 0.45, air: 0.30 });
                 0.14
+            }
+            Cry::Call => {
+                let top = stray(&mut d, 1.55);
+                let long = stray(&mut d, 0.20) * slow;
+                self.sing(&mut w, &mut d, 0.0, Line { long, note: &[(0.0, 0.92), (0.5, 1.18), (1.0, 1.02)], open: &[(0.0, 0.08), (0.5, 0.45), (1.0, 0.15)], force: &[(0.0, 0.0), (0.25, 0.8), (0.7, 0.6), (1.0, 0.0)], rough: 0.10, air: 0.20 });
+                let at = long + 0.07 * slow;
+                let long = stray(&mut d, 0.48) * slow;
+                // то вопрос, то ответ: конец идёт вверх или вниз
+                let end = if take % 2 == 0 { top * 1.06 } else { top * 0.72 };
+                self.sing(&mut w, &mut d, at, Line { long, note: &[(0.0, 1.0), (0.3, top), (0.7, top * 0.96), (1.0, end)], open: &[(0.0, 0.10), (0.3, 0.80), (0.75, 0.65), (1.0, 0.15)], force: &[(0.0, 0.0), (0.15, 1.0), (0.7, 0.8), (1.0, 0.0)], rough: 0.12, air: 0.18 });
+                0.13
+            }
+            Cry::Snarl => {
+                let long = stray(&mut d, 0.30) * slow;
+                let top = stray(&mut d, 1.30);
+                self.sing(&mut w, &mut d, 0.0, Line { long, note: &[(0.0, 0.95), (0.2, top), (1.0, 0.80)], open: &[(0.0, 0.15), (0.25, 0.75), (1.0, 0.20)], force: &[(0.0, 0.0), (0.10, 1.0), (0.5, 0.75), (1.0, 0.0)], rough: 0.80, air: 0.50 });
+                0.13
             }
         };
         finish(w, want)

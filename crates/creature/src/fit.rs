@@ -131,7 +131,9 @@ impl Creature {
                     Body::Limb(r) => {
                         let (a, b) = (r.hip.distance(r.knee), r.knee.distance(r.ankle));
                         let crook = r.knee - r.hip.lerp(r.ankle, a / (a + b).max(1e-3));
+                        let crook = if r.limb.extra > 0 { r.crook } else { crook };
                         let hinge = (r.ankle - r.hip).cross(crook).normalize_or(Vec3::X);
+                        let low = r.middle().last().copied().unwrap_or(r.knee);
                         let bone = |a: Vec3, b: Vec3, wide: f32| {
                             let y = (b - a).normalize_or(Vec3::NEG_Y);
                             let z = (hinge - y * hinge.dot(y)).normalize_or(y.any_orthonormal_vector());
@@ -147,11 +149,17 @@ impl Creature {
                             m.matrix3.y_axis = m.matrix3.y_axis.normalize() * l.foot;
                             m
                         };
-                        if l.stand {
-                            vec![bone(r.hip, r.knee, l.thick), bone(r.knee, r.ankle, shin), bone(r.ankle, r.ball, (l.thin * l.foot).sqrt()), foot(r.ball, r.toe)]
+                        let mut all = if l.jointed() {
+                            vec![bone(r.hip, r.knee, l.thick), bone(low, r.ankle, shin), bone(r.ankle, r.ball, (l.thin * l.foot).sqrt()), foot(r.ball, r.toe)]
                         } else {
-                            vec![bone(r.hip, r.knee, l.thick), bone(r.knee, r.ankle, shin), foot(r.ankle, r.toe), foot(r.ankle, r.toe)]
+                            vec![bone(r.hip, r.knee, l.thick), bone(low, r.ankle, shin), foot(r.ankle, r.toe), foot(r.ankle, r.toe)]
+                        };
+                        let mut from = r.knee;
+                        for m in r.middle() {
+                            all.push(bone(from, *m, shin));
+                            from = *m;
                         }
+                        all
                     }
                     body => {
                         let k = match body { Body::Jaws(j) => j.l, _ => self.sizes[s.piece] }.max(1e-3);
@@ -187,7 +195,17 @@ impl Creature {
         }
         out[HEAD] = Hold { to: Bind::one(HEAD), map: out[0].map };
         for p in &old.parts {
-            let new = now.parts.iter().find(|n| n.tag == p.tag && n.flip == p.flip && n.bones.len() == p.bones.len() && !hide(p.tag));
+            let new = now.parts.iter().find(|n| n.tag == p.tag && n.flip == p.flip && !hide(p.tag));
+            // суставов стало больше или меньше: сама нога почти там же, поэтому каждая старая кость едет с ближайшей новой,
+            // пока не построится точная. Иначе нога моргнула бы
+            if let Some(n) = new.filter(|n| n.bones.len() != p.bones.len()) {
+                for (k, a) in p.bones.iter().enumerate() {
+                    let near = |i: &usize| n.bones[*i].translation.distance_squared(a.translation);
+                    let to = (0..n.bones.len()).min_by(|x, y| near(x).total_cmp(&near(y))).unwrap_or(0);
+                    out[p.first + k] = Hold { to: Bind::one(n.first + to), map: Affine3A::IDENTITY };
+                }
+                continue;
+            }
             let carried = |out: &[Hold], at: Vec3| {
                 let (mut q, mut w) = (Vec3::ZERO, 0.0);
                 for i in (0..4).filter(|i| p.root.share[*i] > 0.0) {

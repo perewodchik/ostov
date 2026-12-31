@@ -538,6 +538,19 @@ impl Sculptor {
     }
 
     #[func]
+    fn can_vertebra(&self, add: bool) -> bool {
+        self.studio.genome().can_vertebra(add)
+    }
+
+    /// Добавляет позвонок рядом с `i` или убирает его. Возвращает номер нового или ближайшего.
+    #[func]
+    fn change_vertebra(&mut self, i: i64, add: bool) -> i64 {
+        let (now, changed) = self.studio.vertebra(i.max(0) as usize, add);
+        self.after(changed);
+        now as i64
+    }
+
+    #[func]
     fn pull(&mut self, at: f32, up: f32, rise: f32, side: f32) -> bool {
         self.change(|g| g.pull(at, up, rise, side))
     }
@@ -578,11 +591,11 @@ impl Sculptor {
         c
     }
 
-    /// Ставит готового зверя: 0 пушистый, 1 чешуйчатый, 2 голенастый, 3 голый комочек, 4..8 многоног, толстокожий, бегун, прыгун, змей.
+    /// Ставит готового зверя: 0 пушистый, 1 чешуйчатый, 2 голенастый, 3 голый комочек, 4..8 многоног, толстокожий, бегун, прыгун, змей, 9 птеродактиль, 10 жар-птица, 11 гривастый, 12 панцирник.
     #[func]
     fn preset(&mut self, i: i64) -> bool {
         self.studio.release();
-        let c = self.studio.change(|_| match i { 3 => zoo::blob(), 4..=8 => creature::wild::more()[i as usize - 4].clone(), _ => zoo::all()[i.rem_euclid(3) as usize].clone() });
+        let c = self.studio.change(|_| match i { 3 => zoo::blob(), 4..=8 => creature::wild::more()[i as usize - 4].clone(), 9 => creature::wild::flyer().clone(), 10..=12 => creature::wild::dressed()[i as usize - 10].clone(), _ => zoo::all()[i.rem_euclid(3) as usize].clone() });
         self.swapped();
         c
     }
@@ -717,7 +730,7 @@ impl Sculptor {
                     let Some(limb) = s.limb else { continue };
                     let tag = self.now.shape.tags[s.piece];
                     let r = &self.walker.rest.limbs[limb];
-                    let long = r.hip.distance(r.knee) + r.knee.distance(r.ankle) + r.ankle.distance(r.ball).max(0.0) + r.ball.distance(r.toe);
+                    let long = r.long() + r.ankle.distance(r.ball).max(0.0) + r.ball.distance(r.toe);
                     let hip = self.bones()[creature::rig::LIMB + limb * creature::rig::PER_LIMB].transform_point3(r.hip);
                     let far = at.iter().zip(&n.whose).zip(&n.bind).filter(|((_, w), b)| w.tag == tag && w.flip == s.flip && !self.holds[k0].get(b.bone[0] as usize).is_some_and(Hold::shut)).map(|((p, _), _)| p.distance(hip)).fold(0.0, f32::max);
                     if far > long * 1.35 + 0.18 {
@@ -737,7 +750,7 @@ impl Sculptor {
                 for s in &self.now.shape.solids {
                     let (Some(n), creature::creature::Body::Limb(r)) = (s.limb, &self.now.shape.grown[s.piece].body) else { continue };
                     if worst.1.contains(&format!("нога{n}.")) {
-                        let h: Vec<_> = (0..4).map(|k| { let b = self.bones()[creature::rig::LIMB + n * 4 + k]; b.transform_point3([r.hip, r.knee, r.ankle, r.ball][k] * Vec3::new(if s.flip { -1.0 } else { 1.0 }, 1.0, 1.0)).to_array() }).collect();
+                        let h: Vec<_> = (0..4).map(|k| { let b = self.bones()[creature::rig::LIMB + n * creature::rig::PER_LIMB + k]; b.transform_point3([r.hip, r.knee, r.ankle, r.ball][k] * Vec3::new(if s.flip { -1.0 } else { 1.0 }, 1.0, 1.0)).to_array() }).collect();
                         worst.1 += &format!(" <нога{n} бирка {} толщина {:.2} {:.2} стопа {:.2}: {:.2?} сейчас {h:.2?}>", self.now.shape.tags[s.piece], r.limb.thick, r.limb.thin, r.limb.foot, [r.hip, r.knee, r.ankle, r.ball, r.toe].map(|p| p.to_array()));
                     }
                 }
@@ -930,9 +943,13 @@ impl Sculptor {
         let mut joints = PackedVector3Array::new();
         if let Body::Limb(r) = &k.body {
             let n = c.solids.iter().find(|s| s.piece == i && s.flip == flipped).and_then(|s| s.limb).unwrap_or(0);
-            for (q, b) in [(r.hip, bind), (r.knee, Bind::limb(n, 1)), (r.ankle, Bind::limb(n, 1)), (if r.limb.stand { r.ball } else { r.toe }, Bind::limb(n, 2))] {
-                joints.push(at(q, &b));
+            // бедро, колено, лишние суставы, щиколотка, стопа
+            joints.push(at(r.hip, &bind));
+            for (k, q) in [r.knee].iter().chain(r.middle()).enumerate() {
+                joints.push(at(*q, &Bind::limb(n, r.bone(k + 1))));
             }
+            joints.push(at(r.ankle, &Bind::limb(n, 1)));
+            joints.push(at(if r.limb.stand { r.ball } else { r.toe }, &Bind::limb(n, 2)));
             d.set("stand", r.limb.stand);
         }
         d.set("joints", &joints);
@@ -940,15 +957,17 @@ impl Sculptor {
         d
     }
 
-    /// Тянет сустав: 1 колено, 2 щиколотка или запястье, 3 стопа. `by`: насколько от начала жеста.
+    /// Тянет сустав: 1 колено, дальше лишние, если есть, щиколотка или запястье и стопа. `by`: насколько от начала жеста.
     #[func]
     fn bend(&mut self, i: i64, flipped: bool, joint: i64, by: Vector3) -> bool {
         let start = self.studio.start().clone();
         let c = self.start_shape();
         let Some(creature::creature::Body::Limb(r)) = c.grown.get(i as usize).map(|k| &k.body) else { return false };
+        let extra = r.middle().len() as i64;
         let (from, j) = match joint {
             1 => (r.knee, Joint::Knee),
-            2 => (r.ankle, Joint::Ankle),
+            k if k > 1 && k < 2 + extra => (r.mids[k as usize - 2], Joint::Mid(k as u8 - 2)),
+            k if k == 2 + extra => (r.ankle, Joint::Ankle),
             _ => (if r.limb.stand { r.ball } else { r.ankle }, Joint::Foot),
         };
         let by = flip(inn(by), flipped);
@@ -982,16 +1001,35 @@ impl Sculptor {
         self.change(|g| g.scaled(i.max(0) as usize, by))
     }
 
-    /// Толщина одного места ноги: 0 у тела, 1 у щиколотки, 2 стопа.
+    /// Толщина одного места ноги: 0 у тела, дальше лишние суставы, если есть, щиколотка и стопа.
     #[func]
     fn thicken(&mut self, i: i64, at: i64, by: f32) -> bool {
         self.change(|g| {
             g.tweak(i.max(0) as usize, |p| {
                 if let Some(l) = &mut p.limb {
-                    *match at { 0 => &mut l.thick, 1 => &mut l.thin, _ => &mut l.foot } *= by;
+                    let extra = l.extra as i64;
+                    *match at { 0 => &mut l.thick, k if k > 0 && k <= extra => &mut l.mids[k as usize - 1].fat, k if k == 1 + extra => &mut l.thin, _ => &mut l.foot } *= by;
                 }
             })
         })
+    }
+
+    /// Сколько суставов между телом и щиколоткой. Ноль: это не нога и не рука.
+    #[func]
+    fn joints(&self, i: i64) -> i64 {
+        self.studio.genome().joints(i.max(0) as usize) as i64
+    }
+
+    #[func]
+    fn most_joints() -> i64 {
+        *creature::stick::JOINTS.end() as i64
+    }
+
+    /// Добавляет или убирает суставы: остальные стоят, где стояли.
+    #[func]
+    fn set_joints(&mut self, i: i64, count: i64) -> bool {
+        let (c, start) = (self.start_shape(), self.studio.start().clone());
+        self.change(|_| c.jointed(&start, i.max(0) as usize, count.max(1) as usize))
     }
 
     #[func]
@@ -1080,11 +1118,11 @@ impl Sculptor {
         count() as i64
     }
 
-    /// Раздел лотка: 0 глаза, 1 рты, 2 уши, 3 рога, 4 ноги, 5 руки, 6 стопы и кисти, 7 шипы, 8 плавники и хвосты.
+    /// Раздел лотка: 0 глаза, 1 рты, 2 уши, 3 рога, 4 ноги, 5 руки, 6 стопы и кисти, 7 шипы и панцири, 8 плавники и хвосты, 9 перья и гривы.
     #[func]
     fn design_group(look: i64) -> i64 {
         design(look as u8).map_or(-1, |d| match d.group {
-            Group::Eyes => 0, Group::Mouths => 1, Group::Ears => 2, Group::Horns => 3, Group::Legs => 4, Group::Arms => 5, Group::Ends => 6, Group::Spikes => 7, Group::Fins => 8,
+            Group::Eyes => 0, Group::Mouths => 1, Group::Ears => 2, Group::Horns => 3, Group::Legs => 4, Group::Arms => 5, Group::Ends => 6, Group::Spikes => 7, Group::Fins => 8, Group::Plumes => 9,
         })
     }
 
@@ -1096,7 +1134,7 @@ impl Sculptor {
             return self.swapped();
         }
         let mut b = zoo::blob();
-        if Self::design_group(look) == 7 {
+        if [48, 49, 50, 51].contains(&look) || Self::design_group(look) == 7 {
             // ряду нужна спина подлиннее
             b.nodes.iter_mut().for_each(|n| (n.at.x, n.half_w, n.half_h) = (n.at.x * 1.9, n.half_w * 0.62, n.half_h * 0.62));
         }
@@ -1107,6 +1145,8 @@ impl Sculptor {
             b.nodes.iter_mut().for_each(|n| (n.half_w, n.half_h) = (n.half_w * 0.30, n.half_h * 0.30));
         }
         let (u, dir) = match Self::design_group(look) {
+            9 if look == 52 => (1.0, Vec3::new(0.0, 1.0, 0.0)),
+            9 => (1.5, Vec3::Y),
             0 => (1.2, Vec3::new(1.0, 0.25, 0.0)),
             1 => (0.0, Vec3::Z),
             2 | 3 => (1.0, Vec3::new(0.55, 0.85, 0.0)),
@@ -1123,6 +1163,8 @@ impl Sculptor {
         } else {
             let p = Piece { u, dir, size: b.natural_size(k, 0, u), twin: false, ..Piece::new(k) };
             let p = match Self::design_group(look) {
+                7 if look >= 53 => Piece { tune: [1.0, 0.6, 0.5, 0.5], size: p.size * 1.2, ..p },
+                9 if look < 50 => Piece { tune: [0.88, 0.5, 0.5, 0.5], ..p },
                 7 => Piece { tune: [0.88, 0.5, 0.5, 0.5], size: p.size * 1.5, ..p },
                 5 => Piece { size: arm, ..p },
                 4 => Piece { size: p.size * 1.3, ..p },
@@ -1326,6 +1368,24 @@ impl Sculptor {
         self.pose(skeletons);
     }
 
+    /// Подаёт голос: рот открыт, пока звучит.
+    #[func]
+    fn say(&mut self, much: f32, secs: f32) {
+        self.walker.say(much, secs);
+    }
+
+    /// Злость и страх от 0 до 1: скалится, прижимает уши. Глаза берут сглаженное из `mood`.
+    #[func]
+    fn feel(&mut self, anger: f32, fear: f32) {
+        self.walker.feel(anger, fear);
+    }
+
+    #[func]
+    fn mood(&self) -> Vector2 {
+        let m = self.walker.mood();
+        Vector2::new(m.x, m.y)
+    }
+
     #[func]
     fn bone_count() -> i64 {
         BONES as i64
@@ -1358,6 +1418,41 @@ impl Sculptor {
         self.walker.hull().into_iter().flat_map(|(a, b, r)| [a.x, a.y, a.z, b.x, b.y, b.z, r]).collect()
     }
 
+    /// Камень какой высоты зверь пропускает под собой, м.
+    /// Насколько крылья поднимают этот вес: 0 крыльев нет, 1 летит легко.
+    #[func]
+    fn wings(&self) -> f32 {
+        self.walker.lift()
+    }
+
+    #[func]
+    fn set_flying(&mut self, on: bool) {
+        self.walker.flight.on = on;
+    }
+
+    /// Тянет лапы вниз, за добычей.
+    #[func]
+    fn set_reach(&mut self, on: bool) {
+        self.walker.flight.reach = on;
+    }
+
+    /// Середина между лапами в осях зверя. Без ног NAN.
+    #[func]
+    fn talons(&self) -> Vector3 {
+        self.walker.talons().map_or(Vector3::new(f32::NAN, f32::NAN, f32::NAN), |p| Vector3::new(p.x, p.y, p.z))
+    }
+
+    /// Сколько махов вниз сделано: по ним звук.
+    #[func]
+    fn flaps(&self) -> i64 {
+        self.walker.flight.beats as i64
+    }
+
+    #[func]
+    fn clear(&self) -> f32 {
+        self.walker.clear()
+    }
+
     /// Полуширина тела, высота бедра и высота спины.
     #[func]
     fn frame(&self) -> Vector3 {
@@ -1373,7 +1468,7 @@ impl Sculptor {
         r.limbs.iter().enumerate().filter(|(_, l)| l.stand).flat_map(|(i, l)| {
             let (p, lift, yaw) = self.walker.step_mark(i);
             let mark = match l.end {
-                End::Paw | End::Hand => 0.0,
+                End::Paw | End::Hand | End::Wing | End::Plume | End::Dragon => 0.0,
                 End::Hoof => 1.0,
                 End::Bird | End::Claw => 2.0,
                 End::Pad | End::Point => 3.0,
@@ -1393,7 +1488,30 @@ impl Sculptor {
         self.walker.strike(n as u8, Vec2::new(aim.x, aim.y))
     }
 
-    /// Чем бьёт сейчас: 0 рука, 1 обе руки сверху, 2 голова. Минус один: ничем.
+    /// Кусает или клюёт: `n` и `aim` как у `hit_out`. Отдаёт, через сколько секунд можно снова.
+    #[func]
+    fn bite_out(&mut self, n: i64, aim: Vector2) -> f32 {
+        self.walker.bite(n as u8, Vec2::new(aim.x, aim.y))
+    }
+
+    /// Есть ли руки: тогда удар всегда рукой.
+    #[func]
+    fn has_arms(&self) -> bool {
+        self.walker.rest.limbs.iter().any(|l| l.arm())
+    }
+
+    /// Чем кусает: 3 клюв, 4 пасть, 5 хобот, 6 рта впереди нет.
+    #[func]
+    fn mouth(&self) -> i64 {
+        use creature::rig::Chew;
+        self.walker.rest.maw.map_or(6, |m| match m.chew {
+            Chew::Beak => 3,
+            Chew::Jaws => 4,
+            Chew::Trunk => 5,
+        })
+    }
+
+    /// Чем бьёт сейчас: 0 рука, 1 обе руки сверху, 2 лоб, 3 клюв, 4 пасть, 5 хобот, 6 только фыркнул. Минус один: ничем.
     #[func]
     fn blow(&self) -> i64 {
         use motion::strike::Way;
@@ -1402,6 +1520,10 @@ impl Sculptor {
             Way::Swipe | Way::Back => 0,
             Way::Slam => 1,
             Way::Butt | Way::Toss => 2,
+            Way::Peck => 3,
+            Way::Snap => 4,
+            Way::Whip => 5,
+            Way::Huff => 6,
         }
     }
 
@@ -1409,6 +1531,12 @@ impl Sculptor {
     #[func]
     fn reach_out(&self, y: f32) -> f32 {
         motion::strike::reach(&self.walker.rest, y)
+    }
+
+    /// То же для укуса.
+    #[func]
+    fn bite_reach(&self, y: f32) -> f32 {
+        motion::strike::bite_reach(&self.walker.rest, y)
     }
 
     /// Сила удара от 0 до 1.
@@ -1476,7 +1604,9 @@ impl Sculptor {
             let (x, y, z) = (x * e.r, y * e.r, z * e.r);
             v.extend([x.x, y.x, z.x, c.x, x.y, y.y, z.y, c.y, x.z, y.z, z.z, c.z]);
             v.extend(tint.map(|t| t as f32 / 255.0));
-            v.push(e.pupil as i32 as f32);
+            // с какой стороны у глаза переносица: по ней косо садится сердитое веко
+            let inner = if e.c.x.abs() < 1e-3 { 0.0 } else if e.c.x > 0.0 { 1.0 } else { 2.0 };
+            v.push(e.pupil as i32 as f32 + 4.0 * inner);
         }
         PackedFloat32Array::from(v.as_slice())
     }

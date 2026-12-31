@@ -7,6 +7,7 @@ fn main() {
     const DT: f32 = 1.0 / 60.0;
     for a in std::env::args().skip(1) {
         let mut g = match a.strip_prefix('p') {
+            Some("9") => wild::flyer().clone(),
             Some(i) => wild::more()[i.parse::<usize>().unwrap() - 4].clone(),
             None => Genome::wild(a.parse().unwrap()),
         };

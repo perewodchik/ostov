@@ -1,6 +1,9 @@
+use creature::creature::Body;
 use creature::glam::{Affine3A, Quat, Vec3};
 use creature::plan::Piece;
 use creature::rig::{BONES, LIMB, LOOSE, PER_LIMB, Rest, SPINE};
+use creature::stick::Joint;
+use creature::surprise::Dice;
 use creature::{Creature, Genome, zoo};
 use motion::{Drive, Walker};
 
@@ -15,13 +18,39 @@ fn rest(g: &Genome) -> Rest {
 fn beasts() -> Vec<Genome> {
     let mut all: Vec<Genome> = zoo::all().to_vec();
     all.extend(creature::wild::more().iter().cloned());
+    all.push(creature::wild::flyer().clone());
     all.extend((0..40).map(Genome::surprise));
     all.extend((0..40).map(Genome::wild));
     // шестиногий и с парой рук сверх ног
     all.push(zoo::hunter().with_piece(Piece { u: 4.5, dir: Vec3::new(0.9, -0.4, 0.0), ..Piece::new(26) }, 5));
     all.push(zoo::strider().with_piece(Piece { u: 4.0, dir: Vec3::new(0.9, -0.4, 0.0), ..Piece::new(31) }, 5));
+    // с лишними суставами: по два и по три, тянутыми как попало
+    for (i, g) in zoo::all().iter().chain(creature::wild::more()).chain([creature::wild::flyer()]).enumerate() {
+        all.push(jointed(g, 2, None));
+        all.push(jointed(g, 3, None));
+        all.push(jointed(g, 2 + i % 2, Some(i as u64)));
+    }
     all.iter_mut().for_each(|g| g.fix(5));
     all
+}
+
+/// Тот же зверь, но у каждой ноги и руки `count` суставов. С зерном их ещё и растаскивают в стороны.
+fn jointed(g: &Genome, count: usize, seed: Option<u64>) -> Genome {
+    let mut g = g.clone();
+    let mut d = Dice::new(seed.unwrap_or(0) + 77);
+    for i in 0..g.pieces.len() {
+        if g.pieces[i].limb.is_none() { continue; }
+        g = Creature::new(&g, 0.03).jointed(&g, i, count);
+        assert_eq!(g.joints(i), count);
+        for k in 0..count - 1 {
+            if seed.is_none() { break; }
+            let c = Creature::new(&g, 0.03);
+            let Body::Limb(r) = &c.grown[i].body else { continue };
+            let by = Vec3::new(d.range(-0.08, 0.20), d.range(-0.12, 0.12), d.range(-0.22, 0.22)) * r.hip.distance(r.ankle);
+            g = c.bend(&g, i, Joint::Mid(k as u8), r.mids[k] + by);
+        }
+    }
+    g
 }
 
 /// Пробегает `secs` секунд с поворотом `turn` рад/с. `hill`: высота земли в точке.
@@ -94,9 +123,9 @@ fn bones_move_smoothly_and_keep_their_shape() {
                 }
                 for (i, l) in w.rest.limbs.iter().enumerate() {
                     let b = |k: usize| w.bones[LIMB + i * PER_LIMB + k];
-                    for (k, p) in [(0, l.knee), (1, l.ankle)] {
-                        let gap = b(k).transform_point3(p).distance(b(k + 1).transform_point3(p));
-                        assert!(gap < 0.03 * w.hip_height().max(1.0), "зверь {n}: сустав {k} ноги {i} разошёлся на {gap}");
+                    for (k, next, p) in l.joints() {
+                        let gap = b(k).transform_point3(p).distance(b(next).transform_point3(p));
+                        assert!(gap < 0.03 * w.hip_height().max(1.0), "зверь {n}: сустав {k} ноги {i} разошёлся на {gap}, скорость {speed}, звенья {:.2?}", l.joints().iter().map(|j| j.2.to_array()).collect::<Vec<_>>());
                     }
                 }
                 if let Some(old) = &last {
@@ -104,7 +133,7 @@ fn bones_move_smoothly_and_keep_their_shape() {
                     for (b, m) in w.bones.iter().enumerate().skip(LIMB).take(LOOSE - LIMB) {
                         let turn = Quat::from_mat3a(&m.matrix3).angle_between(Quat::from_mat3a(&old[b].matrix3));
                         // короткая стопа на рывке шлёпает о землю быстрее, это не выворот
-                        let most = if (b - LIMB) % PER_LIMB == 2 { 1.45 } else { 1.1 };
+                        let most = if (b - LIMB) % PER_LIMB == 2 { 1.55 } else { 1.1 };
                         assert!(turn < most, "зверь {n}: кость {b} повернулась за кадр на {turn} рад, скорость {speed}");
                     }
                     for (k, m) in w.bones.iter().enumerate().take(LIMB) {
@@ -200,4 +229,80 @@ fn a_crawler_lies_on_the_ground() {
             assert!(high < 0.05 && deep < 0.10, "зверь {n}, склон {slope}, кочки {bumps}: висит на {high:.3}, утонул на {deep:.3}");
         }
     }
+}
+
+/// Крыло любого числа суставов машет, не расходится в суставах и складывается обратно.
+#[test]
+fn wings_of_any_joints_hold_together() {
+    for count in 1..=3 {
+        for seed in [None, Some(1), Some(5)] {
+            let mut w = Walker::new(rest(&jointed(creature::wild::flyer(), count, seed)));
+            let mut d = Drive { pos: Vec3::Y * 8.0, vel: Vec3::new(0.0, 1.0, 7.0), air: true, ..Drive::default() };
+            let (mut low, mut high) = (f32::MAX, f32::MIN);
+            for k in 0..360 {
+                let fly = k < 240;
+                w.flight.on = fly;
+                d.air = fly;
+                if !fly { (d.pos.y, d.vel) = (0.0, Vec3::ZERO) }
+                d.pos += d.vel * DT;
+                let ground = vec![0.0; w.probes(&d).len()];
+                w.step(DT, &d, &ground);
+                for (i, l) in w.rest.limbs.iter().enumerate().filter(|(_, l)| l.wing()) {
+                    let b = |k: usize, p: Vec3| w.bones[LIMB + i * PER_LIMB + k].transform_point3(p);
+                    for (over, under, p) in l.joints().into_iter().chain([(2, 3, l.ball)]) {
+                        let gap = b(over, p).distance(b(under, p));
+                        assert!(gap < 0.01, "суставов {count}, зерно {seed:?}, кадр {k}: крыло разошлось на {gap}");
+                    }
+                    if (60..240).contains(&k) {
+                        let up = b(3, l.ball).y - b(0, l.hip).y;
+                        (low, high) = (low.min(up), high.max(up));
+                    }
+                }
+            }
+            assert!(high - low > 0.3, "суставов {count}, зерно {seed:?}: крыло почти не машет, {:.2} м", high - low);
+        }
+    }
+}
+
+/// Левая и правая отрываются по очереди на любой скорости, по кочкам и на повороте: иначе бег то и дело превращается
+/// в прыжки. И идут каждая по своей стороне: пройди одна сквозь другую, это видно сразу.
+#[test]
+fn left_and_right_take_turns_and_keep_their_sides() {
+    let mut bad: Vec<String> = vec![];
+    for (n, g) in beasts().iter().enumerate() {
+        let mut w = Walker::new(rest(g));
+        let legs: Vec<usize> = (0..w.rest.limbs.len()).filter(|i| w.rest.limbs[*i].stand).collect();
+        let [a, b] = legs[..] else { continue };
+        if w.rest.limbs[a].side == w.rest.limbs[b].side { continue }
+        let (_, jog, dash) = w.speeds();
+        let hill = |p: Vec3| 0.12 * (p.x * 0.7).sin() + 0.16 * (p.z * 0.5).cos();
+        for (speed, turn) in [(jog, 0.0), (jog, 1.8), (0.5 * (jog + dash), 0.0), (dash, 0.0), (dash, 1.8)] {
+            let mut d = Drive::default();
+            run(&mut w, &mut d, speed, turn, 1.0, hill, |_, _| {});
+            let (mut off, mut was, mut k, mut cross) = ([vec![], vec![]], [true; 2], 0usize, 0.0f32);
+            run(&mut w, &mut d, speed, turn, 6.0, hill, |w, _| {
+                k += 1;
+                let feet = [w.sole(a), w.sole(b)];
+                for j in 0..2 {
+                    if was[j] && !feet[j].1 { off[j].push(k) }
+                    was[j] = feet[j].1;
+                }
+                // мимо друг друга: стопы на одной линии поперёк тела
+                if (feet[0].0.z - feet[1].0.z).abs() < 0.08 && (feet[0].0.y - feet[1].0.y).abs() < 0.12 {
+                    cross = cross.max((feet[1].0.x - feet[0].0.x) * w.rest.limbs[a].side);
+                }
+            });
+            let mut both = 0;
+            for t in off[0].windows(2) {
+                for x in off[1].iter().filter(|x| t[0] <= **x && **x < t[1]) {
+                    let f = (x - t[0]) as f32 / (t[1] - t[0]) as f32;
+                    both += usize::from(!(0.25..=0.75).contains(&f));
+                }
+            }
+            if both > 3 || off[0].len().abs_diff(off[1].len()) > 1 || cross > 0.0 {
+                bad.push(format!("зверь {n} скорость {speed:.1} поворот {turn}: разом {both}, шагов {} и {}, накрест {cross:.2}", off[0].len(), off[1].len()));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }

@@ -10,7 +10,7 @@ var off := false
 ## Деталь сейчас в руке: на её месте остаётся точка.
 var gone := false
 var on := false
-## Подпись под образцом краски.
+## Подпись под образцом краски: ниже его края, иначе пушистый образец её закрывает.
 var label := ""
 var over := false
 
@@ -44,6 +44,6 @@ func _draw() -> void:
 	if label:
 		var f := Look.font(on)
 		var w := f.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, Look.SMALL).x
-		draw_string(f, Vector2(c.x - w * 0.5, size.y - 4), label, HORIZONTAL_ALIGNMENT_LEFT, -1, Look.SMALL, Look.PAPER if on or over else Look.SOFT)
+		draw_string(f, Vector2(c.x - w * 0.5, size.y + 14), label, HORIZONTAL_ALIGNMENT_LEFT, -1, Look.SMALL, Look.PAPER if on or over else Look.SOFT)
 		if on:
-			Look.bar(self, Rect2(c.x - w * 0.47, size.y + 8, w * 0.94, 4), Look.OCHRE)
+			Look.bar(self, Rect2(c.x - w * 0.47, size.y + 21, w * 0.94, 4), Look.OCHRE)

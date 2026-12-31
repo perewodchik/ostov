@@ -35,6 +35,8 @@ func _ready() -> void:
 		"hills": await _hills()
 		"top": await _top()
 		"water": await _water()
+		"over": await _over()
+		"beat": await _beat()
 		"film": await _film()
 		"look":
 			for who: String in args.get("who", "p1").split("+"):
@@ -167,6 +169,92 @@ func _odd() -> void:
 		var s := b.stance()
 		var h := b.heft(0.0, 0.0)
 		expect(absf(angle_difference(w.yaw, PI)) < 0.3 and back > 0.4 and is_finite(w.position.y), "s%d %.0f кг: рывок %.1f м/с, разворот, назад %.1f м; лежит %.2f, разгон %.2f, поворот %.2f" % [i, b.measures().z, seen.fast, back, s.w, h.x, h.y])
+
+
+## Высокий зверь проходит над камнем, который ниже его брюха, а туловище камня не касается.
+func _over() -> void:
+	for who: String in args.get("who", "s3").split("+"):
+		await _wear(who)
+		await _go(0.0, 0.2, -1.0)
+		var clear := b.clear()
+		var runs := 0
+		var stuck := 0
+		var most := 0
+		for r in main.shore.boulders:
+			if r.high > clear or r.high < 0.35:
+				continue
+			most += 1
+			for k in 3:
+				var a := TAU * k / 3.0 + 0.4
+				var at: Vector3 = r.body.position
+				var far: float = w.hull.reach + 1.6
+				var from := at + Vector3(sin(a), 0, cos(a)) * far
+				var to := at - Vector3(sin(a), 0, cos(a)) * far
+				from.y = Land.height(from.x, from.z)
+				if minf(from.y, Land.height(to.x, to.z)) < Land.water() - 0.3 or Vector2(from.x + 1.0, from.z + 4.0).length() > 48.0 or Vector2(to.x + 1.0, to.z + 4.0).length() > 48.0:
+					continue
+				w.start(from, a + PI)
+				w.hull.at = from
+				await _go(a + PI, 0.3, -1.0)
+				# соседний камень или ствол повыше на пути: он и должен не пускать
+				var way := PhysicsShapeQueryParameters3D.new()
+				var ball := SphereShape3D.new()
+				ball.radius = w.hull.reach * 0.6 + 0.3
+				way.shape = ball
+				way.collision_mask = Hull.SOLID
+				way.exclude = w.hull._ask.exclude
+				var free := true
+				for i in 9:
+					way.transform.origin = from.lerp(to, i / 8.0) + Vector3.UP * 0.8
+					free = free and w.get_world_3d().direct_space_state.intersect_shape(way, 1).is_empty()
+				if not free:
+					continue
+				runs += 1
+				var sec := 2.0 * far / maxf(b.paces().y * 0.45, 0.4)
+				var t := 0.0
+				var done := false
+				while t < sec and not done:
+					await _go(a + PI, 0.1, 0.0)
+					t += 0.1
+					done = (w.position - at).dot(from - at) < -0.4 * (from - at).length()
+				if not done:
+					stuck += 1
+					if stuck < 5: print(">> не прошёл над камнем высотой ", snappedf(r.high, 0.01), " ", at.snapped(Vector3.ONE * 0.1), " сторона ", k, " место ", w.position)
+		print(">> ", who, " бедро ", snappedf(b.frame().y, 0.01), " просвет ", snappedf(clear, 0.01), " камней ниже брюха ", most)
+		if runs:
+			expect(stuck == 0, "%s: прошёл над камнями %d раз из %d" % [who, runs - stuck, runs])
+
+
+## Бьёт, получает и падает где попало: под землёй не оказывается ни середина, ни позвонок, ни морда.
+func _beat() -> void:
+	seed(7)
+	for who: String in args.get("who", "p0+p1+p2+s3+s5").split("+"):
+		await _wear(who)
+		var deepest := 0.0
+		var body_deep := 0.0
+		for k in int(args.get("many", "40")):
+			var at := Vector3(randf_range(-6, 34), 0, randf_range(-26, 20))
+			at.y = Land.height(at.x, at.z)
+			if at.y < Land.water() - 0.2: continue
+			w.start(at, randf() * TAU)
+			w.hull.at = at
+			await _go(w.yaw, 0.15, -1.0)
+			if deep() > 0.0: continue
+			for hit in 3:
+				b.hit_out(hit + k, Vector2(randf_range(-1, 1), randf_range(0.0, 2.0)))
+				var a := randf() * TAU
+				w.shove(Vector3(sin(a) * 9.0, randf_range(-6.0, 6.0), cos(a) * 9.0))
+				b.jolt(Vector3(sin(a), 0, cos(a)), 1.0)
+				w.puppet = Vector4(0, 1, float(k % 2), float(hit == 1))
+				for i in 22:
+					await get_tree().process_frame
+					deepest = maxf(deepest, Land.height(w.position.x, w.position.z) - w.position.y)
+					var n := b.nodes()
+					var g := b.sections()
+					for j in n.size():
+						var p: Vector3 = main.mine.global_transform * n[j]
+						body_deep = maxf(body_deep, Land.height(p.x, p.z) - p.y + g[j].y * 0.8)
+		expect(deepest < 0.07 and body_deep < 0.12, "%s: под землю не ушёл: стопы на %.0f мм, тело на %.0f мм" % [who, deepest * 1000.0, body_deep * 1000.0])
 
 
 ## Двое: каждый двигает только себя, а другого видит с опозданием, как по сети. Кто кого сдвинет.

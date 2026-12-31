@@ -6,16 +6,36 @@ use creature::rig::Rest;
 /// Больше точек в цепочке не бывает: капсул на одну меньше, и каждая стоит проверки столкновения.
 pub const MOST: usize = 6;
 
+/// Ноги расставлены так широко, что камень пройдёт между ними.
+fn splayed(r: &Rest, hip: f32) -> bool {
+    let near = r.limbs.iter().filter(|l| l.stand && l.host.is_none()).map(|l| l.ball.x.abs().min(l.knee.x.abs()) - 0.5 * l.thick).fold(f32::MAX, f32::min);
+    near < f32::MAX && near > (0.28 * hip).max(0.30)
+}
+
+/// Просвет: камень не выше этого зверь пропускает под собой. Широко расставленные ноги обходят его по бокам,
+/// а у узкого зверя лапам приходится на него ступать, поэтому выше половины бедра уже не выйдет.
+pub fn clear(r: &Rest, hip: f32, sag: f32) -> f32 {
+    if !r.limbs.iter().any(|l| l.stand) || r.girth.len() != r.nodes.len() || r.nodes.is_empty() {
+        return 0.0;
+    }
+    let core = (r.chest as usize)..=(r.hip.ceil() as usize).min(r.nodes.len() - 1);
+    let low = r.nodes[core.clone()].iter().zip(&r.girth[core]).map(|(n, g)| n.y - 1.08 * g.y).fold(f32::MAX, f32::min) - sag;
+    let most = if splayed(r, hip) { f32::MAX } else { 0.55 * hip };
+    (0.92 * low).min(most).max(0.0)
+}
+
 /// Цепочка в покое: место и радиус. Низ приподнят: о то, через что можно перешагнуть, тело не спотыкается.
 pub fn chain(r: &Rest, hip: f32) -> Vec<(Vec3, f32)> {
     if r.nodes.is_empty() || r.girth.len() != r.nodes.len() {
         return vec![];
     }
+    let over = clear(r, hip, 0.0);
     let rump = (r.hip.round() as usize).min(r.nodes.len() - 1);
     // мышцы и шерсть толще хребтового мяса
     let lift = |p: Vec3, wide: f32, high: f32| -> (Vec3, f32) {
         let top = p.y + high * 1.1;
-        let low = (0.45 * hip).min(0.5 * top);
+        // опущенную голову над таким камнем приподнимет сама земля, см. body
+        let low = (0.45 * hip).min(0.5 * top).max(over.min(top - 0.12));
         let rad = (wide * 1.2 + 0.02).clamp(0.09, 0.80).min(((top - low) * 0.5).max(0.05));
         (p.with_y(p.y.max(low + rad)), rad)
     };
@@ -42,6 +62,11 @@ pub fn chain(r: &Rest, hip: f32) -> Vec<(Vec3, f32)> {
 
 /// Ноги от коленей и выше: столбик на каждый ряд ног, чтобы высокий зверь не проходил сквозь камень и соседа под своим брюхом.
 fn columns(r: &Rest, hip: f32) -> Vec<(Vec3, Vec3, f32)> {
+    // между расставленными ногами пусто
+    if splayed(r, hip) {
+        return vec![];
+    }
+    let over = clear(r, hip, 0.0).max(0.45 * hip);
     let mut rows: Vec<(f32, f32, f32, f32)> = vec![]; // место вдоль тела, верх, полуширина, сколько ног
     for l in r.limbs.iter().filter(|l| l.stand && l.host.is_none()) {
         let (z, wide) = ((l.hip.z + l.ball.z) * 0.5, (l.knee.x.abs().max(l.ball.x.abs()) + l.thick).min(0.5));
@@ -55,7 +80,7 @@ fn columns(r: &Rest, hip: f32) -> Vec<(Vec3, Vec3, f32)> {
     // средние ряды прикрыты крайними
     let ends = [rows.last().copied(), rows.first().copied().filter(|_| rows.len() > 1)];
     ends.into_iter().flatten().filter_map(|(z, top, wide, _)| {
-        let low = 0.45 * hip + wide;
+        let low = over + wide;
         (top > low).then_some((Vec3::new(0.0, low, z), Vec3::new(0.0, top, z), wide))
     }).collect()
 }
@@ -63,7 +88,7 @@ fn columns(r: &Rest, hip: f32) -> Vec<(Vec3, Vec3, f32)> {
 /// Руки от плеча почти до кисти. Прижатая к середине пара это одна капсула, растопыренная рука своя.
 fn arms(r: &Rest) -> Vec<(Vec3, Vec3, f32)> {
     let mut out: Vec<(Vec3, Vec3, f32)> = vec![];
-    for l in r.limbs.iter().filter(|l| !l.stand && l.host.is_none()) {
+    for l in r.limbs.iter().filter(|l| l.arm() && l.host.is_none()) {
         let hand = l.hip.lerp(l.ankle, 0.9);
         let wide = hand.x.abs().max(l.hip.x.abs());
         let all = if wide < 0.30 {
@@ -79,6 +104,11 @@ fn arms(r: &Rest) -> Vec<(Vec3, Vec3, f32)> {
 }
 
 impl Walker {
+    /// Какой высоты камень проходит под брюхом сейчас, м.
+    pub fn clear(&self) -> f32 {
+        if self.stance.fall > 0.35 { 0.0 } else { clear(&self.rest, self.hip_height(), self.stance.drop) }
+    }
+
     /// Капсулы в осях зверя с нынешним наклоном тела: начало, конец, радиус. Поворот головы не в счёт: взглядом дерево не толкают.
     pub fn hull(&self) -> Vec<(Vec3, Vec3, f32)> {
         let r = &self.rest;

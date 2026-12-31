@@ -8,15 +8,22 @@ use creature::surprise::Dice;
 use creature::{Creature, Genome, Mesh, zoo};
 use rayon::prelude::*;
 
+fn jointed(mut g: Genome, count: usize) -> Genome {
+    for i in 0..g.pieces.len() {
+        g = Creature::new(&g, 0.03).jointed(&g, i, count);
+    }
+    g
+}
+
 /// Внутри колена и щиколотки сплошное мясо: щель сложенной ноги начинается дальше от сустава.
 #[test]
 fn joints_are_not_cut() {
-    let all = zoo::all().iter().cloned().chain((0..60).map(Genome::surprise)).chain((0..40).map(Genome::wild));
+    let all = zoo::all().iter().cloned().chain((0..60).map(Genome::surprise)).chain((0..40).map(Genome::wild)).chain((0..30).map(|i| jointed(Genome::wild(i), 2 + i as usize % 2)));
     for g in all {
         let c = Creature::new(&g, 0.012);
         for s in &c.solids {
             let Body::Limb(r) = &c.grown[s.piece].body else { continue };
-            for p in [r.knee, r.ankle] {
+            for p in [r.knee, r.ankle].iter().chain(r.middle()).copied() {
                 let p = flip(p, s.flip);
                 let d = c.field(p, &c.near(p, 0.02, 0.012));
                 assert!(d < -0.35 * r.limb.thin, "сустав разрезан: поле {d:.4} при толщине {:.3}, {:?}", r.limb.thin, r.limb);
@@ -28,7 +35,7 @@ fn joints_are_not_cut() {
 /// Пока часть меняют, тело прячет всё, что держится за её кости. Там, где спрятано, должна лежать кожа самой части.
 #[test]
 fn a_shell_covers_what_the_body_hides() {
-    for g in zoo::all().iter().cloned().chain([7, 11, 33].map(Genome::surprise)) {
+    for g in zoo::all().iter().cloned().chain([7, 11, 33].map(Genome::surprise)).chain([jointed(zoo::strider(), 2), jointed(zoo::fluff(), 3)]) {
         let cell = cell_for(g.length(), false);
         let c = Creature::new(&g, cell);
         let m = Mesh::build(&c, cell, false);
@@ -78,7 +85,7 @@ fn skin_passes_from_bone_to_bone_smoothly() {
         g.pieces.iter_mut().filter_map(|p| p.limb.as_mut()).for_each(|l| (l.thick, l.thin, l.foot) = (l.thick * k, l.thin * k * 1.8, l.foot * k));
         g
     };
-    let all: Vec<Genome> = zoo::all().iter().cloned().chain([1.3, 1.8, 2.4].map(thick)).chain((0..24).map(Genome::wild)).collect();
+    let all: Vec<Genome> = zoo::all().iter().cloned().chain([1.3, 1.8, 2.4].map(thick)).chain((0..24).map(Genome::wild)).chain((0..12).map(|i| jointed(Genome::wild(i), 2 + i as usize % 2))).collect();
     let worst: Vec<(usize, usize, usize)> = all.par_iter().enumerate().map(|(n, g)| {
         let cell = cell_for(g.length(), true);
         let c = Creature::new(g, cell);

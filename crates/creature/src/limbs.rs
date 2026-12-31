@@ -1,12 +1,24 @@
 //! Ноги и руки: суставы, мышцы, пальцы, когти и копыта. Всё строится для правой стороны.
 use crate::form::{smooth, Hard, Part, knee, smin};
-use crate::plan::{End, Limb};
+use crate::plan::{EXTRA, End, Limb};
 use glam::{Mat3, Quat, Vec3};
+
+/// Звеньев в цепочке от бедра до пальцев: верх, лишние, голень, плюсна, пальцы. И точек между ними.
+pub const LINKS: usize = 4 + EXTRA;
+type Chain = [Vec3; LINKS + 1];
 
 pub struct Rig {
     pub limb: Limb,
     pub hip: Vec3,
     pub knee: Vec3,
+    /// Лишние суставы от колена к щиколотке. Верны только первые `limb.extra`.
+    pub mids: [Vec3; EXTRA],
+    /// Толщина у каждого из них.
+    rads: [f32; EXTRA],
+    /// Куда выгнуто колено, поперёк линии от бедра к щиколотке.
+    pub crook: Vec3,
+    /// Доля пути от бедра к пальцам у каждой точки цепочки.
+    mark: [f32; LINKS + 1],
     pub ankle: Vec3,
     pub ball: Vec3,
     pub toe: Vec3,
@@ -32,6 +44,15 @@ fn axes(along: Vec3, side: Vec3) -> Mat3 {
     Mat3::from_cols(x, y, x.cross(y))
 }
 
+/// Оси, в которых записаны лишние суставы: вдоль линии от колена к щиколотке, в сторону сгиба, вбок. Все длиной с эту линию.
+fn beside(hip: Vec3, kn: Vec3, ankle: Vec3, crook: Vec3) -> Mat3 {
+    let n = (ankle - hip).normalize_or(Vec3::NEG_Y);
+    let d = (ankle - kn).normalize_or(n);
+    // сгиб поворачивается вместе с голенью, поэтому и у сложенной вдвое ноги не перескакивает на другую сторону
+    let out = (crook * d.dot(n) - n * d.dot(crook)).normalize_or(crook);
+    Mat3::from_cols(d, out, d.cross(out)) * ankle.distance(kn).max(1e-3)
+}
+
 /// Куда ставится стопа и какой высоты бывает её подушечка.
 fn sole(l: &Limb) -> f32 {
     let r = l.foot;
@@ -45,6 +66,28 @@ fn sole(l: &Limb) -> f32 {
     .max(0.010)
 }
 
+impl Limb {
+    /// Куда смотрит колено при стороне сгиба `bend`.
+    fn hint(&self, bend: f32) -> Vec3 {
+        let out = bend.sin();
+        Vec3::Z * bend.cos() + Vec3::X * out + Vec3::Y * if self.stand { out.abs() * 0.8 } else { -0.3 }
+    }
+
+    /// Подбирает сгиб так, чтобы колено встало как можно ближе к `to`. Из почти равных сторон берётся та, что была.
+    pub(crate) fn knee_to(&mut self, hip: Vec3, ankle: Vec3, to: Vec3) {
+        let (a, b) = (hip.distance(to), to.distance(ankle));
+        let (least, most) = if self.extra > 0 { (0.15, 0.998) } else { (0.25, 0.99) };
+        self.upper = (a / (a + b)).clamp(least, 1.0 - 0.25);
+        self.straight = (hip.distance(ankle) / (a + b)).clamp(0.40, most);
+        let long = hip.distance(ankle) / self.straight;
+        let was = self.bend;
+        let miss = |turn: f32| knee(hip, ankle, long * self.upper, long * (1.0 - self.upper), self.hint(was + turn)).distance(to) + 0.01 * long * turn.abs();
+        let far = (-60..=60).map(|k| k as f32 / 60.0 * std::f32::consts::PI).min_by(|a, b| miss(*a).total_cmp(&miss(*b))).unwrap();
+        let near = (-20..=20).map(|k| far + k as f32 / 20.0 * 0.055).min_by(|a, b| miss(*a).total_cmp(&miss(*b))).unwrap();
+        self.bend = (was + near + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+    }
+}
+
 impl Rig {
     /// `clear`: дальше этого от середины стопа не должна уходить под тело.
     pub fn new(limb: Limb, hip: Vec3, clear: f32) -> Rig {
@@ -55,7 +98,6 @@ impl Rig {
         let front = limb.bend.cos();
         let hind = front > 0.3;
         let out = limb.bend.sin();
-        let bend = fwd * front + x * out;
         let (ankle, ball);
         if limb.stand {
             let br = sole(&limb);
@@ -72,35 +114,52 @@ impl Rig {
             to.y = to.y.max(r * 1.3 - hip.y);
             ankle = hip + to;
             let d = to.normalize_or(fwd);
-            ball = ankle + (d * 0.45 + fwd * 0.55 - Vec3::Y * 0.10 - x * 0.12).normalize() * r;
+            // длинный палец крыла продолжает руку наружу и чуть назад
+            let way = if limb.wing() { d.with_y(0.0).normalize_or(x) * 0.95 + Vec3::Y * (0.6 * d.y + 0.06) - fwd * 0.22 } else { d * 0.45 + fwd * 0.55 - Vec3::Y * 0.10 - x * 0.12 };
+            ball = ankle + way.normalize_or(x) * r;
         }
-        let total = hip.distance(ankle) / limb.straight.clamp(0.35, 0.995);
+        let total = hip.distance(ankle) / limb.straight.clamp(0.35, 0.998);
         let (l1, l2) = (total * limb.upper, total * (1.0 - limb.upper));
-        let kn = knee(hip, ankle, l1, l2, bend + Vec3::Y * if limb.stand { out.abs() * 0.8 } else { -0.3 });
+        let hint = limb.hint(limb.bend);
+        let kn = knee(hip, ankle, l1, l2, hint);
+        let line = (ankle - hip).normalize_or(Vec3::NEG_Y);
+        let crook = (hint - line * hint.dot(line)).normalize_or(Vec3::Z);
         let (t, s) = (limb.thick, limb.thin);
         let mut parts = vec![];
         let mut hard = Hard::default();
         let up = (hip - kn).normalize_or(Vec3::Y);
-        let shin = (ankle - kn).normalize_or(Vec3::NEG_Y);
         let back = |along: Vec3, d: Vec3| (d - along * d.dot(along)).normalize_or(Vec3::Z);
         let kr = s * 1.35 + t * 0.14;
         let side = x;
+        // лишние суставы: `low` последний над щиколоткой, `next` ближайший под коленом. Без них оба на своих прежних местах
+        let extra = limb.extra as usize;
+        let (mut mids, mut rads) = ([ankle; EXTRA], [s; EXTRA]);
+        let along = beside(hip, kn, ankle, crook);
+        for k in 0..extra {
+            let m = limb.mids[k];
+            rads[k] = (kr + (s * 1.15 - kr) * (k + 1) as f32 / (extra + 1) as f32) * m.fat;
+            mids[k] = kn + along * m.at;
+            mids[k].y = mids[k].y.max(rads[k] * 1.1);
+        }
+        let (next, low, l2, lr) = if extra > 0 { (mids[0], mids[extra - 1], ankle.distance(mids[extra - 1]), rads[extra - 1]) } else { (ankle, kn, l2, kr) };
+        let shin = (ankle - low).normalize_or(Vec3::NEG_Y);
+        let under = if extra > 0 { (next - kn) * 0.18 } else { shin * l2 * 0.18 };
         if limb.end == End::Point && limb.stand {
             // членистая нога: два тонких веретена
             parts.push(Part::cone(hip, kn, t, kr * 0.9, 0.0));
             parts.push(Part::ball(kn, Mat3::IDENTITY, Vec3::splat(kr * 1.15), kr * 0.8));
-            parts.push(Part::cone(kn, ankle, kr * 1.05, s * 0.85, kr * 0.4));
+            parts.push(Part::cone(low, ankle, lr * 1.05, s * 0.85, lr * 0.4));
         } else if hind {
             // бедро, мышцы сзади, икра, ахилл, голень
             let rear = back(up, -fwd);
             parts.push(Part::cone(hip + up * t * 0.1, kn, t, kr, 0.0).flat(side, 0.72));
-            parts.push(Part::cone(hip + rear * t * 0.55 - Vec3::Y * t * 0.10, kn + shin * l2 * 0.18 + rear * kr * 0.7, t * 0.66, s * 0.9, t * 0.55).flat(side, 0.70));
+            parts.push(Part::cone(hip + rear * t * 0.55 - Vec3::Y * t * 0.10, kn + under + rear * kr * 0.7, t * 0.66, s * 0.9, t * 0.55).flat(side, 0.70));
             parts.push(Part::cone(hip - rear * t * 0.40 + up * t * 0.15, kn - rear * kr * 0.35, t * 0.62, kr * 0.85, t * 0.45).flat(side, 0.70));
             let calf = back(shin, -fwd);
-            parts.push(Part::cone(kn, ankle, kr * 0.92, s * 0.86, kr * 0.6));
-            parts.push(Part::ball(kn + shin * l2 * 0.30 + calf * kr * 0.60, axes(shin, x), Vec3::new(kr * 0.72, l2 * 0.30, kr * 0.86), kr * 0.7));
+            parts.push(Part::cone(low, ankle, lr * 0.92, s * 0.86, lr * 0.6));
+            parts.push(Part::ball(low + shin * l2 * 0.30 + calf * lr * 0.60, axes(shin, x), Vec3::new(lr * 0.72, l2 * 0.30, lr * 0.86), lr * 0.7));
             let heel = ankle + calf * s * 0.95 + Vec3::Y * s * 0.25;
-            parts.push(Part::cone(kn + shin * l2 * 0.48 + calf * kr * 0.75, heel, s * 0.50, s * 0.46, s * 0.55));
+            parts.push(Part::cone(low + shin * l2 * 0.48 + calf * lr * 0.75, heel, s * 0.50, s * 0.46, s * 0.55));
             parts.push(Part::ball(heel, Mat3::IDENTITY, Vec3::splat(s * 0.62), s * 0.5));
             parts.push(Part::ball(kn - back(up, -fwd) * kr * 0.45, Mat3::IDENTITY, Vec3::splat(kr * 0.62), kr * 0.5));
         } else {
@@ -111,10 +170,25 @@ impl Rig {
             parts.push(Part::cone(hip + rear * t * 0.75 + lift * t * 0.25, kn + rear * kr * 0.65, t * 0.62, s * 0.75, t * 0.5).flat(side, 0.68));
             parts.push(Part::cone(hip - rear * t * 0.45, kn - rear * kr * 0.35 + up * l1 * 0.15, t * 0.58, kr * 0.62, t * 0.45).flat(side, 0.8));
             parts.push(Part::ball(kn + rear * kr * 0.62, Mat3::IDENTITY, Vec3::splat(s * 0.70), s * 0.5));
-            parts.push(Part::cone(kn, ankle, kr * 0.95, s * 0.88, kr * 0.5));
+            parts.push(Part::cone(low, ankle, lr * 0.95, s * 0.88, lr * 0.5));
             let front = back(shin, fwd);
-            parts.push(Part::ball(kn + shin * l2 * 0.24 + front * kr * 0.35 + x * kr * 0.18, axes(shin, x), Vec3::new(kr * 0.82, l2 * 0.27, kr * 0.88), kr * 0.6));
-            parts.push(Part::ball(kn + shin * l2 * 0.30 - front * kr * 0.30, axes(shin, x), Vec3::new(kr * 0.66, l2 * 0.26, kr * 0.62), kr * 0.6));
+            parts.push(Part::ball(low + shin * l2 * 0.24 + front * lr * 0.35 + x * lr * 0.18, axes(shin, x), Vec3::new(lr * 0.82, l2 * 0.27, lr * 0.88), lr * 0.6));
+            parts.push(Part::ball(low + shin * l2 * 0.30 - front * lr * 0.30, axes(shin, x), Vec3::new(lr * 0.66, l2 * 0.26, lr * 0.62), lr * 0.6));
+        }
+        // звено между коленом и последним суставом: веретено с брюшком и косточка, выступающая наружу сгиба
+        let (mut a, mut ra) = (kn, kr);
+        for k in 0..extra {
+            let (b, rb) = (mids[k], rads[k]);
+            let after = if k + 1 < extra { mids[k + 1] } else { ankle };
+            let d = (b - a).normalize_or(line);
+            let long = a.distance(b);
+            let bulge = (a - b).normalize_or_zero() + (after - b).normalize_or_zero();
+            parts.push(Part::cone(a, b, ra * 0.95, rb * 0.95, ra * 0.5));
+            if !(limb.end == End::Point && limb.stand) {
+                parts.push(Part::ball(a + d * long * 0.40 + back(d, -crook) * ra * 0.35, axes(d, x), Vec3::new(ra * 0.86, long * 0.30, ra * 0.86), ra * 0.6));
+            }
+            parts.push(Part::ball(b - bulge * rb * 0.16, Mat3::IDENTITY, Vec3::splat(rb), rb * 0.6));
+            (a, ra) = (b, rb);
         }
         parts.push(Part::ball(ankle, axes(shin, x), Vec3::new(s * 1.02, s * 1.15, s * 1.08), s * 0.5));
 
@@ -142,9 +216,10 @@ impl Rig {
             End::Pad => e.pad(),
             End::Bird => e.bird(),
             End::Point => e.point(),
+            End::Wing | End::Plume | End::Dragon if !limb.stand => end = e.finger(),
             _ => e.paw(),
         }
-        let toe = ball + foot.z_axis * r * if matches!(limb.end, End::Hoof | End::Pad | End::Point) { 0.5 } else { 1.0 };
+        let toe = ball + if limb.wing() { Tip::sweep(dir) } else { foot.z_axis } * r * if matches!(limb.end, End::Hoof | End::Pad | End::Point) { 0.5 } else { 1.0 };
         let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
         for p in &parts {
             lo = lo.min(p.centre - p.reach);
@@ -152,7 +227,18 @@ impl Rig {
         }
         let centre = (lo + hi) * 0.5;
         let reach = parts.iter().map(|p| p.centre.distance(centre) + p.reach).fold(0.0, f32::max);
-        let mut rig = Rig { folded: false, bend: Crook::new([hip, kn, ankle, ball, toe], &limb), out: 0.0, ramp: t, limb, hip, knee: kn, ankle, ball, toe, parts, hard, root_k: t * 0.75, end, centre, reach };
+        let c = Rig::line_up(hip, kn, &mids[..extra], ankle, ball, toe);
+        let mut mark = [0.0, 0.42, 0.78, 0.92, 1.0, 1.0, 1.0];
+        if extra > 0 {
+            let whole: f32 = (0..extra + 2).map(|i| c[i].distance(c[i + 1])).sum();
+            let mut way = 0.0;
+            for i in 0..extra + 2 {
+                way += c[i].distance(c[i + 1]);
+                mark[i + 1] = 0.78 * way / whole.max(1e-3);
+            }
+            (mark[extra + 3], mark[extra + 4]) = (0.92, 1.0);
+        }
+        let mut rig = Rig { mids, rads, crook, mark, folded: false, bend: Crook::new(c, &limb), out: 0.0, ramp: t, limb, hip, knee: kn, ankle, ball, toe, parts, hard, root_k: t * 0.75, end, centre, reach };
         rig.folded = rig.folds();
         rig
     }
@@ -168,7 +254,7 @@ impl Rig {
     pub fn free(&self, p: Vec3) -> f32 {
         let c = self.chain();
         let at = self.bones_from(p);
-        let k = (0..4).min_by(|a, b| at[*a].0.total_cmp(&at[*b].0)).unwrap();
+        let k = (0..self.links()).min_by(|a, b| at[*a].0.total_cmp(&at[*b].0)).unwrap();
         let s: f32 = (0..k).map(|i| c[i].distance(c[i + 1])).sum::<f32>() + at[k].1 * c[k].distance(c[k + 1]);
         smooth(self.out + 0.9 * self.ramp, self.out + 2.0 * self.ramp, s)
     }
@@ -179,17 +265,20 @@ impl Rig {
     }
 
     /// Находит, где нога выходит из тела наружу: бедро уходит вглубь, а иногда и колено ещё внутри.
-    pub fn emerge(&mut self, host: impl Fn(Vec3) -> f32) {
+    pub fn emerge(&mut self, gap: f32, host: impl Fn(Vec3) -> f32) {
         let c = self.chain();
-        let long: f32 = c.windows(2).map(|w| w[0].distance(w[1])).sum();
-        let mut out = 0.0;
+        let long: f32 = c[..=self.links()].windows(2).map(|w| w[0].distance(w[1])).sum();
+        let mut out = 0.0f32;
         let mut s = 0.0;
-        'all: for i in 0..4 {
+        // вышла и вошла снова: до самого последнего выхода это одно целое с телом. Щель посередине отрезала бы всё, что ниже
+        for i in 0..self.links() {
             let l = c[i].distance(c[i + 1]);
             let n = (l / 0.02).ceil().max(1.0) as usize;
             for k in 0..n {
-                if host(c[i].lerp(c[i + 1], (k as f32 + 0.5) / n as f32)) > 0.0 {
-                    break 'all;
+                let p = c[i].lerp(c[i + 1], (k as f32 + 0.5) / n as f32);
+                // тонкая рука, идущая вдоль самой кожи, вся ушла бы в щель
+                if host(p) > (gap - 0.2 * self.wide_at(p)).max(0.0) {
+                    continue;
                 }
                 out = s + l * (k + 1) as f32 / n as f32;
             }
@@ -198,22 +287,53 @@ impl Rig {
         (self.out, self.ramp) = (out, self.limb.thick.min(0.30 * (long - out)).max(0.012));
     }
 
+    /// Сколько ноги спрятано в теле у бедра, м, но не больше, чем там прячется у обычной ноги.
+    pub fn shown(&self) -> f32 {
+        self.out.min(2.0 * self.limb.thick)
+    }
+
+    /// Точки вдоль оси до подушечки: место и сколько до него от бедра.
+    pub fn samples(&self, step: f32) -> Vec<(Vec3, f32)> {
+        let c = self.chain();
+        let (mut out, mut way) = (vec![], 0.0);
+        for w in c[..c.len() - 1].windows(2) {
+            let l = w[0].distance(w[1]);
+            let n = (l / step).ceil().max(1.0) as usize;
+            out.extend((0..n).map(|k| { let t = (k as f32 + 0.5) / n as f32; (w[0].lerp(w[1], t), way + l * t) }));
+            way += l;
+        }
+        out
+    }
+
+    /// Насколько точка далека от мяса ноги, грубо: по кости и её толщине.
+    pub fn near(&self, p: Vec3) -> f32 {
+        self.bones_from(p).iter().map(|b| b.0).fold(f32::MAX, f32::min) - self.wide_at(p)
+    }
+
     /// Полутолщина ноги в месте, ближайшем к точке.
     pub fn wide_at(&self, p: Vec3) -> f32 {
         let at = self.bones_from(p);
         let l = &self.limb;
-        let k = (0..4).min_by(|a, b| at[*a].0.total_cmp(&at[*b].0)).unwrap();
-        match k {
+        let k = (0..self.links()).min_by(|a, b| at[*a].0.total_cmp(&at[*b].0)).unwrap();
+        let extra = l.extra as usize;
+        if (1..=extra).contains(&k) {
+            let from = if k == 1 { 1.35 * l.thin + 0.14 * l.thick } else { self.rads[k - 2] };
+            return from + (self.rads[k - 1] - from) * at[k].1;
+        }
+        match k - if k > 0 { extra } else { 0 } {
             0 => l.thick + (1.35 * l.thin + 0.14 * l.thick - l.thick) * at[0].1,
             1 => l.thin * 1.2,
             _ => l.thin.max(l.foot * 0.6),
         }
     }
 
-    /// Расстояние до каждой кости и доля вдоль неё.
-    pub(crate) fn bones_from(&self, p: Vec3) -> [(f32, f32); 4] {
+    /// Расстояние до каждого звена и доля вдоль него. Звеньев, которых у этой ноги нет, как будто очень далеко.
+    pub(crate) fn bones_from(&self, p: Vec3) -> [(f32, f32); LINKS] {
         let c = self.chain();
         std::array::from_fn(|i| {
+            if i >= self.links() {
+                return (1e9, 0.0);
+            }
             let (a, d) = (c[i], c[i + 1] - c[i]);
             let t = ((p - a).dot(d) / d.length_squared().max(1e-8)).clamp(0.0, 1.0);
             ((p - a - d * t).length(), t)
@@ -221,7 +341,7 @@ impl Rig {
     }
 
     /// Как далеко друг от друга по самой ноге места двух костей рядом с точкой. Мерка: толщина ноги у этого сустава.
-    fn way(&self, at: &[(f32, f32); 4], i: usize, j: usize) -> f32 {
+    fn way(&self, at: &[(f32, f32); LINKS], i: usize, j: usize) -> f32 {
         let (i, j) = (i.min(j), i.max(j));
         let l = &self.bend.long;
         let way = l[i] * (1.0 - at[i].1) + l[j] * at[j].1 + (i + 1..j).map(|k| l[k]).sum::<f32>();
@@ -229,9 +349,9 @@ impl Rig {
     }
 
     /// 0 это один сустав, 1 это чужие места, которые только сложились вместе.
-    fn apart(&self, at: &[(f32, f32); 4], i: usize, j: usize) -> f32 {
+    fn apart(&self, at: &[(f32, f32); LINKS], i: usize, j: usize) -> f32 {
         // слоновья стопа толще собственной плюсны: щиколотка и пальцы у неё одно целое, щель порвала бы её спереди
-        if self.limb.end == End::Pad && i.min(j) > 0 {
+        if self.limb.end == End::Pad && i.min(j) > self.limb.extra as usize {
             return 0.0;
         }
         let shut = if i.abs_diff(j) == 1 { self.bend.shut[i.min(j)] } else { 1.0 };
@@ -240,17 +360,18 @@ impl Rig {
 
     /// Насколько кожа ещё общая у двух соседних костей. Там, где щели нет, она общая вся:
     /// иначе половина складки ушла бы за одной костью, половина за другой.
-    fn shared(&self, at: &[(f32, f32); 4], i: usize, j: usize) -> f32 {
+    fn shared(&self, at: &[(f32, f32); LINKS], i: usize, j: usize) -> f32 {
         let much = smooth(0.80, 0.95, self.bend.shut[i.min(j)]);
         if much == 0.0 { 1.0 } else { 1.0 - much * smooth(2.4, 4.2, self.way(at, i, j)) }
     }
 
     fn folds(&self) -> bool {
         let c = self.chain();
-        (0..4).any(|i| (0..=8).any(|k| {
+        let all = self.links();
+        (0..all).any(|i| (0..=8).any(|k| {
             let p = c[i].lerp(c[i + 1], k as f32 / 8.0);
             let at = self.bones_from(p);
-            (0..4).any(|j| j != i && self.apart(&at, i, j) > 0.0 && at[j].0 < 2.6 * self.limb.thick.max(self.limb.foot) + 0.05)
+            (0..all).any(|j| j != i && self.apart(&at, i, j) > 0.0 && at[j].0 < 2.6 * self.limb.thick.max(self.limb.foot) + 0.05)
         }))
     }
 
@@ -260,8 +381,8 @@ impl Rig {
             return d;
         }
         let at = self.bones_from(p);
-        let me = (0..4).min_by(|a, b| at[*a].0.total_cmp(&at[*b].0)).unwrap();
-        (0..4).filter(|j| *j != me && at[*j].0 - at[me].0 < gap && (me.abs_diff(*j) > 1 || self.bend.shut[me.min(*j)] > 0.0)).fold(d, |d, j| {
+        let me = (0..self.links()).min_by(|a, b| at[*a].0.total_cmp(&at[*b].0)).unwrap();
+        (0..self.links()).filter(|j| *j != me && at[*j].0 - at[me].0 < gap && (me.abs_diff(*j) > 1 || self.bend.shut[me.min(*j)] > 0.0)).fold(d, |d, j| {
             // у самого сустава щели нет вовсе. Ноль здесь не годится: поле стало бы нулём посреди мяса,
             // и поперёк каждого колена прошёл бы разрез
             let much = self.apart(&at, me, j);
@@ -273,19 +394,52 @@ impl Rig {
     pub fn lend(&self, p: Vec3, me: usize, j: usize) -> f32 {
         let at = self.bones_from(p);
         let l = &self.limb;
-        let r = if me.min(j) == 0 { l.thick * 0.5 + l.thin * 0.5 } else { l.thin };
+        let r = match me.min(j) {
+            0 => l.thick * 0.5 + l.thin * 0.5,
+            k if k <= l.extra as usize => 1.5 * self.rads[k - 1].max(l.thin),
+            _ => l.thin,
+        };
         0.5 * smooth(1.3 * r, 0.0, at[j].0 - at[me].0) * self.shared(&at, me, j)
     }
 
-    fn chain(&self) -> [Vec3; 5] {
-        [self.hip, self.knee, self.ankle, self.ball, self.toe]
+    fn line_up(hip: Vec3, knee: Vec3, mids: &[Vec3], ankle: Vec3, ball: Vec3, toe: Vec3) -> Chain {
+        let mut c = [toe; LINKS + 1];
+        (c[0], c[1]) = (hip, knee);
+        c[2..2 + mids.len()].copy_from_slice(mids);
+        (c[2 + mids.len()], c[3 + mids.len()]) = (ankle, ball);
+        c
     }
 
-    /// Ближайшая кость (0 верх, 1 низ, 2 плюсна или ладонь, 3 пальцы) и доля вдоль неё.
+    fn chain(&self) -> Chain {
+        Rig::line_up(self.hip, self.knee, self.middle(), self.ankle, self.ball, self.toe)
+    }
+
+    /// Лишние суставы, какие есть.
+    pub fn middle(&self) -> &[Vec3] {
+        &self.mids[..self.limb.extra as usize]
+    }
+
+    /// Сколько звеньев от бедра до кончиков пальцев: без лишних суставов четыре.
+    pub fn links(&self) -> usize {
+        4 + self.limb.extra as usize
+    }
+
+    /// Номер кости звена `k`: у голени, плюсны и пальцев он один при любом числе суставов, лишние звенья в конце.
+    pub fn bone(&self, k: usize) -> usize {
+        let extra = self.limb.extra as usize;
+        if k == 0 { 0 } else if k <= extra { 3 + k } else { k - extra }
+    }
+
+    /// Запись о лишнем суставе, который стоит в точке `p`.
+    pub fn mid_for(&self, p: Vec3) -> Vec3 {
+        beside(self.hip, self.knee, self.ankle, self.crook).inverse() * (p - self.knee)
+    }
+
+    /// Ближайшее звено (0 верх, дальше по порядку, последние два плюсна или ладонь и пальцы) и доля вдоль него.
     pub fn bone_at(&self, p: Vec3) -> (usize, f32) {
         let chain = self.chain();
         // пальцы кисти не гнутся отдельно от ладони
-        let count = if self.limb.stand { 4 } else { 3 };
+        let count = self.links() - usize::from(!self.limb.jointed());
         let mut best = (f32::MAX, 0, 0.0);
         for i in 0..count {
             let (a, d) = (chain[i], chain[i + 1] - chain[i]);
@@ -295,31 +449,31 @@ impl Rig {
                 best = (q, i, t);
             }
         }
-        if !self.limb.stand && best.1 == 2 {
+        if !self.limb.jointed() && best.1 == count - 1 {
             best.2 = best.2.min(0.5);
         }
         (best.1, best.2)
     }
 
-    /// Точка на оси: 0 бедро, 1 колено, 2 щиколотка, 3 подушечка, 4 пальцы. И направление кости.
+    /// Точка на оси: 0 бедро, 1 колено, дальше лишние суставы, щиколотка, подушечка, пальцы. И направление кости.
     pub fn axis(&self, u: f32) -> (Vec3, Vec3) {
         let c = self.chain();
-        let i = (u.clamp(0.0, 3.999)) as usize;
+        let i = (u.clamp(0.0, self.links() as f32 - 0.001)) as usize;
         let d = c[i + 1] - c[i];
         (c[i] + d * (u - i as f32).clamp(0.0, 1.0), d.normalize_or(Vec3::NEG_Y))
     }
 
     /// Доля пути от бедра к пальцам и направление вдоль кости.
     pub fn along(&self, p: Vec3) -> (f32, Vec3) {
-        let mark = [0.0, 0.42, 0.78, 0.92, 1.0];
+        let mark = &self.mark;
         let c = self.chain();
         let at = self.bones_from(p);
-        let me = (0..4).min_by(|a, b| at[*a].0.total_cmp(&at[*b].0)).unwrap();
+        let me = (0..self.links()).min_by(|a, b| at[*a].0.total_cmp(&at[*b].0)).unwrap();
         // под коленом точка одинаково близка к двум костям: рисунок и мех переходят с одной на другую плавно,
         // а не прыжком, иначе поперёк складки виден шов
         let soft = 0.5 * at[me].0.max(0.004);
         let (mut t, mut d, mut sum) = (0.0, Vec3::ZERO, 0.0);
-        for i in me.saturating_sub(1)..=(me + 1).min(3) {
+        for i in me.saturating_sub(1)..=(me + 1).min(self.links() - 1) {
             let w = smooth(soft, 0.0, at[i].0 - at[me].0) * if i == me { 1.0 } else { self.shared(&at, me, i) };
             t += (mark[i] + (mark[i + 1] - mark[i]) * at[i].1) * w;
             d += (c[i + 1] - c[i]).normalize_or(Vec3::NEG_Y) * w;
@@ -333,29 +487,35 @@ impl Rig {
 #[derive(Clone, Copy, Debug, Default)]
 struct Crook {
     /// Длина каждой кости.
-    long: [f32; 4],
+    long: [f32; LINKS],
     /// Единица на мерку толщины у каждой пары костей.
-    near: [[f32; 4]; 4],
+    near: [[f32; LINKS]; LINKS],
     /// Лежат ли соседние кости друг на друге: ноль, пока нога согнута не круче прямого угла. У согнутой слегка
     /// мясо под коленом общее, и щель там выглядела бы разрезом поперёк ноги.
-    shut: [f32; 3],
+    shut: [f32; LINKS - 1],
 }
 
 impl Crook {
-    fn new(c: [Vec3; 5], l: &Limb) -> Crook {
+    fn new(c: Chain, l: &Limb) -> Crook {
+        let (extra, links) = (l.extra as usize, 4 + l.extra as usize);
         let mut o = Crook { long: std::array::from_fn(|i| c[i].distance(c[i + 1])), ..Default::default() };
         // 1 вытянуты в линию, 0 прямой угол, -1 сложены вдвое
         let turn = |i: usize, j: usize| (c[i + 1] - c[i]).normalize_or_zero().dot((c[j + 1] - c[j]).normalize_or_zero());
-        let r = [l.thick, (l.thick + l.thin) * 0.6, l.thin.max(l.foot * 0.6), l.foot * 0.8];
-        for i in 0..4 {
-            for j in i + 1..4 {
+        let r: [f32; LINKS] = std::array::from_fn(|i| match i {
+            0 => l.thick,
+            i if i <= 1 + extra => (l.thick + l.thin) * 0.6,
+            i if i == 2 + extra => l.thin.max(l.foot * 0.6),
+            _ => l.foot * 0.8,
+        });
+        for i in 0..links {
+            for j in i + 1..links {
                 // толстая короткая нога складывается на своей длине, а не на толщине
                 let r = r[i].max(r[j]).min(0.3 * o.long[i].min(o.long[j]).max(0.02));
                 // чем круче сложена, тем ближе к суставу кончается общая складка
                 o.near[i][j] = 1.0 / (r * (1.0 - 0.65 * smooth(0.0, -0.8, turn(i, j)))).max(1e-4);
             }
         }
-        o.shut = std::array::from_fn(|i| smooth(0.10, -0.45, turn(i, i + 1)));
+        o.shut = std::array::from_fn(|i| if i + 1 < links { smooth(0.10, -0.45, turn(i, i + 1)) } else { 0.0 });
         o
     }
 }
@@ -466,6 +626,36 @@ impl Tip<'_> {
         let d = (self.ball - self.ankle).normalize_or(Vec3::NEG_Y);
         let tip = if self.limb.stand { self.at(0.0, -r * 0.35 + 0.002, 0.0) } else { self.ball + d * r };
         self.hard.tube(&[self.ball + up * r * 0.9, self.ball.lerp(tip, 0.3), tip], &[s * 0.62, s * 0.42, 0.001], self.f.x_axis, 0.9, 0.0);
+    }
+
+    /// Куда загибается кончик крыла: назад и немного вниз.
+    fn sweep(dir: Vec3) -> Vec3 {
+        (dir - Vec3::Z * 0.42 - Vec3::Y * 0.10).normalize_or(dir)
+    }
+
+    /// Палец крыла: две длинные тонкие кости, а у запястья три коротких пальца с когтями.
+    fn finger(self) -> (Vec3, f32) {
+        let (r, s) = (self.limb.foot, self.s);
+        let dir = (self.ball - self.ankle).normalize_or(Vec3::X);
+        let toe = self.ball + Self::sweep(dir) * r;
+        let thin = |k: f32| (s * k).max(0.0105);
+        self.parts.push(Part::cone(self.ankle, self.ball, thin(0.86), thin(0.60), s * 0.5));
+        self.parts.push(Part::ball(self.ball, Mat3::IDENTITY, Vec3::splat(thin(0.72)), s * 0.4));
+        self.parts.push(Part::cone(self.ball, toe, thin(0.60), 0.0105, s * 0.3));
+        let n = self.limb.toes.clamp(1, 5);
+        let c = (s * 2.4).max(0.03);
+        for i in 0..n {
+            let t = if n == 1 { 0.0 } else { i as f32 / (n - 1) as f32 * 2.0 - 1.0 };
+            let d = (Vec3::Z * 0.9 + dir * (0.25 + 0.45 * t) - Vec3::Y * 0.35).normalize();
+            let a = self.ankle + dir * s * (0.5 + 0.9 * t);
+            let b = a + d * c;
+            self.parts.push(Part::cone(a, b, thin(0.42), thin(0.34), s * 0.3));
+            let k = (self.limb.claw * r).min(c * 1.6);
+            if k > 0.004 {
+                self.hard.tube(&[b - d * k * 0.1, b + d * k * 0.5, b + d * k * 0.9 - Vec3::Y * k * 0.45], &[thin(0.36), thin(0.24), 0.0008], d.cross(Vec3::Y), 0.75, 0.0);
+            }
+        }
+        (self.ankle, s * 3.0)
     }
 
     /// Клешня: толстая неподвижная половина и тонкая подвижная.

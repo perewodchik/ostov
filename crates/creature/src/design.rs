@@ -1,6 +1,6 @@
 //! Что лежит на лотке: готовые облики частей. Картинки к ним снимает робот, порядок здесь
 //! и есть номер в описании зверя, поэтому новые дописываются только в конец.
-use crate::plan::{End, Limb, Piece};
+use crate::plan::{EXTRA, End, Limb, Mid, Piece};
 use glam::{Vec2, Vec3};
 use std::f32::consts::PI;
 
@@ -23,7 +23,15 @@ pub enum Family {
     Ear { wide: f32, tip: f32, bowl: f32, limp: f32 },
     Horn { curl: f32, thick: f32, flat: f32, prongs: u8 },
     /// Ряд вдоль тела: 0 шипы, 1 пластины, 2 бугры.
+    /// 3 перья, 4 конская грива.
     Row { kind: u8 },
+    /// Кольцо вокруг шеи: грива льва или воротник из перьев.
+    Ruff { hair: bool },
+    /// Панцирь из щитков или из поясов.
+    Shell { bands: bool },
+    /// Пучок из одного места: 0 веер, 1 ленты, 2 кисточка, 3 хохолок.
+    Fan { kind: u8 },
+    Fluke,
     Fin { long: f32, rays: u8 },
     Club,
     Sting,
@@ -56,6 +64,7 @@ pub enum Group {
     Ends,
     Spikes,
     Fins,
+    Plumes,
 }
 
 const fn v(x: f32, y: f32, z: f32) -> Vec3 {
@@ -64,11 +73,11 @@ const fn v(x: f32, y: f32, z: f32) -> Vec3 {
 
 const LEG: Limb = Limb {
     stand: true, end: End::Paw, thick: 0.10, thin: 0.034, reach: v(0.0, 0.0, 0.0), upper: 0.48, straight: 0.88, bend: 0.0, meta: 0.27, heel: 0.48,
-    toes: 4, foot: 0.17, claw: 0.25,
+    toes: 4, foot: 0.17, claw: 0.25, extra: 0, mids: [Mid::NONE; EXTRA],
 };
 const ARM: Limb = Limb {
     stand: false, end: End::Hand, thick: 0.062, thin: 0.0235, reach: v(0.05, -0.30, 0.30), upper: 0.50, straight: 0.86, bend: PI, meta: 0.2, heel: 0.5,
-    toes: 4, foot: 0.112, claw: 0.16,
+    toes: 4, foot: 0.112, claw: 0.16, extra: 0, mids: [Mid::NONE; EXTRA],
 };
 
 const fn eye(pupil: Pupil, top: f32, low: f32, out: f32, stalk: f32, brow: f32, tint: [u8; 3]) -> Design {
@@ -151,10 +160,29 @@ pub const DESIGNS: [Design; 44] = [
 ];
 
 /// Тех, кого нет в сплошном списке выше, проще дописать здесь.
-pub const MORE: [Design; 3] = [
+pub const MORE: [Design; 17] = [
     Design { group: Group::Fins, family: Family::Club, size: 1.5, min: 0.04, max: 0.5, axis: v(1.0, 0.0, 0.0), tint: [0; 3] },
     Design { group: Group::Fins, family: Family::Sting, size: 1.7, min: 0.04, max: 0.5, axis: v(1.0, 0.2, 0.0), tint: [0; 3] },
     Design { group: Group::Horns, family: Family::Horn { curl: 0.0, thick: 1.5, flat: 0.95, prongs: 0 }, size: 0.7, min: 0.02, max: 0.5, axis: v(1.0, 0.0, 0.0), tint: [0; 3] },
+    // крыло из руки, как у птеродактиля
+    limb(Limb { end: End::Wing, thick: 0.074, thin: 0.021, reach: v(1.15, 0.30, 0.16), upper: 0.44, straight: 0.90, toes: 3, foot: 0.62, claw: 0.10, ..ARM }),
+    // перья и гривы
+    Design { group: Group::Plumes, max: 0.6, ..row(3, 1.5) },
+    Design { group: Group::Plumes, max: 0.7, ..row(4, 2.0) },
+    Design { group: Group::Plumes, family: Family::Ruff { hair: true }, size: 2.6, min: 0.05, max: 0.7, axis: v(1.0, 0.0, 0.0), tint: [0; 3] },
+    Design { group: Group::Plumes, family: Family::Ruff { hair: false }, size: 1.9, min: 0.05, max: 0.6, axis: v(1.0, 0.0, 0.0), tint: [0; 3] },
+    Design { group: Group::Plumes, family: Family::Fan { kind: 3 }, size: 2.2, min: 0.05, max: 0.7, axis: v(1.0, 0.35, -0.25), tint: [0; 3] },
+    // панцири
+    Design { group: Group::Spikes, family: Family::Shell { bands: false }, size: 0.62, min: 0.02, max: 0.35, axis: v(1.0, 0.0, 0.0), tint: [0; 3] },
+    Design { group: Group::Spikes, family: Family::Shell { bands: true }, size: 0.42, min: 0.02, max: 0.25, axis: v(1.0, 0.0, 0.0), tint: [0; 3] },
+    // хвосты
+    Design { group: Group::Fins, family: Family::Fan { kind: 0 }, size: 7.0, min: 0.10, max: 1.5, axis: v(1.0, 0.15, 0.0), tint: [0; 3] },
+    Design { group: Group::Fins, family: Family::Fan { kind: 1 }, size: 6.5, min: 0.12, max: 1.8, axis: v(1.0, 0.10, 0.0), tint: [0; 3] },
+    Design { group: Group::Fins, family: Family::Fan { kind: 2 }, size: 2.8, min: 0.06, max: 0.7, axis: v(1.0, 0.0, 0.0), tint: [0; 3] },
+    Design { group: Group::Fins, family: Family::Fluke, size: 3.2, min: 0.10, max: 1.0, axis: v(1.0, 0.0, 0.0), tint: [0; 3] },
+    // крыло из перьев и крыло дракона
+    limb(Limb { end: End::Plume, thick: 0.080, thin: 0.024, reach: v(1.05, 0.30, 0.10), upper: 0.42, straight: 0.88, toes: 1, foot: 0.40, claw: 0.0, ..ARM }),
+    limb(Limb { end: End::Dragon, thick: 0.090, thin: 0.027, reach: v(1.00, 0.42, 0.22), upper: 0.46, straight: 0.84, toes: 2, foot: 0.70, claw: 0.22, ..ARM }),
 ];
 
 pub fn design(i: u8) -> Option<&'static Design> {

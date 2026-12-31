@@ -5,6 +5,8 @@ extends Node3D
 
 signal changed
 ## Лапа встала на землю: место в мире, поворот, радиус, вид отпечатка, сила, куда бежит.
+## Махнул крыльями вниз.
+signal flapped(at: Vector3, power: float)
 signal stepped(at: Vector3, yaw: float, r: float, kind: int, force: float, way: Vector3)
 ## Лапа оторвалась от земли: место, радиус, сила, куда бежит.
 signal lifted(at: Vector3, r: float, force: float, way: Vector3)
@@ -27,6 +29,10 @@ var gaze: Variant = null
 ## Его трогают руками: не вертеться.
 var calm := false
 var hot := -1
+## Злость, страх и побои от 0 до 1: ведёт Mood, а здесь это видно на лице.
+var anger := 0.0
+var fear := 0.0
+var hurt := 0.0
 
 ## Место, где он стоит на столе редактора.
 var home := Vector3.ZERO
@@ -36,6 +42,7 @@ var _pin := NAN
 var _sag := 0.0
 
 var _walks := false
+var _flaps := 0
 var _shades: Array[Decal] = []
 var _up := PackedByteArray() # какие лапы сейчас в воздухе
 var _way := Vector3.ZERO
@@ -149,6 +156,9 @@ func _live(dt: float) -> void:
 	var to: Vector3 = gaze if gaze != null else _wander
 	_look = _look.lerp(to, 1.0 - exp(-dt * (4.0 if _walks else 12.0)))
 	body.look_at(_look)
+	body.feel(anger, fear)
+	_mats.eye.set_shader_parameter("mood", body.mood())
+	_mats.hard.set_shader_parameter("bare", body.mood().x)
 	if not _walks:
 		body.idle(dt, calm, _skeletons)
 		_stay(dt)
@@ -209,6 +219,10 @@ func stride(dt: float, at: Vector3, yaw: float, vel: Vector3, air: bool) -> void
 	for p in body.probes(at, yaw, vel):
 		ground.append(_ground(p, at.y))
 	body.stride(dt, at, yaw, vel, air, ground, _skeletons)
+	var flaps := body.flaps()
+	if flaps != _flaps:
+		_flaps = flaps
+		flapped.emit(at + Vector3.UP * body.frame().z * 0.7, clampf(body.measures().z / 260.0, 0.0, 1.0))
 	_see()
 	_way = Vector3(vel.x, 0, vel.z)
 	_brisk = clampf(_way.length() / maxf(body.paces().z, 0.1), 0.0, 1.0)
@@ -228,12 +242,16 @@ func at_home() -> void:
 		rotation = Vector3.ZERO
 
 
-## Высота земли или камня под точкой. Выше чем на полметра лапа не шагнёт.
+## Высота земли или камня под точкой. Лапа шагает на полметра, а высокий зверь и выше: на всё, что проходит под брюхом.
 func _ground(p: Vector3, near: float) -> float:
 	var land := Land.height(p.x, p.z)
-	var q := PhysicsRayQueryParameters3D.create(Vector3(p.x, near + 0.5, p.z), Vector3(p.x, minf(land, near) - 0.05, p.z), 1 | 4)
+	var step := maxf(0.5, body.clear() + 0.1)
+	# на склоне далёкая лапа стоит намного выше или ниже середины: это не ступенька
+	var far := Vector2(p.x - position.x, p.z - position.z).length()
+	var top := maxf(near + step, minf(land + 0.05, near + step + far))
+	var q := PhysicsRayQueryParameters3D.create(Vector3(p.x, top, p.z), Vector3(p.x, minf(land, near) - 0.05, p.z), 1 | 4)
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
-	return maxf(hit.position.y, land) if hit else clampf(land, near - 0.6, near + 0.5)
+	return maxf(hit.position.y, land) if hit else clampf(land, near - 0.6 - far, top)
 
 
 ## Что трава должна знать о звере: x, y, z в мире и радиус. Сперва он весь, потом восемь стоп и десять мест туловища.

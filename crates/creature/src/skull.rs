@@ -14,6 +14,8 @@ pub struct Head {
     pub jaw: f32,
     pub gape: f32,
     pub teeth: f32,
+    /// Зубов почти не видно, но со злости он их покажет.
+    pub bare: bool,
 }
 
 pub struct Skull {
@@ -26,6 +28,10 @@ pub struct Skull {
     bone: Vec<Part>,
     jaw: Vec<Part>,
     pub hard: Hard,
+    /// С какой вершины в `hard` начинается то, что растёт на нижней челюсти.
+    pub low: usize,
+    /// На сколько челюсть в сетке открыта шире, чем её носят: у закрытого рта губы иначе срослись бы.
+    pub ajar: f32,
     pub centre: Vec3,
     pub reach: f32,
 }
@@ -39,8 +45,16 @@ pub struct Face {
     pub flesh: f32,
 }
 
+/// Вид зуба, который виден только в оскале.
+pub const BARE: f32 = 1.25;
+
 impl Skull {
-    pub fn new(head: Head, o: Vec3, f: Vec3, u: Vec3) -> Skull {
+    /// Уже этого рот в сетке не бывает, рад.
+    const AJAR: f32 = 0.24;
+
+    pub fn new(mut head: Head, o: Vec3, f: Vec3, u: Vec3) -> Skull {
+        let ajar = (Self::AJAR - head.gape).max(0.0);
+        head.gape += ajar;
         let r = u.cross(f);
         let l = head.size;
         let w = head.wide;
@@ -71,7 +85,7 @@ impl Skull {
             // угол рта: щека тянется между челюстями
             jaw.push(Part::ball(half(at(0.29, -0.055, 0.080 * x)), axes, Vec3::new(0.026, 0.055 + 0.13 * head.gape, 0.10) * l, 0.05 * l));
         }
-        let mut s = Skull { o, f, u, r, l, head, bone, jaw, hard: Hard::default(), centre: o, reach: 0.0 };
+        let mut s = Skull { o, f, u, r, l, head, bone, jaw, hard: Hard::default(), low: 0, ajar, centre: o, reach: 0.0 };
         s.grow_teeth(&turn);
         let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
         for p in s.bone.iter().chain(&s.jaw) {
@@ -87,6 +101,18 @@ impl Skull {
         self.o + (self.f * a + self.u * b + self.r * x) * self.l
     }
 
+    /// Вокруг чего ходит нижняя челюсть.
+    pub fn hinge(&self) -> Vec3 {
+        self.at(0.10, -0.05, 0.0)
+    }
+
+    /// Насколько точка держится за нижнюю челюсть: углы рта посередине, затылок и горло стоят на месте.
+    pub fn lower(&self, p: Vec3) -> f32 {
+        let q = (p - self.o) / self.l;
+        let (a, b, g) = (q.dot(self.f), q.dot(self.u), self.head.gape);
+        smooth(0.05 * g, 0.95 * g, (-(b + 0.05)).atan2(a - 0.10)) * smooth(0.10, 0.30, a)
+    }
+
     /// Ось черепа: от неё отсчитываются глаза, уши и всё, что на морде.
     pub fn axis(&self, a: f32) -> Vec3 {
         let a = a.clamp(0.04, 0.92);
@@ -100,25 +126,30 @@ impl Skull {
     fn grow_teeth(&mut self, turn: &dyn Fn(Vec3) -> Vec3) {
         let h = self.head;
         let mut hard = std::mem::take(&mut self.hard);
-        if h.teeth > 0.01 {
+        let mut under = Hard::default();
+        // второй набор спрятан под губой: его показывает шейдер, когда зверь скалится
+        for (much, out, kind) in [(h.teeth, 0.76, 1.0), (if h.bare && h.gape > 0.12 { 1.25 } else { 0.0 }, 1.0, BARE)] {
+            if much < 0.01 {
+                continue;
+            }
             let n = 11;
             for s in [1.0f32, -1.0] {
                 for i in 0..n {
                     let t = i as f32 / (n - 1) as f32;
                     let a = 0.42 + 0.44 * t + 0.008 * ((i * 7 % 5) as f32 - 2.0);
                     // клыки ближе к носу, позади зубы мельчают; у саблезуба клык всего один и огромный
-                    let fang = (-((t - 0.80) / 0.07).powi(2)).exp() * (1.0 + 2.2 * smooth(1.2, 1.9, h.teeth));
-                    let len = h.teeth.min(1.25) * self.l * (0.040 + 0.040 * fang + 0.010 * (i % 2) as f32) * (0.65 + 0.35 * t);
-                    let r = len * 0.19 / (1.0 + 0.5 * fang * smooth(1.2, 1.9, h.teeth)) + 0.0010;
-                    let x = s * self.half_width(a, -0.002) * 0.76;
+                    let fang = (-((t - 0.80) / 0.07).powi(2)).exp() * (1.0 + 2.2 * smooth(1.2, 1.9, much));
+                    let len = much.min(1.25) * self.l * (0.040 + 0.040 * fang + 0.010 * (i % 2) as f32) * (0.65 + 0.35 * t);
+                    let r = len * 0.19 / (1.0 + 0.5 * fang * smooth(1.2, 1.9, much)) + 0.0010;
+                    let x = s * self.half_width(a, -0.002) * out;
                     let top = self.at(a, -0.018 - 0.030 * (1.0 - t), x);
-                    hard.tube(&[top + self.u * r * 1.2, top - self.u * len * 0.45 + self.f * len * 0.05, top - self.u * len - self.f * len * 0.16], &[r, r * 0.74, 0.0005], self.f, 0.72, 1.0);
+                    hard.tube(&[top + self.u * r * 1.2, top - self.u * len * 0.45 + self.f * len * 0.05, top - self.u * len - self.f * len * 0.16], &[r, r * 0.74, 0.0005], self.f, 0.72, kind);
                     if h.gape > 0.12 {
                         let b = a - 0.022;
                         let low = turn(self.at(b, -0.056 - 0.03 * (1.0 - t), x * 0.84));
                         let up = (turn(self.at(b, 0.1, x * 0.84)) - low).normalize();
                         let len = (len * 0.85).min(0.07 * self.l);
-                        hard.tube(&[low - up * r * 1.2, low + up * len * 0.45 + self.f * len * 0.05, low + up * len - self.f * len * 0.14], &[r * 0.92, r * 0.68, 0.0005], self.f, 0.72, 1.0);
+                        under.tube(&[low - up * r * 1.2, low + up * len * 0.45 + self.f * len * 0.05, low + up * len - self.f * len * 0.14], &[r * 0.92, r * 0.68, 0.0005], self.f, 0.72, kind);
                     }
                 }
             }
@@ -127,8 +158,10 @@ impl Skull {
             // язык лежит на нижней челюсти и приподнят к кончику
             let p = |a: f32, b: f32| turn(self.at(a, b, 0.0));
             let w = self.l * (h.muzzle / 0.112).clamp(0.8, 1.8);
-            hard.tube(&[p(0.24, -0.085), p(0.42, -0.062), p(0.58, -0.040), p(0.70, -0.030), p(0.77, -0.036)], &[0.050 * w, 0.048 * w, 0.040 * w, 0.028 * w, 0.004 * w], self.u, 0.36, 1.5);
+            under.tube(&[p(0.24, -0.085), p(0.42, -0.062), p(0.58, -0.040), p(0.70, -0.030), p(0.77, -0.036)], &[0.050 * w, 0.048 * w, 0.040 * w, 0.028 * w, 0.004 * w], self.u, 0.36, 1.5);
         }
+        self.low = hard.pos.len();
+        hard.add(&under, false);
         self.hard = hard;
     }
 

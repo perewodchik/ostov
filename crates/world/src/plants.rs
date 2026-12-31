@@ -4,11 +4,15 @@ use crate::hash;
 use glam::{Quat, Vec3};
 use std::f32::consts::TAU;
 
+/// Засохший стебель среди зелёных.
+const DRY: f32 = 0.05;
+
 #[derive(Default)]
 pub struct Leafy {
     pub pos: Vec<Vec3>,
     pub normal: Vec<Vec3>,
-    /// x: 0 корень, 1 кончик; y: вид ткани: 0 зелень, 0,5 кора, 1 цветок.
+    /// x: 0 корень, 1 кончик; y: вид ткани: 0 зелень, 0,05 засохший стебель, 0,5 кора, 1 цветок.
+    /// К виду листа прибавлено от 0 до 0,04: место поперёк него, по нему рисуется жилка.
     pub uv: Vec<[f32; 2]>,
     pub index: Vec<u32>,
     /// Для дали и теней: листьев меньше, но они шире, так что пятно остаётся тем же.
@@ -30,12 +34,12 @@ impl Leafy {
                 for s in [-1.0f32, 1.0] {
                     self.pos.push(p + side * w * s);
                     self.normal.push((n + side * s * 0.35).normalize());
-                    self.uv.push([t, kind]);
+                    self.uv.push([t, kind + 0.02 + 0.02 * s]);
                 }
             } else {
                 self.pos.push(p);
                 self.normal.push(n);
-                self.uv.push([1.0, kind]);
+                self.uv.push([1.0, kind + 0.02]);
             }
             p += d * len / steps as f32;
             d = (d + Vec3::NEG_Y * droop / steps as f32).normalize();
@@ -96,7 +100,7 @@ pub fn meadow(rough: bool) -> Leafy {
         let dir = Vec3::Y + out * (0.15 + 0.55 * r(3));
         let side = Quat::from_rotation_y(r(4) * TAU) * Vec3::X;
         let side = (side - dir * side.dot(dir) / dir.length_squared()).normalize();
-        l.blade(root, dir, side, 0.13 + 0.17 * r(5), (0.0075 + 0.004 * r(6)) * if rough { 1.8 } else { 1.0 }, 0.9 + 0.9 * r(7), 3, 0.0);
+        l.blade(root, dir, side, 0.12 + 0.24 * r(5) * r(8).sqrt(), (0.0065 + 0.0050 * r(6)) * if rough { 1.8 } else { 1.0 }, 0.7 + 1.5 * r(7), 3, if i % 5 == 4 { DRY } else { 0.0 });
     }
     l
 }
@@ -109,7 +113,7 @@ pub fn sedge(rough: bool) -> Leafy {
         let out = Vec3::new(a.cos(), 0.0, a.sin());
         let dir = Vec3::Y + out * (0.08 + 0.35 * r(3));
         let side = out.cross(Vec3::Y).normalize();
-        l.blade(out * 0.07 * r(2) - Vec3::Y * 0.05, dir, side, 0.45 + 0.55 * r(5), if rough { 0.022 } else { 0.012 }, 0.55 + 0.8 * r(7), 5, 0.0);
+        l.blade(out * 0.07 * r(2) - Vec3::Y * 0.05, dir, side, 0.35 + 0.65 * r(5), (0.007 + 0.006 * r(6)) * if rough { 1.9 } else { 1.0 }, 0.35 + 1.3 * r(7) * r(7), 5, if i % 5 == 4 { DRY } else { 0.0 });
     }
     l
 }

@@ -65,7 +65,7 @@ pub fn grass(p: Vec2) -> f32 {
 pub struct Terrain {
     pub pos: Vec<Vec3>,
     pub normal: Vec<Vec3>,
-    /// x: трава, y: метры от воды.
+    /// x: трава, y: насколько близко камень, 1 у самой подошвы.
     pub kind: Vec<Vec2>,
     pub index: Vec<u32>,
 }
@@ -83,13 +83,20 @@ pub fn terrain(n: usize) -> Terrain {
     };
     let mut t = Terrain { pos: vec![], normal: vec![], kind: vec![], index: vec![] };
     let mid = Vec2::new(-1.0, -4.0);
+    let rocks = stones();
+    let shade = |p: Vec2| {
+        rocks.iter().map(|(c, size, ..)| {
+            let out = p.distance(Vec2::new(c.x, c.z)) - (size.x + size.z) * 0.22;
+            (-out.max(0.0) / (0.07 + 0.16 * size.y)).exp()
+        }).fold(0.0, f32::max)
+    };
     for j in 0..=n {
         for i in 0..=n {
             let p = mid + Vec2::new(at(i), at(j));
             let step = (at((i + 1).min(n)) - at(i.max(1) - 1)).abs().max(0.1);
             t.pos.push(Vec3::new(p.x, height(p), p.y));
             t.normal.push(normal(p, step * 0.35));
-            t.kind.push(Vec2::new(grass(p), inland(p)));
+            t.kind.push(Vec2::new(grass(p), if p.length() < 32.0 { shade(p) } else { 0.0 }));
         }
     }
     let w = n as u32 + 1;
@@ -153,7 +160,7 @@ pub fn plant(kind: Kind) -> Vec<Plant> {
             let clump = 0.5 + fbm(Vec3::new(p.x * 0.5, 0.0, p.y * 0.5), salt) * 1.6;
             let (chance, size) = match kind {
                 // вдали травинок меньше, но они крупнее
-                Kind::Meadow => (g * (1.0 - 0.72 * smooth(7.0, 20.0, away)), (0.55 + 0.75 * g * clump.clamp(0.2, 1.2)) * (1.0 + 0.9 * smooth(7.0, 20.0, away))),
+                Kind::Meadow => (g * (0.85 + 0.3 * smooth(0.30, 0.62, clump)) * (1.0 - 0.72 * smooth(7.0, 20.0, away)), (0.62 + 0.90 * g * clump.clamp(0.1, 1.3)) * (0.80 + 0.70 * r(5) * r(8)) * (1.0 + 0.9 * smooth(7.0, 20.0, away))),
                 Kind::Sedge => (smooth(-1.4, -0.3, d) * smooth(2.6, 1.0, d) * smooth(0.45, 0.70, clump) * smooth(2.0, 3.0, near), 0.7 + 0.6 * r(5)),
                 Kind::Flower => (g * smooth(0.55, 0.80, clump) * 0.42 * smooth(1.5, 2.5, near), 0.55 + 0.5 * r(5)),
                 Kind::Fern => (g * smooth(0.35, 0.6, clump) * 0.65 * smooth(3.2, 4.6, near), 0.65 + 0.7 * r(5)),

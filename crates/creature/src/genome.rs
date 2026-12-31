@@ -1,6 +1,6 @@
 //! Описание тела и его пределы.
 use crate::design::{Family, design};
-use crate::plan::{Hide, Piece};
+use crate::plan::{EXTRA, Hide, Mid, Piece};
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -21,7 +21,7 @@ pub const CEILING: f32 = 4.0;
 /// Насколько круто может меняться толщина: метров радиуса на метр длины.
 pub const SLOPE: f32 = 0.9;
 pub const MAX_BYTES: usize = 8192;
-const FORMAT: u8 = 3;
+const FORMAT: u8 = 4;
 /// Частей на звере и пар конечностей среди них.
 pub const PIECES: usize = 48;
 pub const PAIRS: usize = 6;
@@ -101,6 +101,13 @@ impl Genome {
         for (v, lo, hi) in self.numbers() {
             *v = round(v.clamp(lo, hi));
         }
+        // лишние суставы идут по порядку и не слипаются
+        for l in self.pieces.iter_mut().filter_map(|p| p.limb.as_mut()) {
+            for k in 1..l.extra as usize {
+                l.mids[k - 1].at.x = l.mids[k - 1].at.x.min(0.80);
+                l.mids[k].at.x = round(l.mids[k].at.x.max(l.mids[k - 1].at.x + 0.12));
+            }
+        }
     }
 
     pub fn stands(&self) -> bool {
@@ -144,10 +151,19 @@ impl Genome {
             v.extend(p.tune.iter_mut().map(|t| (t, 0.0, 1.0)));
             if let Some(l) = &mut p.limb {
                 l.toes = l.toes.clamp(1, 5);
+                l.extra = l.extra.min(EXTRA as u8);
+                l.mids[l.extra as usize..].fill(Mid::NONE);
+                for m in &mut l.mids {
+                    v.extend([(&mut m.at.x, 0.08, 0.92), (&mut m.at.y, -0.6, 0.6), (&mut m.at.z, -0.6, 0.6), (&mut m.fat, 0.4, 2.5)]);
+                }
+                // у ноги с тремя суставами верхний отдел короче
+                let least = if l.extra > 0 { 0.15 } else { 0.25 };
+                // и стоит он почти на прямой, если новый сустав поставили посреди бедра
+                let most = if l.extra > 0 { 0.998 } else { 0.99 };
                 v.extend([
                     (&mut l.thick, 0.02, 0.6), (&mut l.thin, 0.012, 0.25), (&mut l.reach.x, -1.2, 1.8), (&mut l.reach.y, -1.8, 1.8), (&mut l.reach.z, -1.8, 1.8),
-                    (&mut l.upper, 0.25, 0.75), (&mut l.straight, 0.40, 0.99), (&mut l.bend, -3.3, 3.3), (&mut l.meta, 0.05, 0.5), (&mut l.heel, 0.0, 1.0),
-                    (&mut l.foot, 0.03, 0.6), (&mut l.claw, 0.0, 0.8),
+                    (&mut l.upper, least, 0.75), (&mut l.straight, 0.40, most), (&mut l.bend, -3.3, 3.3), (&mut l.meta, 0.05, 0.5), (&mut l.heel, 0.0, 1.0),
+                    (&mut l.foot, 0.03, if l.end.wing() { 1.4 } else { 0.6 }), (&mut l.claw, 0.0, 0.8),
                 ]);
             }
         }
@@ -276,8 +292,12 @@ impl Genome {
         if b.len() > MAX_BYTES {
             return None;
         }
-        let ((format, mut g), rest): ((u8, Genome), _) = postcard::take_from_bytes(b).ok()?;
-        if format != FORMAT || !rest.is_empty() || !NODES.contains(&g.nodes.len()) || !g.tone.is_finite() || g.pieces.len() > PIECES || !g.numbers().into_iter().all(|(v, _, _)| v.is_finite()) {
+        let (mut g, rest): (Genome, _) = match b.first()? {
+            3 => postcard::take_from_bytes::<crate::old::Genome3>(&b[1..]).ok().map(|(g, r)| (g.into(), r))?,
+            &FORMAT => postcard::take_from_bytes(&b[1..]).ok()?,
+            _ => return None,
+        };
+        if !rest.is_empty() || !NODES.contains(&g.nodes.len()) || !g.tone.is_finite() || g.pieces.len() > PIECES || !g.numbers().into_iter().all(|(v, _, _)| v.is_finite()) {
             return None;
         }
         let sane = |v: f32| v.is_finite() && v.abs() < 100.0;

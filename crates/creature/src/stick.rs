@@ -2,7 +2,7 @@
 use crate::creature::{Body, Creature, Owner, flip};
 use crate::design::{Family, Group, design};
 use crate::genome::{Genome, PAIRS, PIECES};
-use crate::plan::{Cover, End, Limb, Pattern, Piece, Tag};
+use crate::plan::{Cover, EXTRA, End, Limb, Mid, Pattern, Piece, Tag};
 use glam::{Vec2, Vec3};
 
 /// Ближе этого к середине часть садится ровно на неё и пары не получает.
@@ -10,10 +10,15 @@ const SNAP: f32 = 0.28;
 /// И не дальше трёх сантиметров: на толстом боку часть иначе прыгала бы от мыши к середине.
 const NEAR: f32 = 0.03;
 
+/// Сколько суставов бывает между телом и щиколоткой.
+pub const JOINTS: std::ops::RangeInclusive<usize> = 1..=1 + EXTRA;
+
 /// Сустав, за который можно взяться.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Joint {
     Knee,
+    /// Лишний сустав, считая от колена.
+    Mid(u8),
     Ankle,
     Foot,
 }
@@ -56,6 +61,11 @@ impl Genome {
         self.pieces.iter().position(|p| p.tag.0 == tag)
     }
 
+    /// Сколько суставов у части между телом и щиколоткой. Ноль: это не нога и не рука.
+    pub fn joints(&self, i: usize) -> usize {
+        self.pieces.get(i).and_then(|p| p.limb).map_or(0, |l| 1 + l.extra as usize)
+    }
+
     pub fn limb_pairs(&self) -> usize {
         self.pieces.iter().filter(|p| p.limb.is_some()).count()
     }
@@ -86,7 +96,7 @@ impl Genome {
             k => {
                 let h = &self.pieces[k as usize - 1];
                 match h.limb {
-                    Some(l) => l.thin.lerp(l.thick, (1.0 - u * 0.5).clamp(0.0, 1.0)) * 1.3,
+                    Some(l) => l.thin.lerp(l.thick, (1.0 - u * (2.0 / (2.0 + l.extra as f32)) * 0.5).clamp(0.0, 1.0)) * 1.3,
                     None => h.size * 0.20,
                 }
             }
@@ -382,13 +392,18 @@ impl Creature {
                 Joint::Knee => {
                     let (a, b) = (hip.distance(to), to.distance(ankle));
                     let whole = hip.distance(ankle);
-                    l.upper = (a / (a + b)).clamp(0.25, 0.75);
-                    l.straight = (whole / (a + b)).clamp(0.40, 0.99);
+                    l.upper = (a / (a + b)).clamp(if l.extra > 0 { 0.15 } else { 0.25 }, 0.75);
+                    l.straight = (whole / (a + b)).clamp(0.40, if l.extra > 0 { 0.998 } else { 0.99 });
                     let line = (ankle - hip).normalize_or(Vec3::NEG_Y);
                     let off = to - hip;
                     let off = off - line * off.dot(line);
                     if off.length() > 0.012 {
                         l.bend = off.x.atan2(off.z);
+                    }
+                }
+                Joint::Mid(k) => {
+                    if let Some(m) = l.mids[..l.extra as usize].get_mut(k as usize) {
+                        m.at = r.mid_for(to);
                     }
                 }
                 Joint::Ankle if l.stand => {
@@ -406,6 +421,78 @@ impl Creature {
                 _ => l.reach = to - hip,
             }
         })
+    }
+
+    /// Меняет число суставов между телом и щиколоткой у части `i`. Новый встаёт посреди самого длинного звена и чуть
+    /// выгнут наружу; уходит тот, без которого нога меньше всего меняется. Остальные стоят, где стояли.
+    pub fn jointed(&self, g: &Genome, i: usize, count: usize) -> Genome {
+        let count = count.clamp(*JOINTS.start(), *JOINTS.end());
+        let Some(Body::Limb(r)) = self.grown.get(i).map(|k| &k.body) else { return g.clone() };
+        let mut line = vec![r.hip, r.knee];
+        line.extend(r.middle());
+        line.push(r.ankle);
+        let mut fat = vec![1.0, 1.0];
+        fat.extend(r.limb.mids[..r.limb.extra as usize].iter().map(|m| m.fat));
+        fat.push(1.0);
+        let had = line.len() - 2;
+        if had == count {
+            return g.clone();
+        }
+        while line.len() - 2 < count {
+            let k = (0..line.len() - 1).max_by(|a, b| line[*a].distance(line[a + 1]).total_cmp(&line[*b].distance(line[b + 1]))).unwrap();
+            let (a, b) = (line[k], line[k + 1]);
+            let (n, d) = ((r.ankle - r.hip).normalize_or(Vec3::NEG_Y), (b - a).normalize_or(Vec3::NEG_Y));
+            let out = (r.crook * d.dot(n) - n * d.dot(r.crook)).normalize_or(r.crook);
+            // чуть-чуть: иначе прежний сустав окажется почти на прямой между новыми, и убран был бы он, а не новый
+            line.insert(k + 1, a.midpoint(b) + out * 0.04 * a.distance(b));
+            fat.insert(k + 1, 1.0);
+        }
+        while line.len() - 2 > count {
+            let off = |k: usize| {
+                let (a, d) = (line[k - 1], line[k + 1] - line[k - 1]);
+                let p = line[k] - a;
+                (p - d * (p.dot(d) / d.length_squared().max(1e-8)).clamp(0.0, 1.0)).length()
+            };
+            let k = (1..line.len() - 1).min_by(|a, b| off(*a).total_cmp(&off(*b))).unwrap();
+            line.remove(k);
+            fat.remove(k);
+        }
+        // сперва колено, потом остальные: они записаны от него
+        let extra = count - 1;
+        let g = g.tweak(i, |p| if let Some(l) = &mut p.limb { l.extra = extra as u8 });
+        let mut g = g;
+        let mut c = Creature::like(&g, 0.03, Some(self));
+        for _ in 0..3 {
+            // сторона сгиба двигает и щиколотку, поэтому второй раз считаем уже от новой
+            let Some(Body::Limb(now)) = c.grown.get(i).map(|k| &k.body) else { return g };
+            if line[1].distance(now.knee) < 2e-3 {
+                break;
+            }
+            let ankle = now.ankle;
+            g = g.tweak(i, |p| if let Some(l) = &mut p.limb { l.knee_to(r.hip, ankle, line[1]) });
+            c = Creature::like(&g, 0.03, Some(self));
+        }
+        let Some(Body::Limb(now)) = c.grown.get(i).map(|k| &k.body) else { return g };
+        let g = g.tweak(i, |p| {
+            let Some(l) = &mut p.limb else { return };
+            for k in 0..extra {
+                l.mids[k] = Mid { at: now.mid_for(line[k + 2]), fat: fat[k + 2] };
+            }
+        });
+        // всё, что сидит на этой ноге, остаётся на месте
+        let c = Creature::like(&g, 0.03, Some(&c));
+        let Some(Body::Limb(now)) = c.grown.get(i).map(|k| &k.body) else { return g };
+        let mut g = g;
+        for p in g.pieces.iter_mut().filter(|p| p.on as usize == i + 1) {
+            let ankle = had as f32 + 1.0;
+            p.u = if p.u >= ankle { p.u - had as f32 + count as f32 } else {
+                let at = now.bones_from(r.axis(p.u).0);
+                let k = (0..=count).min_by(|a, b| at[*a].0.total_cmp(&at[*b].0)).unwrap();
+                (k as f32 + at[k].1).min(count as f32 + 0.999)
+            };
+        }
+        g.fix(g.nodes.len() / 2);
+        g
     }
 
     /// Наклон и размах части, если её кончик тянут в точку `to`.

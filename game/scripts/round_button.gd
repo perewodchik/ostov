@@ -24,6 +24,7 @@ var disabled := false:
 	set(v):
 		if v != disabled:
 			disabled = v
+			mouse_default_cursor_shape = CURSOR_ARROW if v else CURSOR_POINTING_HAND
 			queue_redraw()
 var glyph := 42.0
 var _hover := 0.0

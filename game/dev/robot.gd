@@ -1,6 +1,7 @@
 extends Node
 # Робот для проверок. В сборку для игроков не попадает.
 #   -- shots=папка [seeds=p0,1,b0] [views=side,front] [ui] [drawer=9]   кадры; b0..b3 звери, собранные мышью
+#      ещё joints=2 или 3: столько суставов у каждой ноги и руки, работает и с run, fists, ui
 #   -- hands                                   мышь: делает ли жест то, что должен
 #   -- clip=папка build=0                      кадры сборки одного зверя подряд
 #   -- seams=папка [seeds=p0,7] [held=1]      стыки кожи крупно: суставы, корни частей, глаза, рога (dev/seams.gd)
@@ -25,7 +26,7 @@ func _ready() -> void:
 	tray = main.hud.tray
 	b = main.mine.body
 	# эти проверки снимают на берегу, а не в студии редактора
-	if ["effects", "bumps", "fists", "looks", "shots", "seams", "chase", "pan", "cost", "round", "ears", "group"].any(func(k: String) -> bool: return k in args):
+	if ["effects", "bumps", "flight", "exit", "mood", "fists", "looks", "shots", "prey", "seams", "chase", "pan", "cost", "round", "ears", "group"].any(func(k: String) -> bool: return k in args):
 		main._studio(false)
 	if "count" in args:
 		# подбор качества: дорого, дёшево, не туда-сюда
@@ -68,6 +69,26 @@ func _ready() -> void:
 		fx.main = main
 		fx.args = args
 		add_child(fx)
+	elif "flight" in args:
+		var f: Node = load("res://dev/flight.gd").new()
+		f.main = main
+		f.args = args
+		add_child(f)
+	elif "exit" in args:
+		var f: Node = load("res://dev/exit.gd").new()
+		f.main = main
+		f.args = args
+		add_child(f)
+	elif "mood" in args:
+		var f: Node = load("res://dev/mood.gd").new()
+		f.main = main
+		f.args = args
+		add_child(f)
+	elif "prey" in args:
+		var f: Node = load("res://dev/prey.gd").new()
+		f.main = main
+		f.args = args
+		add_child(f)
 	elif "bumps" in args:
 		var n: Node = load("res://dev/bumps.gd").new()
 		n.main = main
@@ -79,8 +100,8 @@ func _ready() -> void:
 		n.robot = self
 		n.args = args
 		add_child(n)
-	elif "plant" in args or "storm" in args or "cost" in args or "count" in args or "round" in args or "looks" in args or "fists" in args or "pan" in args or "one" in args or args.get("ui", "1") != "1":
-		var n: Node = load("res://dev/%s.gd" % ("pan" if "pan" in args else "one" if "one" in args else "ui" if args.get("ui", "1") != "1" else "plant" if "plant" in args else "storm" if "storm" in args else "cost" if "cost" in args or "count" in args else "round" if "round" in args else "fists" if "fists" in args else "looks")).new()
+	elif "plant" in args or "storm" in args or "cost" in args or "count" in args or "round" in args or "looks" in args or "fists" in args or "pan" in args or "one" in args or "renew" in args or "flicker" in args or args.get("ui", "1") != "1":
+		var n: Node = load("res://dev/%s.gd" % ("renew" if "renew" in args else "flicker" if "flicker" in args else "pan" if "pan" in args else "one" if "one" in args else "ui" if args.get("ui", "1") != "1" else "plant" if "plant" in args else "storm" if "storm" in args else "cost" if "cost" in args or "count" in args else "round" if "round" in args else "fists" if "fists" in args else "looks")).new()
 		n.main = main
 		n.args = args
 		add_child(n)
@@ -114,6 +135,12 @@ func settle(v: CreatureView) -> void:
 		await get_tree().process_frame
 	await get_tree().process_frame
 	await get_tree().process_frame
+
+
+## joints=2 или 3: столько суставов каждой ноге и руке.
+func more_joints(of: Sculptor) -> void:
+	if "joints" in args:
+		for i in of.parts(): of.set_joints(i, int(args.joints))
 
 
 func save(path: String) -> void:
@@ -493,6 +520,7 @@ func _shots() -> void:
 			b.preset(int(who.substr(1)))
 		else:
 			b.surprise(int(who))
+		more_joints(b)
 		main.hud.visible = "ui" in args
 		if "drawer" in args:
 			tray.open(int(args.drawer))
@@ -528,7 +556,7 @@ func _reach() -> void:
 		b.preset(who)
 		await settle(main.mine)
 		ed.look_whole()
-		for d in 9:
+		for d in Tray.PAINT:
 			tray.drawer = -1
 			tray.open(d)
 			await frames(1)
@@ -691,6 +719,7 @@ func _bend_test() -> void:
 	expect(b.nodes()[5].y > 0.02 + _rest_y(start, 5), "стопу тянут вниз: зверь становится выше")
 	main.hud.back()
 	await settle(main.mine)
+	await _joints_test(leg)
 	await stick(35, (func() -> Vector2: return foot))
 	expect(b.toes(leg) > 0 and b.parts() == n and b.bytes() != start, "копыто с лотка надевается на ногу")
 	main.hud.back()
@@ -699,6 +728,107 @@ func _bend_test() -> void:
 	for i in 8:
 		await stick(26, (func() -> Vector2: return on_body(3.0 + 0.4 * i, -0.2, 1)))
 	expect(b.parts() <= n + 6, "ног не больше шести пар: частей %d" % b.parts())
+
+
+## Кнопка карточки: сперва дождаться, пока карточка нарисуется.
+func card_button(name_: String) -> void:
+	await frames(2)
+	await click_on(main.hud.card.find_child(name_, true, false))
+	await settle(main.mine)
+	await still()
+
+
+## Суставы ноги: добавить кнопкой, потянуть новый, утолстить колесом, убрать, отменить.
+func _joints_test(leg: int) -> void:
+	var start := b.bytes()
+	ed.select(leg)
+	await frames(2)
+	var minus: RoundButton = main.hud.card.find_child("joints_minus", true, false)
+	var plus: RoundButton = main.hud.card.find_child("joints_plus", true, false)
+	expect(b.joints(leg) == 1 and minus.disabled and not plus.disabled, "у обычной ноги один сустав, и убрать его нельзя")
+	var h := b.handles(leg, false)
+	await card_button("joints_plus")
+	var k := b.handles(leg, false)
+	expect(b.joints(leg) == 2 and k.joints.size() == 5 and ed.part == leg, "плюс добавляет сустав, нога остаётся выбранной")
+	expect(k.joints[4].distance_to(h.joints[3]) < 0.03, "стопа стоит, где стояла: %.3f" % k.joints[4].distance_to(h.joints[3]))
+	await card_button("joints_plus")
+	expect(b.joints(leg) == 3 and plus.disabled, "третий сустав последний: плюс погас")
+	await card_button("joints_plus")
+	expect(b.joints(leg) == 3, "погасшая кнопка ничего не делает")
+	k = b.handles(leg, false)
+	for j: int in [2, 3]:
+		var was := b.bytes()
+		ed.select(leg) # отмена снимает выбор
+		await frames(2)
+		var at := ed.screen(b.handles(leg, false).joints[j])
+		await stroke(at, at + Vector2(45, 0))
+		var now := b.handles(leg, false)
+		expect(now.joints[j].distance_to(k.joints[j]) > 0.03, "лишний сустав %d тянется: %.3f" % [j, now.joints[j].distance_to(k.joints[j])])
+		expect(now.joints[5].distance_to(k.joints[5]) < 0.03 and now.joints[0].distance_to(k.joints[0]) < 0.03, "а стопа и бедро на месте: %.3f %.3f" % [now.joints[5].distance_to(k.joints[5]), now.joints[0].distance_to(k.joints[0])])
+		main.hud.back()
+		await settle(main.mine)
+		expect(b.bytes() == was, "отмена возвращает сустав")
+		ed.select(leg)
+		await still()
+		was = b.bytes()
+		await wheel(ed.screen(b.handles(leg, false).joints[j]), 4)
+		expect(b.bytes() != was and b.handles(leg, false).joints[5].distance_to(k.joints[5]) < 0.03, "колесо меняет толщину сустава")
+		main.hud.back()
+		await settle(main.mine)
+		await still()
+		expect(b.bytes() == was, "и отменяется одним шагом")
+	ed.select(leg)
+	await card_button("joints_minus")
+	expect(b.joints(leg) == 2, "минус убирает сустав")
+	main.hud.back()
+	expect(b.joints(leg) == 3, "отмена возвращает убранный")
+	main.hud.forth()
+	expect(b.joints(leg) == 2, "повтор убирает снова")
+	expect(_same(), "нога с лишним суставом переживает пересылку")
+	for i in 3: main.hud.back()
+	await settle(main.mine)
+	expect(b.bytes() == start, "отмена до обычной ноги")
+
+
+## Позвонки: выбрать щелчком, добавить и убрать кнопками.
+func _vertebra_test() -> void:
+	var start := b.bytes()
+	ed.select(-1)
+	await still()
+	var n := b.nodes().size()
+	await glide(ed.screen(b.nodes()[3]))
+	await frames(3)
+	expect(main.hud.card.find_child("vertebrae_plus", true, false) != null, "навёл на позвонок: внизу их число")
+	await glide(EMPTY)
+	await frames(3)
+	expect(main.hud.card.find_child("vertebrae_plus", true, false) == null, "увёл мышь: строка пропала")
+	await click(ed.screen(b.nodes()[3]))
+	expect(ed.node == 3 and b.bytes() == start, "щелчок выбирает позвонок и ничего не двигает")
+	# в покое: в позе голова поворачивается за мышью
+	var rest := b.rest_nodes()
+	await card_button("vertebrae_plus")
+	expect(b.nodes().size() == n + 1 and ed.node in [3, 4], "плюс: позвонков %d -> %d" % [n, b.nodes().size()])
+	expect(b.rest_nodes()[0].distance_to(rest[0]) < 0.02 and b.rest_nodes()[n].distance_to(rest[n - 1]) < 0.02, "голова и хвост на месте")
+	main.hud.back()
+	expect(b.bytes() == start, "отмена убирает новый позвонок")
+	main.hud.forth()
+	await settle(main.mine)
+	await click(ed.screen(b.nodes()[4]))
+	await card_button("vertebrae_minus")
+	expect(b.nodes().size() == n and ed.node >= 0, "минус убирает выбранный")
+	for i in 14:
+		if (main.hud.card.find_child("vertebrae_plus", true, false) as RoundButton).disabled: break
+		await card_button("vertebrae_plus")
+	expect(not b.can_vertebra(true) and b.nodes().size() <= 16, "сверху предел: позвонков %d" % b.nodes().size())
+	for i in 14:
+		if (main.hud.card.find_child("vertebrae_minus", true, false) as RoundButton).disabled: break
+		await card_button("vertebrae_minus")
+	expect(not b.can_vertebra(false) and b.nodes().size() >= 4, "и снизу: %d" % b.nodes().size())
+	while b.can_undo() and b.bytes() != start: main.hud.back()
+	expect(b.bytes() == start, "отмена до самого начала")
+	await click(EMPTY)
+	expect(ed.node == -1, "щелчок по пустоте снимает выбор")
+	await settle(main.mine)
 
 
 func _rest_y(bytes: PackedByteArray, i: int) -> float:
@@ -731,6 +861,8 @@ func _body_test() -> void:
 	await stroke(on_body(count - 1), on_body(count - 1) + Vector2(110, 10))
 	expect(b.nodes().size() > count, "хвост вытягивается: позвонков %d -> %d" % [count, b.nodes().size()])
 	main.hud.back()
+	await settle(main.mine)
+	await _vertebra_test()
 	var d0: float = main.camera.dist
 	await wheel(EMPTY, 3)
 	expect(main.camera.dist < d0 and b.rest_nodes() == n0, "колесо в пустоте только приближает")
@@ -954,10 +1086,14 @@ func _run() -> void:
 	var who: String = args.get("who", "p0")
 	if who.begins_with("b"):
 		b.show(FileAccess.get_file_as_bytes("/tmp/zver%s" % who.substr(1)))
-	else:
+	elif who != "last": # last: тот, кого игрок лепил последним
 		b.preset(int(who.substr(1)))
+	more_joints(b)
 	await settle(main.mine)
 	main.go(true)
+	if "bald" in args: # без травы видно ноги
+		for p: Array in main.shore._pairs:
+			for n: Node3D in p.slice(0, 3): if n is MultiMeshInstance3D: n.visible = false
 	var w: Walk = main.walk
 	var c: Orbit = main.camera
 	if "film" in args:

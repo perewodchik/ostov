@@ -555,7 +555,7 @@ impl Mesh {
 
     /// Масса, кг, центр тяжести и докуда вперёд достаёт морда. Мясо чуть легче воды, рог и коготь вдвое тяжелее.
     pub fn weigh(&self, c: &Creature) -> (f32, Vec3, f32) {
-        let (a, b) = (moment(&self.pos, &self.index), moment(&c.hard.pos, &c.hard.index));
+        let (a, b) = (moment(&self.pos, &self.index), moment(&c.hard.pos, &c.hard.solid()));
         let (m, k) = (a.0 * 1000.0, b.0.max(0.0) * 1900.0);
         let front = c.torso.section_at(0.0).0;
         // рога и усы не в счёт: голова упирается лбом и мордой

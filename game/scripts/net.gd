@@ -9,8 +9,12 @@ signal joined(slot: int)
 signal left(reason: String)
 signal body_came(slot: int, bytes: PackedByteArray)
 signal step_came(slot: int, step: Dictionary)
+## Хозяин сказал, который час и какая погода.
+signal sky_came(hour: float, kind: int, runs: bool)
 signal cry_came(slot: int, what: int)
-## Чужой удар: `kind` это blow или hit.
+## У соседа что-то в лапах: 0 пусто, 1 рыба, 2 и дальше игрок, 6 сам вырвался.
+signal hold_came(slot: int, what: int)
+## Чужой удар: `kind` это blow, bite или hit.
 signal strike_came(slot: int, m: Dictionary)
 signal player_gone(slot: int)
 signal players_changed
@@ -77,6 +81,12 @@ func blow(n: int, aim: Vector2) -> void:
 		_send(0 if state == HOST else 1, Wire.blow(slot, Time.get_ticks_msec(), n, aim))
 
 
+## Укусил или клюнул.
+func bite(n: int, aim: Vector2) -> void:
+	if _peer and state in [HOST, GUEST]:
+		_send(0 if state == HOST else 1, Wire.bite(slot, Time.get_ticks_msec(), n, aim))
+
+
 ## Попал в игрока на камне `whom`.
 func hit(whom: int, at: Vector3, push: Vector3, power: float) -> void:
 	if _peer and state in [HOST, GUEST]:
@@ -87,6 +97,18 @@ func hit(whom: int, at: Vector3, push: Vector3, power: float) -> void:
 func cry(what: int) -> void:
 	if _peer and state in [HOST, GUEST]:
 		_send(0 if state == HOST else 1, Wire.cry(slot, what))
+
+
+## Схватил, выпустил или вырвался.
+func hold(what: int) -> void:
+	if _peer and state in [HOST, GUEST]:
+		_send(0 if state == HOST else 1, Wire.hold(slot, what))
+
+
+## Небо у всех одно: его рассылает хозяин.
+func sky(hour: float, kind: int, runs: bool) -> void:
+	if _peer and state == HOST:
+		_send(0, Wire.sky(hour, kind, runs))
 
 
 func host() -> String:
@@ -235,13 +257,13 @@ func _take(from: int, bytes: PackedByteArray) -> void:
 				for other: int in _slots:
 					if other != from:
 						_send(other, Wire.step(who, m.ms, m.at, m.yaw, m.vel, m.how), false)
-		"blow", "hit":
+		"blow", "bite", "hit":
 			var who: int = _slots.get(from, -1) if state == HOST else m.who
 			if who < 0 or who == slot or who not in _bodies or state == HOST and not _fair(who, m):
 				return
 			strike_came.emit(who, m)
 			if state == HOST:
-				var on := Wire.blow(who, m.ms, m.n, m.aim) if m.kind == "blow" else Wire.hit(who, m.ms, m.whom, m.at, m.push, m.power)
+				var on := Wire.blow(who, m.ms, m.n, m.aim) if m.kind == "blow" else Wire.bite(who, m.ms, m.n, m.aim) if m.kind == "bite" else Wire.hit(who, m.ms, m.whom, m.at, m.push, m.power)
 				for other: int in _slots:
 					if other != from:
 						_send(other, on)
@@ -254,21 +276,37 @@ func _take(from: int, bytes: PackedByteArray) -> void:
 				for other: int in _slots:
 					if other != from:
 						_send(other, Wire.cry(who, m.what))
+		"hold":
+			var who: int = _slots.get(from, -1) if state == HOST else m.who
+			if who < 0 or who == slot or who not in _bodies:
+				return
+			if state == HOST and m.what in range(2, 6):
+				# хватают только того, кто рядом
+				var there: Vector3 = _step[0] if m.what - 2 == slot else _where.get(m.what - 2, [Vector3.INF, 0])[0]
+				if who not in _where or not there.is_finite() or there.distance_to(_where[who][0]) > 9.0:
+					return
+			hold_came.emit(who, m.what)
+			if state == HOST:
+				for other: int in _slots:
+					if other != from:
+						_send(other, Wire.hold(who, m.what))
+		"sky" when state == GUEST and from == 1:
+			sky_came.emit(m.hour, m.sky, m.runs)
 		"bye" when state == GUEST:
 			_bodies.erase(m.who)
 			player_gone.emit(m.who)
 			players_changed.emit()
 		"other_version":
 			if state == JOINING:
-				leave("На том компьютере другая версия игры. Поставь на оба одну и ту же.")
+				leave("На том компьютере другая версия игры. Обновите игру на обоих.")
 
 
-## Хозяин проверяет чужой удар: бьёт не чаще, чем умеют руки, и попадает только в тех, кто рядом.
+## Хозяин проверяет чужой удар или укус: бьёт не чаще, чем умеют руки и рот вместе, и попадает только в тех, кто рядом.
 func _fair(who: int, m: Dictionary) -> bool:
 	if who not in _where or _where[who][1] == 0:
 		return false # со стола редактора не бьют
 	var last: Array = _blows.get(who, [-9999, 0, -9999])
-	if m.kind == "blow":
+	if m.kind != "hit":
 		# по часам бившего: на плохой связи два честных удара приходят разом
 		if absi(m.ms - last[2]) < 90:
 			return false

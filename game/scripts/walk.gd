@@ -2,18 +2,28 @@ class_name Walk
 extends CharacterBody3D
 # Ноги игрока: решает, куда и как быстро бежать. Самим шагом занята походка (crates/motion).
 # WASD или стрелки, Shift рывок, Ctrl шагом, пробел прыжок. Геймпад тоже подходит.
+# С крыльями пробел в воздухе поднимает в полёт: держишь, и он машет и набирает высоту, отпустил, и планирует,
+# Ctrl складывает крылья и пикирует. Садится сам, как только коснётся земли.
 
 signal landed(speed: float)
 ## Налетел на твёрдое: место, скорость удара в м/с, что это: 0 камень, 1 дерево, 2 другой зверь.
 signal bumped(at: Vector3, speed: float, what: int)
+## Поднялся на крыло или сел.
+signal flew(on: bool)
+## Вырвался из чужих лап.
+signal broke
 
 const GRAVITY := 11.5
+## Выше этого над землёй не поднимается, м.
+const SKY := 26.0
 
 var view: CreatureView
 var camera: Orbit
 var on := false
 var yaw := 0.0
 var air := false
+## Летит на крыльях.
+var fly := false
 ## Скорость вперёд, м/с.
 var speed := 0.0
 ## Куда повернуться стоя, рад: так зверь доворачивается к тому, кого бьёт. NAN: никуда.
@@ -24,6 +34,20 @@ var puppet: Variant = null
 var hull := Hull.new()
 var others: Callable = func() -> Array[Hull]: return []
 
+var updraft: Updraft
+## Тянет лапы к воде: над ней летит ниже обычного.
+var reaching := false
+## Добыча совсем рядом: к ней чуть подтягивает, иначе с крыла в рыбу не попасть.
+var lure := Vector3.INF
+## Насколько тяжела ноша в лапах против своего веса.
+var load := 0.0
+## Кто-то несёт: отдаёт место, где его лапы. Пусто, если сам по себе.
+var carrier := Callable()
+var _tugs := 0
+
+## Большие камни берега, их список держит Shore.
+var boulders: Array[Dictionary] = []
+var _clear := -1.0
 var _spin := 0.0
 var _want_jump := 0.0
 var _ground := 0.0
@@ -36,6 +60,7 @@ var _push := Vector3.ZERO # куда несёт помимо своей воли
 var _grade := 0.0
 var _quiet := 0.0
 var _tossed := false # подбросило, хотя лапы ещё на земле
+var _aloft := 0.0 # сколько секунд уже не касается земли
 var _jam := 0.0 # сколько секунд хочет идти, а не выходит
 
 
@@ -66,7 +91,26 @@ func start(at: Vector3, turn: float) -> void:
 	_spin = 0.0
 	_floor_y = at.y
 	air = false
+	fly = false
 	face = NAN
+	reaching = false
+	load = 0.0
+	carrier = Callable()
+
+
+## Через камень ниже своего брюха зверь идёт, как через кочку: лапы ступают на него или рядом, а туловище проходит сверху.
+func _step_over(clear: float) -> void:
+	if absf(clear - _clear) < 0.02 or boulders.is_empty():
+		return
+	_clear = clear
+	var low: Array[RID] = []
+	for b in boulders:
+		if b.high < clear:
+			add_collision_exception_with(b.body)
+			low.append(b.lump.get_rid())
+		else:
+			remove_collision_exception_with(b.body)
+	hull.pass_over(low)
 
 
 ## Толчок в м/с, каким он вышел бы для зверя в 150 кг: лёгкий отлетит дальше, тяжёлый едва качнётся.
@@ -104,9 +148,24 @@ func _process(dt: float) -> void:
 	if f != _frame:
 		_frame = f
 		fit(_shape, _col, f)
+	_step_over(view.body.clear())
 	var pace := view.body.paces()
 	var w := _wish()
+	if carrier.is_valid():
+		_hang(dt, w, f)
+		return
 	var way := Vector2(w.x, w.y)
+	var wing := view.body.wings()
+	if not fly and wing > 0.0 and air and _aloft > 0.12 and w.w > 0.5 and (not _was_space or velocity.y < 1.5):
+		fly = true
+		# первый взмах подхватывает
+		velocity.y = maxf(velocity.y, 1.5 + 1.5 * wing)
+		flew.emit(true)
+	camera.flying = fly
+	view.body.set_flying(fly)
+	if fly:
+		_soar(dt, w, wing, f, pace)
+		return
 	# камера смотрит на зверя, значит «вперёд» от неё
 	var toward := camera.yaw + PI - atan2(way.x, way.y) if way else yaw if is_nan(face) else face
 	# шагом, бегом и рывком: насколько отклонён стик или зажат Ctrl
@@ -156,6 +215,11 @@ func _process(dt: float) -> void:
 	else:
 		# вода держит и тормозит падение
 		velocity.y = (velocity.y - GRAVITY * (1.0 - 0.7 * sunk) * dt) * exp(-dt * 2.5 * sunk)
+	# упал со скалы в глубину: всплывает и гребёт к берегу
+	var deep_ := Land.water() - clampf(f.y * 0.95, 0.25, 1.6)
+	if position.y < deep_ and Land.height(position.x, position.z) < deep_ - 0.1:
+		velocity.y = maxf(velocity.y, lerpf(velocity.y, clampf((deep_ + 0.05 - position.y) * 4.0, 0.0, 3.0), 1.0 - exp(-dt * 6.0)))
+		_ground = 0.12
 	_tossed = false
 	velocity = _stay_ashore(velocity, f)
 	if velocity.y <= 0.0:
@@ -178,8 +242,12 @@ func _process(dt: float) -> void:
 		if (fix[0] as Vector3).length() > 0.001:
 			move_and_collide(fix[0])
 		yaw = wrapf(yaw + fix[1], -PI, PI)
-	if position.y < Land.height(position.x, position.z) - 1.5:
-		position.y = Land.height(position.x, position.z) + 0.3
+	# что бы ни толкнуло, под землю не уходит: столкновения ловят не всякий рывок, а высота земли известна точно
+	var land := Land.height(position.x, position.z)
+	if position.y < land - 0.06:
+		position.y = land
+		velocity.y = maxf(velocity.y, 0.0)
+		falling = maxf(falling, -0.5)
 	# упёрся в камень: скорость теряется, лапы не перебирают впустую
 	var real := get_real_velocity()
 	speed = minf(speed, maxf((Vector3(real.x, 0, real.z) - _push - out).dot(fwd), 0.0) + 14.0 * dt)
@@ -189,6 +257,7 @@ func _process(dt: float) -> void:
 	_jam = clampf(_jam + (dt if held else -dt * 0.6), 0.0, 1.0)
 	var was := air
 	air = not is_on_floor() and (_ground < 0.02 or velocity.y > 0.5)
+	_aloft = _aloft + dt if air else 0.0
 	if was and not air:
 		landed.emit(-falling)
 		camera.bump(-falling * clampf(pow(hull.kilos / 150.0, 0.3), 0.6, 1.7))
@@ -198,6 +267,141 @@ func _process(dt: float) -> void:
 	_floor_y = position.y if air or was else lerpf(_floor_y, position.y, 1.0 - exp(-dt * 16.0))
 	view.stride(dt, Vector3(position.x, _floor_y, position.z), yaw, Vector3(velocity.x, falling if was != air else velocity.y, velocity.z) if air or was else fwd * speed + _push + out.limit_length(went), air)
 	camera.follow(view.position, yaw, speed / pace.z, f, velocity)
+
+
+## Кадр полёта. `wing`: насколько крылья велики для этого веса, от 0 до 1: у тяжёлого с маленькими крыльями
+## выходит только планировать.
+func _soar(dt: float, w: Vector4, wing: float, f: Vector3, pace: Vector4) -> void:
+	var way := Vector2(w.x, w.y)
+	var toward := camera.yaw + PI - atan2(way.x, way.y) if way else yaw
+	var flap := w.w > 0.5
+	var dive := Input.is_physical_key_pressed(KEY_CTRL) if puppet == null else way.length() < 0.5 and w.z > 0.5
+	var cruise := clampf(pace.z * 0.7 + 3.5 + 2.0 * wing, 6.0, 13.0)
+	var top := cruise * (1.45 if w.z > 0.5 else 1.0) * way.length() if way else cruise * 0.35
+	if dive:
+		top = cruise * 1.7
+	speed = move_toward(speed, top, (7.0 if top > speed else 3.5) * dt)
+	# чем быстрее летит, тем шире разворот
+	var off := angle_difference(yaw, toward)
+	var limit := lerpf(2.6, 1.3, clampf(speed / (cruise * 1.5), 0.0, 1.0))
+	_spin = lerpf(_spin, clampf(off * 3.0, -limit, limit), 1.0 - exp(-dt * 4.0))
+	if reaching: # на охоте вертится круче
+		_spin = lerpf(_spin, clampf(off * 4.0, -limit * 1.6, limit * 1.6), 1.0 - exp(-dt * 6.0))
+	var turn := _spin * dt
+	var hold := clampf(speed / cruise, 0.0, 1.0)
+	# на крыле держит скорость: замер в воздухе, и начинает проседать
+	var rise := -(0.55 + 1.4 * (1.0 - wing)) - 1.6 * (1.0 - hold)
+	if flap:
+		rise = lerpf(-0.4, 4.6, wing)
+	if dive:
+		rise = -9.0
+	# тёплый воздух поднимает сам, крыльями можно не махать
+	var warm := updraft.lift(position) if updraft and not dive and not reaching else 0.0
+	rise += warm * lerpf(0.6, 1.0, wing)
+	if flap and load > 0.0:
+		rise -= 2.2 * load
+	var land := Land.height(position.x, position.z)
+	# под ним может быть скала: на неё садятся, даже если вокруг глубина
+	var ray := PhysicsRayQueryParameters3D.create(position + Vector3.UP * 0.5, position + Vector3.DOWN * 40.0, 1)
+	ray.exclude = [get_rid()]
+	var under := get_world_3d().direct_space_state.intersect_ray(ray)
+	var perch: float = under.position.y if under else land
+	var deep := land < Land.water() - clampf(f.y * 0.95, 0.25, 1.6) and perch < Land.water() + 0.15
+	var below := maxf(maxf(land, perch), Land.water())
+	# выше не поднимает, а над глубиной сам держится над водой: садиться там некуда
+	rise = minf(rise, (SKY - (position.y - below)) * 0.8)
+	if reaching:
+		# на охоте скользит лапами над самой водой или землёй и не садится
+		if not flap: rise = -2.8
+		rise = maxf(rise, (below + 0.12 - position.y) * 4.0)
+		if lure.is_finite():
+			var pull := Vector3(lure.x - position.x, 0, lure.z - position.z)
+			_push += pull.limit_length(1.0) * 14.0 * dt
+	elif deep:
+		rise = maxf(rise, (0.9 + 0.3 * f.y - (position.y - Land.water())) * 3.0) if position.y - Land.water() < 2.5 + 0.3 * f.y else rise
+	velocity.y = lerpf(velocity.y, rise, 1.0 - exp(-dt * (2.6 if rise > velocity.y else 2.0)))
+	_push *= exp(-dt * 1.5)
+	var fwd := Vector3(sin(yaw + turn), 0, cos(yaw + turn))
+	var v := fwd * speed + _push + Vector3(0, velocity.y, 0)
+	# край мира мягко заворачивает назад
+	var r := Vector3(position.x + 1.0, 0, position.z + 4.0)
+	var out := r.normalized()
+	if v.dot(out) > 0.0:
+		v -= out * v.dot(out) * smoothstep(62.0, 72.0, r.length())
+	hull.at = position
+	hull.yaw = yaw
+	hull.vel = v
+	hull.firm = true
+	hull.slim = 1.0
+	var go := hull.slide(get_world_3d().direct_space_state, v * dt, turn, dt, others.call())
+	velocity = Vector3(go[0].x / dt, v.y, go[0].z / dt)
+	yaw = wrapf(yaw + go[1], -PI, PI)
+	_knock(dt)
+	floor_snap_length = 0.0
+	var falling := velocity.y
+	move_and_slide()
+	land = Land.height(position.x, position.z)
+	var touched := is_on_floor()
+	if position.y < land:
+		position.y = land
+		touched = true
+	var real := get_real_velocity()
+	speed = minf(speed, maxf((Vector3(real.x, 0, real.z) - _push).dot(fwd), 0.0) + 14.0 * dt)
+	_was_space = flap
+	_want_jump = 0.0
+	_floor_y = position.y
+	air = true
+	if touched and falling <= 0.2 and not reaching:
+		fly = false
+		air = false
+		_ground = 0.12
+		_aloft = 0.0
+		_floor_y = position.y
+		speed = minf(speed, pace.z)
+		view.body.set_flying(false)
+		landed.emit(clampf(-falling, 1.0, 9.0))
+		flew.emit(false)
+		camera.bump(clampf(-falling, 0.0, 6.0))
+	else:
+		velocity.y = falling
+	view.stride(dt, position, yaw, velocity, air)
+	camera.follow(view.position, yaw, clampf(speed / (cruise * 1.45), 0.0, 1.0), f, velocity)
+
+
+## Висит в чужих лапах. Пробел несколько раз подряд: вырывается.
+func _hang(dt: float, w: Vector4, f: Vector3) -> void:
+	var space := w.w > 0.5
+	if space and not _was_space: _tugs += 1
+	_was_space = space
+	var at: Vector3 = carrier.call()
+	if _tugs >= 5 or not at.is_finite():
+		drop()
+		broke.emit()
+		return
+	if fly:
+		fly = false
+		flew.emit(false)
+	air = true
+	_aloft = 0.0
+	view.body.set_flying(false)
+	camera.flying = true
+	var to := at - Vector3.UP * f.z * 0.95
+	to.y = maxf(to.y, Land.height(to.x, to.z))
+	velocity = velocity.lerp((to - position) / maxf(dt, 0.004), 0.3).limit_length(30.0)
+	position = to
+	_floor_y = to.y
+	speed = 0.0
+	view.stride(dt, position, yaw + 0.12 * sin(Time.get_ticks_msec() * 0.004), velocity, true)
+	camera.follow(view.position, yaw, 0.5, f, velocity)
+
+
+## Отпустили или вырвался: дальше летит по инерции.
+func drop() -> void:
+	carrier = Callable()
+	_tugs = 0
+	velocity = velocity.limit_length(9.0)
+	_push = Vector3(velocity.x, 0, velocity.z) * 0.6
+	_aloft = 0.0
 
 
 ## Удар о твёрдое: толчок в эту сторону пропадает, на бегу чуть отбрасывает назад.

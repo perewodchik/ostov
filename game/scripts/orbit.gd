@@ -17,6 +17,9 @@ var aside := 0.0
 const LENS := 24.0
 ## Бежит следом за зверем, а не стоит у стола.
 var chase := false
+## Зверь летит: камера отъезжает и не отстаёт по высоте.
+var flying := false
+var soar := 0.0
 var _idle := 9.0 # сколько секунд мышь не трогали
 var _rush := 0.0
 var _rest := 0.0
@@ -69,6 +72,7 @@ func start_chase(size: Vector3, behind: float, tail := 0.0) -> void:
 
 func stop_chase() -> void:
 	chase = false
+	flying = false
 	_rush = 0.0
 	_lens(false)
 
@@ -142,14 +146,15 @@ func _process(dt: float) -> void:
 	dt = minf(dt, 0.04) # пропущенный кадр не должен раскачать пружины
 	_slow = maxf(_slow - dt * 0.9, 0.0)
 	var k := 1.0 - exp(-dt * lerpf(14.0, 4.0, _slow))
-	_now = _now.lerp(Vector3(yaw, pitch, dist * (1.0 + 0.16 * _rush)), k)
+	_now = _now.lerp(Vector3(yaw, pitch, dist * (1.0 + 0.16 * _rush + 0.45 * soar)), k)
+	soar = move_toward(soar, float(flying and chase), dt * 0.9)
 	v_offset = lerpf(v_offset, _shift(roof - covered), k)
 	h_offset = lerpf(h_offset, _shift(-aside), k)
 	fov = lerpf(fov, 50.0 + 9.0 * smoothstep(0.55, 1.0, _rush) if chase else LENS, 1.0 - exp(-dt * 4.0))
 	if chase:
 		# вдоль земли камера держится крепче, чем вверх и вниз: прыжки и кочки её не трясут
 		var flat := 1.0 - exp(-dt * 9.0)
-		var up := 1.0 - exp(-dt * 4.0)
+		var up := 1.0 - exp(-dt * lerpf(4.0, 9.0, soar))
 		_look = Vector3(lerpf(_look.x, target.x, flat), lerpf(_look.y, target.y, up), lerpf(_look.z, target.z, flat))
 		_kick_v += (-_kick * 130.0 - _kick_v * 14.0) * dt
 		_kick += _kick_v * dt

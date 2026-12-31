@@ -160,8 +160,16 @@ func _fists() -> void:
 		await secs(0.8)
 		var at: Vector3 = home + Vector3(0, 0, main.mine.body.reach_out(0.8) + 0.5)
 		at.y = Land.height(at.x, at.z)
+		main.sounds.played.clear()
+		main.sounds._quiet.clear()
+		main.sounds._met.clear()
+		main.sounds._beast(main.mine).murmur = 99.0
 		await f.foe("p1", at, PI * 0.5)
-		await secs(1.0)
+		await secs(2.2)
+		robot.expect(main.sounds.played.get("cry%d" % Sounds.CALL, 0) == 1, who + ": увидел соседа и поздоровался один раз")
+		main.net.cry_came.emit(1, Sounds.ROAR)
+		await secs(3.0)
+		robot.expect(main.sounds.played.get("cry%d" % Sounds.CALL, 0) == 2, who + ": ответил на рык соседа")
 		for n in 3:
 			main.far[1].set_meta("at", at)
 			main.far[1].set_meta("push", Vector3.ZERO)
@@ -170,6 +178,19 @@ func _fists() -> void:
 			await f.blow(Vector2(home.x, home.z), 0.0, n)
 			print("кадр ", who, " удар ", n, ": ", ", ".join(log_), "  ", main.sounds.played)
 			robot.expect(main.sounds.played.get("hit_body", 0) == 1, "шлепок ровно один")
+		var tooth: String = {3: "bite_beak", 4: "bite_jaws", 5: "bite_trunk"}[main.mine.body.mouth()]
+		main.far[1].set_meta("at", at)
+		main.far[1].set_meta("push", Vector3.ZERO)
+		log_.clear()
+		main.sounds.played.clear()
+		await f.blow(Vector2(home.x, home.z), 0.0, 0, 0.13, true)
+		print("кадр ", who, " укус: ", ", ".join(log_), "  ", main.sounds.played)
+		robot.expect(main.sounds.played.get(tooth, 0) == 1 and main.sounds.played.get("hit_body", 0) == 1, "укус: рот щёлкнул один раз и попал")
+		main.sounds.played.clear()
+		for n in 8:
+			await f.blow(Vector2(home.x, home.z), 0.0, n)
+		var effort: int = main.sounds.played.get("cry%d" % Sounds.EFFORT, 0) + main.sounds.played.get("cry%d" % Sounds.SNARL, 0)
+		robot.expect(effort > 0 and effort < 8, "кряхтит на ударе, но не каждый раз: %d из 8" % effort)
 		main._forget(1)
 		main.strikes._live.clear()
 	await f.wear(main.mine, "p0")
@@ -283,7 +304,7 @@ func _film() -> void:
 				main.strikes.press(true)
 				main.strikes._process(0.0)
 				main.strikes.press(false)
-				main.strikes._want = 0.0
+				main.strikes._want = [0.0, 0.0]
 			if t >= roar:
 				roar = 99.0
 				Sounds.cry(main.mine, Sounds.ROAR)

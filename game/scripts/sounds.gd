@@ -6,7 +6,8 @@ extends Node
 ## Зверь подал голос по клавише: об этом должен узнать сосед.
 signal called(what: int)
 
-enum { MURMUR, GLAD, ROAR, EFFORT, OOF, PAIN }
+enum { MURMUR, GLAD, ROAR, EFFORT, OOF, PAIN, CALL, SNARL }
+const CRIES := 8
 
 const PLACE := "res://sounds/"
 const SETTINGS := "user://sound.cfg"
@@ -87,7 +88,7 @@ func _ready() -> void:
 		p.bus = TRACKS[3]
 		add_child(p)
 		_flat.append(p)
-	for what: String in ["surf", "wind", "insects"]:
+	for what: String in ["surf", "wind", "insects", "rain"]:
 		var p := AudioStreamPlayer.new()
 		p.bus = TRACKS[2]
 		p.volume_db = -60.0
@@ -113,7 +114,7 @@ func _later() -> void:
 	if main.get("strikes"):
 		hear_strikes(main.get("strikes"))
 	called.connect(main.net.cry)
-	main.net.cry_came.connect(func(slot: int, what: int) -> void: cry(main.views.get(slot), what))
+	main.net.cry_came.connect(_heard)
 	var walk: Walk = main.walk
 	if walk.has_signal("bumped"):
 		walk.connect("bumped", func(at: Vector3, speed: float, what: int) -> void:
@@ -129,6 +130,10 @@ func _later() -> void:
 
 ## Кто объявляет удары: сигналы `swung` и `landed`, см. docs/07-strike.md.
 func hear_strikes(from: Object) -> void:
+	if from.has_signal("began"):
+		from.connect("began", _strain)
+	if from.has_signal("snapped"):
+		from.connect("snapped", bite)
 	if from.has_signal("swung"):
 		from.connect("swung", swing)
 	if from.has_signal("landed"):
@@ -256,7 +261,7 @@ func _beast(view: CreatureView) -> Dictionary:
 	if view not in _beasts:
 		var b := {
 			kilos = 60.0, heavy = 0.4, legs = 4, air = false, high = 0.0, step = 0.0, tune = 0.2, bytes = PackedByteArray(), parts = -1,
-			voice = null, cries = [[], [], [], [], [], []], was = -1, drag = null, dragged = "", murmur = randf_range(9.0, 20.0), mouth = null,
+			voice = null, cries = [[], [], [], [], [], [], [], []], was = -1, drag = null, dragged = "", murmur = randf_range(4.0, 9.0), mouth = null,
 		}
 		if ClassDB.class_exists("Voice"):
 			b.voice = ClassDB.instantiate("Voice")
@@ -266,6 +271,7 @@ func _beast(view: CreatureView) -> Dictionary:
 		view.fell.connect(func(at: Vector3, speed: float, _r: float, _way: Vector3) -> void: _touch_down(view, at, speed))
 		view.lifted.connect(func(at: Vector3, _r: float, force: float, _way: Vector3) -> void: _pull_out(view, at, force))
 		view.changed.connect(func() -> void: b.tune = 0.35)
+		view.flapped.connect(_flap)
 		view.tree_exited.connect(func() -> void: _beasts.erase(view))
 	return _beasts[view]
 
@@ -376,14 +382,36 @@ func _touch_down(view: CreatureView, at: Vector3, speed: float) -> void:
 		if on in ["sand", "wet"] and k > 0.45:
 			_at(_pick("hit_ground"), at, lerpf(-22.0, -7.0, k) + lerpf(-4.0, 3.0, h), lerpf(1.2, 0.75, h))
 	if k > 0.55 and randf() < 0.8:
-		_cry(view, OOF, -2.0)
+		_cry(view, OOF)
+	elif k > 0.12 and randf() < 0.45 and _may("land%d" % view.get_instance_id(), 2.5):
+		_cry(view, EFFORT, -3.0)
+
+
+## Напрягся на замахе. Не каждый раз и не одинаково: то кряхтит, то огрызается.
+func _strain(view: CreatureView, how: int) -> void:
+	if how == 6:
+		# рта нет: из всего укуса остаётся короткий звук в нос
+		_cry(view, SNARL if randf() < 0.5 else EFFORT, 1.0)
+	elif randf() < (0.55 if how >= 3 else 0.42) and _may("strain%d" % view.get_instance_id(), 0.9):
+		_cry(view, SNARL if randf() < (0.65 if how >= 3 else 0.35) else EFFORT, randf_range(-3.0, 0.0))
+
+
+## Рот сомкнулся: клюв клацнул, пасть захлопнулась, хобот шлёпнул. Чем зверь тяжелее, тем ниже.
+func bite(view: CreatureView, at: Vector3, power: float, how: int) -> void:
+	if how < 3 or how > 5:
+		return
+	var h: float = _beast(view).heavy
+	_at(_pick(["bite_beak", "bite_jaws", "bite_trunk"][how - 3]), at, lerpf(-4.0, 3.0, clampf(power, 0.0, 1.0)), lerpf(1.35, 0.72, h) * randf_range(0.94, 1.07), 6.0)
 
 
 ## Рука или голова пошла вперёд.
+## Мах крыльев: чем больше зверь, тем ниже и тяжелее воздух.
+func _flap(at: Vector3, power: float) -> void:
+	_at(_pick("swing_big"), at, lerpf(-10.0, -3.0, power), lerpf(0.80, 0.46, power) * randf_range(0.95, 1.06), 7.0)
+
+
 func swing(view: CreatureView, at: Vector3, power: float, how := 0) -> void:
-	_at(_pick("swing_big" if how > 0 or power > 0.6 else "swing"), at, lerpf(-9.0, 2.0, clampf(power, 0.0, 1.0)) - (4.0 if how == 2 else 0.0), lerpf(1.35, 0.72, clampf(power, 0.0, 1.0)) * randf_range(0.93, 1.07))
-	if power > 0.35 and randf() < 0.4:
-		_cry(view, EFFORT, -5.0)
+	_at(_pick("swing_big" if how in [1, 2, 5] or power > 0.6 else "swing"), at, lerpf(-9.0, 2.0, clampf(power, 0.0, 1.0)) - (4.0 if how >= 2 else 0.0), lerpf(1.35, 0.72, clampf(power, 0.0, 1.0)) * randf_range(0.93, 1.07))
 
 
 ## Кому попало: зверь рядом с местом удара, но не тот, кто бил.
@@ -415,7 +443,7 @@ static func hit(at: Vector3, what: String, power: float) -> void:
 			me._at(me._pick("step_grass"), at, db + 3.0, pitch * 0.85)
 
 
-## Голос зверя: 0 бормочет, 1 рад, 2 рык, 3 толкнулся, 4 тяжело сел, 5 больно.
+## Голос зверя: 0 бормочет, 1 рад, 2 рык, 3 толкнулся, 4 тяжело сел, 5 больно, 6 зовёт, 7 огрызнулся.
 static func cry(view: CreatureView, what: int) -> void:
 	if me and view:
 		me._cry(view, what)
@@ -423,22 +451,24 @@ static func cry(view: CreatureView, what: int) -> void:
 
 func _cry(view: CreatureView, what: int, db := 0.0) -> void:
 	var b := _beast(view)
-	var list: Array = b.cries[clampi(what, 0, 5)]
+	var list: Array = b.cries[clampi(what, 0, CRIES - 1)]
 	if list.is_empty():
 		return
 	# рык и боль перебивают, остальное ждёт, пока зверь договорит
 	if b.mouth and b.mouth.playing and b.mouth.get_meta("whose", null) == view:
-		if what in [MURMUR, GLAD, EFFORT, OOF] or b.mouth.get_meta("what", 0) == what:
+		if what in [MURMUR, GLAD, EFFORT, OOF, CALL, SNARL] or b.mouth.get_meta("what", 0) == what:
 			return
 		b.mouth.stop()
 	var i := randi() % list.size()
 	if list.size() > 1 and i == b.was:
 		i = (i + 1) % list.size()
 	b.was = i
-	b.murmur = randf_range(14.0, 34.0)
+	b.murmur = randf_range(9.0, 20.0)
 	played["cry%d" % what] = played.get("cry%d" % what, 0) + 1
 	var head := view.global_transform * (view.body.nodes()[0] as Vector3)
-	b.mouth = _at(list[i], head, db, randf_range(0.96, 1.04), 14.0 if what == ROAR else 6.0)
+	# рот открыт, пока зверь кричит: на рыке во всю ширь, на бормотании чуть-чуть
+	view.body.say([0.22, 0.5, 1.0, 0.35, 0.5, 0.85, 0.9, 0.7][clampi(what, 0, CRIES - 1)], list[i].get_length())
+	b.mouth = _at(list[i], head, db, randf_range(0.96, 1.04), 14.0 if what == ROAR else 10.0 if what == CALL else 6.0)
 	if b.mouth:
 		b.mouth.set_meta("whose", view)
 		b.mouth.set_meta("what", what)
@@ -485,7 +515,7 @@ func _learn(view: CreatureView, b: Dictionary, dt: float) -> void:
 	b.parts = many
 	if b.voice:
 		b.fresh = 1
-		b.kept = [false, false, false, false, false, false]
+		b.kept = [false, false, false, false, false, false, false, false]
 		b.voice.tune(bytes, b.kilos)
 
 
@@ -498,11 +528,45 @@ func _live(view: CreatureView, b: Dictionary, air: bool, pace: float, dt: float)
 		_take_off(view)
 	b.air = air
 	_drag(view, b, pace, air, dt)
-	if not moving and not air:
-		b.murmur -= dt
-		if b.murmur <= 0.0:
-			_cry(view, MURMUR, -4.0)
-			b.murmur = maxf(b.murmur, 6.0)
+	# на берегу зверь подаёт голос и сам: стоя чаще, на бегу реже
+	b.murmur -= dt * (0.4 if moving or air else 1.0)
+	if b.murmur <= 0.0:
+		b.murmur = randf_range(9.0, 20.0)
+		if view == main.mine and main.walk.on and randf() < 0.45:
+			call_out(CALL)
+		elif not moving and not air:
+			_cry(view, MURMUR)
+
+
+## Мой зверь подаёт голос, и сосед слышит то же самое.
+func call_out(what: int) -> void:
+	_cry(main.mine, what)
+	called.emit(what)
+
+
+## Сосед подал голос. На рык мой зверь отзывается, но зовом, а не рыком: иначе они перекликались бы без конца.
+func _heard(slot: int, what: int) -> void:
+	var v: CreatureView = main.views.get(slot)
+	cry(v, what)
+	if what == ROAR and v and main.walk.on and v.global_position.distance_to(main.mine.global_position) < 30.0 and _may("answer", 5.0):
+		_reply = randf_range(0.7, 1.4)
+
+
+## Увидел соседа рядом: здоровается. Снова поздоровается, только если они разошлись и встретились опять.
+func _meet_friends(dt: float) -> void:
+	if _reply > 0.0:
+		_reply -= dt
+		if _reply <= 0.0 and main.walk.on:
+			call_out(CALL)
+	for slot: int in main.far:
+		var f: FarWalk = main.far[slot]
+		var far := INF if f.home or not main.walk.on else f.view.global_position.distance_to(main.mine.global_position)
+		if far > 16.0:
+			_met.erase(slot)
+		elif far < 10.0 and slot not in _met:
+			_met[slot] = true
+			if _reply <= 0.0 and _may("greet", 12.0):
+				_reply = randf_range(0.3, 0.9)
 
 
 # --- берег
@@ -533,7 +597,7 @@ func _shore(dt: float) -> void:
 	var soft := 1.0 - exp(-dt * 1.6)
 	var k := smoothstep(0.0, 40.0, _sea + high)
 	var open := clampf(Land.grass(ear.x, ear.z), 0.0, 1.0)
-	var want := {surf = lerpf(-7.0, -21.0, sqrt(k)), wind = lerpf(-15.0, -9.0, k), insects = lerpf(-33.0, -21.0, open * k)}
+	var want := {surf = lerpf(-7.0, -21.0, sqrt(k)), wind = lerpf(-15.0, -9.0, k) + (1.8 * main.updraft.lift(main.walk.position) if main.walk.fly else 0.0), insects = lerpf(-33.0, -21.0, open * k) + 5.0 * main.weather.dark() - 25.0 * main.weather.rain, rain = lerpf(-60.0, -8.0, sqrt(main.weather.rain))}
 	for what: String in _rings:
 		var p: AudioStreamPlayer = _rings[what]
 		p.volume_db = lerpf(p.volume_db, want[what], soft)
@@ -665,6 +729,8 @@ func _hands(dt: float) -> void:
 
 # --- каждый кадр
 
+var _reply := 0.0 # через сколько отозваться
+var _met := {} # с кем уже поздоровался
 var _walking := false
 var _friends := 1
 
@@ -682,6 +748,7 @@ func _process(dt: float) -> void:
 			_live(v, b, f.air, 0.0 if f.home else f.pace, dt)
 		else:
 			_live(v, b, false, 0.0, dt)
+	_meet_friends(dt)
 	if walk.on != _walking:
 		_walking = walk.on
 		_desk("go_out" if _walking else "go_home", -4.0)
@@ -702,8 +769,7 @@ func _unhandled_key_input(e: InputEvent) -> void:
 		save()
 	elif e.physical_keycode == KEY_R and main.walk.on:
 		if _may("roar", 1.1):
-			_cry(main.mine, ROAR)
-			called.emit(ROAR)
+			call_out(ROAR)
 	elif e.is_command_or_control_pressed() and not main.walk.on and e.physical_keycode in [KEY_Z, KEY_Y]:
 		var back: bool = e.physical_keycode == KEY_Z and not e.shift_pressed
 		if (main.mine.body.can_undo() if back else main.mine.body.can_redo()) and _may("undo" if back else "redo", 0.03):

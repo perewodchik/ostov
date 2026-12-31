@@ -37,7 +37,7 @@ func _material(which: String) -> ShaderMaterial:
 
 func _light() -> void:
 	_sun.look_at_from_position(Vector3(-0.75, 0.72, 0.80), Vector3.ZERO)
-	_sun.light_color = Color(1.0, 0.89, 0.74)
+	_sun.light_color = Color(1.0, 0.905, 0.79)
 	_sun.light_energy = 3.5
 	_sun.light_angular_distance = 0.55
 	_sun.shadow_enabled = true
@@ -51,19 +51,22 @@ func _light() -> void:
 
 	var sky := Sky.new()
 	sky.sky_material = _material("sky")
-	sky.process_mode = Sky.PROCESS_MODE_QUALITY
+	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL # небо меняется весь день, и считать его разом было бы заметно
 	sky.radiance_size = Sky.RADIANCE_SIZE_256
 	var env := _env
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.72
+	env.ambient_light_energy = 0.86
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_white = 6.0
 	env.tonemap_exposure = 1.0
 	env.ssao_enabled = true
-	env.ssao_radius = 0.55
-	env.ssao_intensity = 1.8
+	env.ssao_radius = 0.40
+	env.ssao_intensity = 2.4
+	env.ssao_detail = 0.8
+	# и на солнце под камнем и стеблем темно: иначе всё будто приклеено к песку
+	env.ssao_light_affect = 0.22
 	env.ssil_enabled = true
 	env.ssil_radius = 2.5
 	env.fog_enabled = true
@@ -101,14 +104,14 @@ static func _grade() -> ImageTexture3D:
 				var l := c.dot(Vector3(0.2126, 0.7152, 0.0722))
 				# зелень и синева спокойнее, тёплое сочнее: взгляд держится на звере
 				var cold := clampf((maxf(c.y, c.z) - c.x) * 2.2, 0.0, 1.0)
-				c = Vector3.ONE * l + (c - Vector3.ONE * l) * lerpf(1.16, 0.90, cold)
+				c = Vector3.ONE * l + (c - Vector3.ONE * l) * lerpf(1.06, 0.88, cold)
 				c.x += 0.035 * clampf((c.y - maxf(c.x, c.z)) * 3.0, 0.0, 1.0) * smoothstep(0.03, 0.25, l)
 				# мягкая S-кривая вокруг середины, чёрное остаётся чёрным
-				var s := func(x: float) -> float: return lerpf(clampf(x, 0.0, 1.0), smoothstep(0.0, 1.0, clampf(x, 0.0, 1.0)), 0.36)
+				var s := func(x: float) -> float: return lerpf(clampf(x, 0.0, 1.0), smoothstep(0.0, 1.0, clampf(x, 0.0, 1.0)), 0.30)
 				c = Vector3(s.call(c.x), s.call(c.y), s.call(c.z))
 				var dark := (1.0 - smoothstep(0.0, 0.45, l)) * smoothstep(0.0, 0.08, l)
 				var bright := smoothstep(0.45, 0.95, l)
-				c += Vector3(-0.014, 0.006, 0.022) * dark + Vector3(0.030, 0.008, -0.040) * bright
+				c += Vector3(-0.014, 0.006, 0.022) * dark + Vector3(0.014, 0.004, -0.014) * bright
 				img.set_pixel(r, g, Color(clampf(c.x, 0, 1), clampf(c.y, 0, 1), clampf(c.z, 0, 1)))
 		layers.append(img)
 	var t := ImageTexture3D.new()
@@ -149,13 +152,16 @@ func _air() -> void:
 ## Качество картинки: 2 полное, 1 среднее, 0 простое. Подробность вдали, тени, туман и размер, в котором рисуем.
 func grade(level: int) -> void:
 	_level = level
+	RenderingServer.global_shader_parameter_set("rich", 1.0 if level == 2 else 0.0)
 	_env.ssil_enabled = level == 2
 	_env.ssao_enabled = level >= 1
 	_env.volumetric_fog_enabled = level >= 1
 	_shafts.visible = level >= 1
 	_motes.visible = level >= 1
 	traces.plenty = [0.35, 0.7, 1.0][level]
-	_sun.light_angular_distance = 0.55 if level == 2 else 0.0
+	_soften()
+	# тень от каждой травинки и от песка под камнем, которую карта теней не видит
+	_sun.shadow_contact_shadows_allow = level == 2
 	_sun.directional_shadow_max_distance = [28.0, 42.0, 60.0][level]
 	RenderingServer.directional_shadow_atlas_set_size([2048, 4096, 4096][level], true)
 	var near: float = [0.45, 0.7, 1.0][level]
@@ -164,11 +170,66 @@ func grade(level: int) -> void:
 		p[1].visibility_range_begin = p[3] * near
 		if p[2]:
 			p[2].visibility_range_end = p[4] * [0.4, 0.7, 1.0][level]
+	_sharpen()
+
+
+## За лепкой картинка всегда в полном размере: рисовать там мало, а зверь крупный, и на мехе видно каждую точку.
+var desk := false:
+	set(v):
+		desk = v
+		_sharpen()
+
+
+func _sharpen() -> void:
 	var v := get_viewport()
+	var level := 2 if desk else _level
 	v.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR if level == 2 else Viewport.SCALING_3D_MODE_FSR
-	v.scaling_3d_scale = [0.6, 0.85, 1.0][level]
-	v.use_taa = level >= 1
-	v.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if level == 0 else Viewport.SCREEN_SPACE_AA_DISABLED
+	v.scaling_3d_scale = [0.67, 0.85, 1.0][level]
+	# без сглаживания по кадрам мех и трава мерцают, а лишняя резкость обводит их белым
+	v.use_taa = true
+	v.fsr_sharpness = [1.4, 0.8, 0.2][level]
+	v.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+
+
+var _soft := 0.55
+
+
+func _soften() -> void:
+	_sun.light_angular_distance = _soft if _level == 2 else 0.0
+
+
+## Время суток и погода: всё, что от них зависит на берегу. Числа считает Weather.
+func paint(s: Dictionary) -> void:
+	_sun.look_at_from_position(s.way, Vector3.ZERO)
+	_sun.light_color = s.light
+	_sun.light_energy = s.power
+	_sun.visible = s.power > 0.01
+	_soft = s.soft
+	_soften()
+	_env.ambient_light_energy = s.ambient
+	_env.tonemap_exposure = s.open
+	_env.fog_light_color = s.fog
+	_env.fog_density = s.thick
+	_env.fog_aerial_perspective = lerpf(0.55, 0.0, s.veil)
+	_env.volumetric_fog_density = s.air
+	var sky: ShaderMaterial = _env.sky.sky_material
+	for p: Array in [["zenith", s.zenith], ["middle", s.middle], ["haze", s.haze], ["sun_color", s.glow], ["cover_", s.cover], ["mist", s.mist], ["stars", s.stars], ["moon", float(s.moon)]]:
+		sky.set_shader_parameter(p[0], p[1])
+	# у облаков своя яркость, и она бывает больше единицы
+	sky.set_shader_parameter("lit_color", Vector3(s.lit.r, s.lit.g, s.lit.b))
+	sky.set_shader_parameter("dark_color", Vector3(s.shade.r, s.shade.g, s.shade.b))
+	var sea: ShaderMaterial = traces.water
+	for p: Array in [["horizon", s.sea], ["zenith", s.top], ["hills", s.hills], ["light", s.deep]]:
+		sea.set_shader_parameter(p[0], p[1])
+	var to_sun: Vector3 = s.way.normalized()
+	var motes := _motes.multimesh.mesh.surface_get_material(0) as ShaderMaterial
+	motes.set_shader_parameter("sun", to_sun)
+	motes.set_shader_parameter("night", s.night)
+	motes.set_shader_parameter("power", 1.0 - s.cover)
+	var shafts := _shafts.mesh.surface_get_material(0) as ShaderMaterial
+	shafts.set_shader_parameter("sun", to_sun)
+	shafts.set_shader_parameter("tint", s.glow)
+	shafts.set_shader_parameter("power", s.shafts)
 
 
 func simple(on: bool) -> void:
@@ -221,6 +282,13 @@ func trample(who: Array[PackedVector4Array]) -> void:
 		m.set_shader_parameter("beast", near)
 		m.set_shader_parameter("pad", pads)
 		m.set_shader_parameter("trunk", trunks)
+
+
+## Листва пальм тает между камерой и зверем: иначе лист у самого объектива закрывает весь экран.
+func part_leaves(from: Vector3, to: Vector3, much: float) -> void:
+	for m: ShaderMaterial in _green.slice(3):
+		m.set_shader_parameter("eye", Vector4(from.x, from.y, from.z, much))
+		m.set_shader_parameter("prey", to)
 
 
 ## Растения рядом с местом удара качнулись.
@@ -282,6 +350,10 @@ func _stone(near: Mesh, far: Mesh, form: Shape3D, material: Material, edge: floa
 	return b
 
 
+## Большие камни: тело, твёрдая глыба и высота над землёй.
+var boulders: Array[Dictionary] = []
+
+
 func _stones() -> void:
 	var m := _material("rock")
 	var made := {}
@@ -309,6 +381,15 @@ func _stones() -> void:
 			lump.add_child(whole)
 			b.add_child(lump)
 			b.transform = Transform3D(Basis(Vector3.UP, s[2]), s[0])
+			# насколько он торчит из земли: считаем от самого низкого места вокруг, оттуда он выше всего
+			var ground: float = Land.height(s[0].x, s[0].z)
+			for k in 8:
+				var rim: Vector3 = s[0] + Vector3(sin(TAU * k / 8.0), 0, cos(TAU * k / 8.0)) * size.x * 0.5
+				ground = minf(ground, Land.height(rim.x, rim.z))
+			boulders.append({body = b, lump = lump, high = s[0].y + far.get_aabb().end.y - ground})
+		for n in b.get_children():
+			if n is MeshInstance3D:
+				n.set_instance_shader_parameter("ground", Land.height(s[0].x, s[0].z))
 
 
 ## Растения посажены квадратами: чего не видно, то и не рисуется, а вдали и в тени стоят простые.
@@ -318,13 +399,13 @@ func _plants() -> void:
 	for i in 6:
 		var near := _mesh(Land.plant_mesh(i, false))
 		var far := _mesh(Land.plant_mesh(i, true))
-		var m := _material("plant")
+		var m := _material("palm" if i >= 3 else "plant")
 		_green.append(m)
 		if i == 1:
-			m.set_shader_parameter("light", Color(0.41, 0.48, 0.20))
+			m.set_shader_parameter("light", Color(0.385, 0.440, 0.210))
 		elif i >= 3:
 			m.set_shader_parameter("dark", Color(0.022, 0.066, 0.024))
-			m.set_shader_parameter("light", Color(0.25, 0.37, 0.095))
+			m.set_shader_parameter("light", Color(0.215, 0.310, 0.095))
 			m.set_shader_parameter("stiff", 1.0)
 			m.set_shader_parameter("sway", 0.05 if i == 3 else 0.010)
 		var buffer := Land.plant(i)

@@ -3,6 +3,8 @@
 use crate::design::{Family, Pupil};
 use crate::form::{Form, Hard, Part, smax, smin, smooth};
 use crate::plan::Piece;
+use crate::plume::Hug;
+use crate::surprise::Dice;
 use rayon::prelude::*;
 use glam::{Mat3, Quat, Vec3};
 use std::f32::consts::TAU;
@@ -38,6 +40,8 @@ pub struct Lump {
     pub parts: Vec<Part>,
     cut: Vec<Part>,
     cut_k: f32,
+    /// Дно ушной раковины: ось от корня к кончику, полуширина у обоих концов и куда раковина смотрит.
+    bowl: Option<(Vec3, Vec3, f32, f32, Vec3)>,
     pub eye: Option<Eye>,
     pub hard: Hard,
     /// Мягкость стыка с телом, м.
@@ -48,6 +52,13 @@ pub struct Lump {
     pub reach: f32,
     /// Во сколько раз мельче нужна сетка. Ноль: хватит обычной.
     pub fine: f32,
+    /// Нижняя половина клюва: с какой вершины `hard` она начинается, где её сустав и ось.
+    pub jaw: Option<(usize, Vec3, Vec3)>,
+    /// Откуда растёт каждая точка `hard`: перо держится целиком за корень. Пусто: деталь держится за себя.
+    pub roots: Vec<Vec3>,
+    /// Кожа под панцирем и шаг между этими точками.
+    pub(crate) under: Vec<Vec3>,
+    pub(crate) under_r: f32,
 }
 
 /// Приметы кожи на этой части.
@@ -76,8 +87,8 @@ impl Eye {
 }
 
 impl Lump {
-    /// `surf`: точка, нормаль и направление к хвосту у места `u` под тем же углом: для рядов.
-    pub fn new(piece: &Piece, s: Seat, surf: &(dyn Fn(f32) -> Option<(Vec3, Vec3, Vec3)> + Sync), span: (f32, f32)) -> Lump {
+    /// `surf`: точка, нормаль и направление к хвосту у места `u`, повёрнутого вокруг тела на угол: для рядов, грив и панцирей.
+    pub fn new(piece: &Piece, s: Seat, surf: &Hug, span: (f32, f32)) -> Lump {
         let mut l = Lump { axis: s.axis, ..Default::default() };
         let z = piece.size;
         let t = piece.tune;
@@ -91,6 +102,10 @@ impl Lump {
             Family::Beak { long, hook, deep } => l.beak(z, s, long * vary(t[0], 1.5), hook, deep * vary(t[1], 1.4)),
             Family::Row { kind } => l.row(z, kind, piece.u, t, surf, span),
             Family::Fin { long, rays } => l.fin(z, s, long * vary(t[0], 1.6), rays),
+            Family::Ruff { hair } => l.ruff(z, hair, piece.u, t, surf, span),
+            Family::Shell { bands } => l.shell(z, bands, piece.u, t, surf, span),
+            Family::Fan { kind } => l.fan(z, kind, s, t),
+            Family::Fluke => l.fluke(z, s, t),
             Family::Club => l.club(z, s),
             Family::Sting => l.sting(z, s),
             _ => {}
@@ -160,6 +175,7 @@ impl Lump {
         if bowl > 0.0 {
             // у широкого уха и раковина широкая, иначе внутри него лежит узкая пилюля
             let bowl = bowl * (1.0 + 0.55 * smooth(0.6, 1.1, wide / len));
+            self.bowl = Some((base + dir * len * 0.05, base + dir * len * 0.70, wide * 0.36 * bowl, wide * (0.20 + 0.3 * tip) * bowl, face));
             let b = Part::cone(base + dir * len * 0.16 + face * wide * (0.12 + 0.25 * thin), base + dir * len * 0.70 + face * wide * (0.10 + 0.25 * thin) + bend, wide * 0.36 * bowl, wide * (0.20 + 0.3 * tip) * bowl, 0.0).flat(face, 0.36);
             self.cut.push(b);
             self.cut_k = 0.03 * len;
@@ -235,12 +251,13 @@ impl Lump {
             &[r, r * 0.84, r * 0.46, 0.0015],
             x, 0.66, 3.0,
         );
+        self.jaw = Some((self.hard.pos.len(), b - u * r * 0.10, u.cross(a)));
         self.hard.tube(&[b - u * r * 0.34, b + a * l * 0.40 - u * r * 0.44, b + a * l * 0.80 - u * r * 0.36], &[r * 0.72, r * 0.52, 0.0015], x, 0.78, 3.0);
         self.parts.push(Part::ball(b + a * r * 0.05, Mat3::from_cols(x, u, a), Vec3::new(r * 0.86, r * 1.14, r * 0.9), r));
         (self.k, self.fine) = (r * 1.1, 0.6);
     }
 
-    fn row(&mut self, high: f32, kind: u8, u: f32, t: [f32; 4], surf: &(dyn Fn(f32) -> Option<(Vec3, Vec3, Vec3)> + Sync), span: (f32, f32)) {
+    fn row(&mut self, high: f32, kind: u8, u: f32, t: [f32; 4], surf: &Hug, span: (f32, f32)) {
         // t0 длина ряда, t1 частота
         let half = (span.1 - span.0) * (0.06 + 0.88 * t[0] * t[0] + 0.02) * 0.5;
         let half = if t[0] < 0.02 { 0.0 } else { half };
@@ -248,7 +265,7 @@ impl Lump {
         let (mut path, mut step) = (vec![], 0.0);
         // расстояние вдоль поверхности, чтобы шипы стояли ровно
         let mut last: Option<Vec3> = None;
-        let found: Vec<_> = (0..=48).into_par_iter().map(|i| surf(a + (b - a) * i as f32 / 48.0)).collect();
+        let found: Vec<_> = (0..=48).into_par_iter().map(|i| surf(a + (b - a) * i as f32 / 48.0, 0.0)).collect();
         for q in found.into_iter().flatten() {
             {
                 step += last.map_or(0.0, |l: Vec3| l.distance(q.0));
@@ -259,8 +276,9 @@ impl Lump {
         if path.is_empty() {
             return;
         }
-        let gap = high * [0.62, 0.80, 0.75][kind as usize] * 1.8f32.powf(1.0 - 2.0 * t[1]);
+        let gap = high * [0.62, 0.80, 0.75, 0.30, 0.20][kind as usize] * 1.8f32.powf(1.0 - 2.0 * t[1]);
         let n = if half == 0.0 { 1 } else { ((step / gap) as usize).clamp(1, 40) + 1 };
+        let mut dice = Dice::new(19);
         for i in 0..n {
             let f = if n == 1 { 0.5 } else { i as f32 / (n - 1) as f32 };
             let k = path.partition_point(|q| q.0 < f * step).min(path.len() - 1);
@@ -276,6 +294,7 @@ impl Lump {
                     let w = h * 0.46;
                     self.hard.tube(&[p - n0 * h * 0.24, p + n0 * h * 0.34 + back * h * 0.06, p + n0 * h * 0.72 + back * h * 0.16, p + n0 * h * 1.05 + back * h * 0.26], &[w * 0.62, w, w * 0.62, 0.002], back.cross(n0), 0.13, 2.0);
                 }
+                3 | 4 => self.along_spine(kind == 4, p, n0, back, h, &mut dice),
                 _ => {
                     let axes = Mat3::from_cols(back.cross(n0), n0, back);
                     self.parts.push(Part::ball(p - n0 * h * 0.18, axes, Vec3::new(h * 0.42, h * 0.50, h * 0.46), h * 0.12));
@@ -338,6 +357,12 @@ impl Lump {
             Some(Form::Ball { c, .. }) => (c, self.axis),
             None => (self.centre, self.axis),
         }
+    }
+
+    /// Клюв: основание и самый кончик. Клюв весь из рога, поэтому кончик ищем среди его точек.
+    pub fn bill(&self) -> (Vec3, Vec3) {
+        let o = self.root();
+        (o, self.hard.pos.iter().copied().fold(o, |a, p| if p.distance_squared(o) > a.distance_squared(o) { p } else { a }))
     }
 
     /// Корень и кончик: между ними часть гнётся.
@@ -424,7 +449,16 @@ impl Lump {
         }
         if self.thin {
             m.cup = self.cut.iter().map(|c| smooth(self.cut_k.clamp(0.006, 0.02) * 1.7, -0.004, c.dist(p))).fold(0.0, f32::max);
-            m.thin = 0.25 + 0.75 * m.cup;
+            // кожа тоньше и розовее в глубине, к краю раковины сходит на нет: ровная заливка похожа на заплатку
+            let deep = self.bowl.map_or(1.0, |(a, b, ra, rb, face)| {
+                let d = b - a;
+                let t = (p - a).dot(d) / d.length_squared().max(1e-8);
+                let k = t.clamp(0.0, 1.0);
+                let off = p - a - d * k;
+                let out = (off - face * off.dot(face)).length() / (ra + (rb - ra) * k).max(1e-4);
+                smooth(1.05, 0.25, out)
+            });
+            m.thin = 0.25 + 0.75 * m.cup * deep;
         }
         m
     }

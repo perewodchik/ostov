@@ -4,12 +4,15 @@ extends Node
 # plain: без берега, быстро, чтобы смотреть только на позу. foe: рядом стоит чужой зверь.
 #   fists=host, fists=адрес, fists=адрес look=1   драка по сети: двое дерутся по очереди, третий смотрит
 #   fists=odds    каждый подходит к каждому с трёх сторон и бьёт: как часто попадает
+#   fists=bite [who=p0,p1]   укус: правая кнопка, соседи, камень, пальма, куст, песок, вода; левая кнопка головой не бьёт
 #   fists=check   без картинки: попал ли, отлетел ли, что с камнями, стволами, водой и песком
 var main: Node3D
 var args := {}
 var bot: Node
 var bad := 0
 var hits: Array[Array] = []
+var how := -1 # чем был прошлый удар
+var deep := 0 # сколько кадров подряд он был внутри камня
 
 
 func _ready() -> void:
@@ -23,6 +26,8 @@ func _ready() -> void:
 		_odds()
 	elif args.fists == "check":
 		_check()
+	elif args.fists == "bite":
+		_bite()
 	elif args.fists == "host" or "127." in args.fists or "192." in args.fists:
 		_duel()
 	else:
@@ -36,6 +41,7 @@ func wear(v: CreatureView, who: String) -> void:
 		v.body.surprise(int(who.substr(1)))
 	else:
 		v.body.preset(int(who.substr(1)))
+	bot.more_joints(v.body)
 	await bot.settle(v)
 
 
@@ -158,10 +164,10 @@ func _one(w: Walk, c: Orbit, turn: float, side: float, saved: int) -> int:
 		main.strikes._rest = 0.0
 		if t >= next:
 			next += every
-			main.strikes.press(true)
+			main.strikes.press(true, "bite" in args)
 			main.strikes._process(0.0)
-			main.strikes.press(false)
-			main.strikes._want = 0.0
+			main.strikes.press(false, "bite" in args)
+			main.strikes._want = [0.0, 0.0]
 		c.yaw = side
 		c._idle = -99.0
 		c._now.x = side
@@ -191,7 +197,7 @@ func wait(sec: float) -> void:
 
 
 ## Ставит своего зверя и бьёт `n`-м ударом туда, куда он смотрит. Отдаёт, во что попал.
-func blow(at: Vector2, yaw: float, n: int, pitch := 0.13) -> Array:
+func blow(at: Vector2, yaw: float, n: int, pitch := 0.13, bite := false) -> Array:
 	var w: Walk = main.walk
 	w.start(Vector3(at.x, Land.height(at.x, at.y), at.y), yaw)
 	w.puppet = Vector4.ZERO
@@ -204,15 +210,25 @@ func blow(at: Vector2, yaw: float, n: int, pitch := 0.13) -> Array:
 	main.camera._idle = -9.0
 	main.strikes._count = n - 1
 	main.strikes._rest = 0.0
-	main.strikes.press(true)
+	main.strikes.press(true, bite)
 	await get_tree().process_frame
-	main.strikes.press(false)
+	main.strikes.press(false, bite)
+	how = main.mine.body.blow()
+	deep = 0
+	var inside := 0
 	var far := 0.0
 	var low := 9.0
 	var top := 0.0
 	for i in 66:
 		await get_tree().process_frame
 		var c: PackedFloat32Array = main.mine.body.cuts()
+		if c:
+			# сколько кадров подряд кулак или рот внутри камня или ствола
+			var q := PhysicsPointQueryParameters3D.new()
+			q.position = Vector3(c[7], c[8], c[9])
+			q.collision_mask = 4 | 8
+			inside = inside + 1 if main.get_world_3d().direct_space_state.intersect_point(q, 1) else 0
+			deep = maxi(deep, inside)
 		if c and "loud" in args:
 			var p := Vector3(c[7], c[8], c[9])
 			far = maxf(far, p.z)
@@ -348,6 +364,108 @@ func _check() -> void:
 	get_tree().quit(bad)
 
 
+## Укус и то, что левая кнопка бьёт только рукой.
+func _bite() -> void:
+	main.go(true)
+	main.walk.puppet = Vector4.ZERO
+	watch_pushes()
+	var home: Vector3 = Shore.place(0)
+	var here := Vector2(home.x, home.z)
+	var body: Sculptor = main.mine.body
+	var shut := [0]
+	main.strikes.snapped.connect(func(_v: CreatureView, _a: Vector3, _p: float, _h: int) -> void: shut[0] += 1)
+	var pick: PackedStringArray = args.who.split(",") if "who" in args else PackedStringArray(["p0", "p1", "p2", "s2", "s9"]) # s2 с клювом, s9 с хоботом
+	await wear(main.mine, "p0")
+	bot.mouse("down", Vector2(300, 200), MOUSE_BUTTON_RIGHT)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	expect(body.blow() == body.mouth() and body.blow() == 4, "правая кнопка кусает пастью")
+	await wait(2.5)
+	bot.mouse("up", Vector2(300, 200), MOUSE_BUTTON_RIGHT)
+	expect(shut[0] >= 3, "держишь правую: кусает подряд, за 2,5 с укусов %d" % shut[0])
+	await wait(1.2)
+	expect(body.blow() < 0, "отпустил, и укус кончился")
+	bot.mouse("down", Vector2(300, 200))
+	await get_tree().process_frame
+	await get_tree().process_frame
+	expect(body.blow() == 0, "левая после этого бьёт рукой")
+	bot.mouse("up", Vector2(300, 200))
+	await wait(1.0)
+	for who: String in pick:
+		await wear(main.mine, who)
+		var at := home + Vector3(0, 0, body.bite_reach(0.7) + 0.5)
+		at.y = Land.height(at.x, at.z)
+		await foe("p1", at, PI * 0.5)
+		for n in 2:
+			main.far[1].set_meta("at", at)
+			main.far[1].set_meta("push", Vector3.ZERO)
+			shut[0] = 0
+			var got := await blow(here, 0.0, n, 0.13, true)
+			var gone: float = (main.far[1].get_meta("at") as Vector3).distance_to(at)
+			expect(how == body.mouth() and how < 6 and has(got, Strikes.BODY) and gone > 0.08 and shut[0] == 1, "%s, укус %d (%d): попал в соседа, тот отлетел на %.2f м, рот закрылся %d раз" % [who, n, how, gone, shut[0]])
+		# руки есть, значит, левая кнопка бьёт рукой, куда бы ни целила
+		var seen := {}
+		for n in 3:
+			for pitch: float in [0.13, 0.8, -0.3]:
+				main.far[1].set_meta("at", at)
+				main.far[1].set_meta("push", Vector3.ZERO)
+				await blow(here, 0.0, n, pitch)
+				seen[how] = true
+		if body.has_arms():
+			expect(seen.keys().all(func(h: int) -> bool: return h in [0, 1]), who + ": руки есть, левая бьёт только ими: %s" % [seen.keys()])
+		else:
+			expect(seen.keys() == [2], who + ": рук нет, левая бодает лбом и не кусает: %s" % [seen.keys()])
+		_drop_foe()
+	await wear(main.mine, "p0")
+	var best := _marks()
+	for what: String in best:
+		var p: Vector3 = best[what][0]
+		var kind: int = {stone = Strikes.STONE, tree = Strikes.TREE, bush = Strikes.BUSH}[what]
+		var ok := false
+		var worst := 0
+		for side in 4:
+			var yaw := side * PI * 0.5 + 0.3
+			var from: Vector2 = Vector2(p.x, p.z) - Vector2(sin(yaw), cos(yaw)) * (best[what][1] + 1.6)
+			main.walk.start(Vector3(from.x, Land.height(from.x, from.y), from.y), yaw)
+			for i in 60:
+				main.camera.yaw = yaw + PI
+				main.walk.puppet = Vector4(0, 0.6, 0, 0)
+				await get_tree().process_frame
+				if Vector2(main.walk.position.x - p.x, main.walk.position.z - p.z).length() < best[what][1] + body.bite_reach(NAN) * 0.75:
+					break
+			for pitch: float in [0.13, 0.8]:
+				ok = has(await blow(Vector2(main.walk.position.x, main.walk.position.z), yaw, 0, pitch, true), kind) or ok
+				worst = maxi(worst, deep)
+		expect(ok, "кусает: " + what)
+		expect(worst <= 1, "голова не проходит сквозь: %s, внутри кадров подряд %d" % [what, worst])
+	expect(has(await blow(here, 0.0, 0, 0.8, true), Strikes.SAND), "смотрит вниз: клюёт землю")
+	var shore := here
+	while Land.height(shore.x, shore.y) > Land.water() - 0.35 and shore.length() < 60.0:
+		shore += Vector2(-0.25, 0)
+	expect(has(await blow(shore, -PI * 0.5, 0, 0.8, true), Strikes.WATER), "кусает воду")
+	# без рта
+	body.preset(0)
+	for i in range(body.parts() - 1, -1, -1):
+		if Sculptor.design_group(body.part_look(i)) == Sculptor.design_group(7):
+			body.remove_part(i)
+	await bot.settle(main.mine)
+	if body.mouth() == 6:
+		await blow(here, 0.0, 0, 0.8, true)
+		expect(how == 6 and hits.is_empty(), "рта нет: фыркнул и никого не задел")
+	else:
+		expect(false, "рот убрали, а он нашёлся %d" % body.mouth())
+	print("ИТОГ: ", "всё верно" if bad == 0 else "ошибок %d" % bad)
+	get_tree().quit(bad)
+
+
+func _drop_foe() -> void:
+	main.far[1].free()
+	main.far.erase(1)
+	main.views[1].free()
+	main.views.erase(1)
+	main.strikes._live.clear()
+
+
 ## Двое дерутся по сети. Хозяин стоит, гость подходит и бьёт трижды, потом наоборот. Третий только смотрит.
 func _duel() -> void:
 	Engine.max_fps = 60
@@ -371,8 +489,10 @@ func _duel() -> void:
 	var home: Vector3 = Shore.place(0)
 	var spot := home + (Vector3(6, 0, 0) if looks else Vector3(0, 0, 0 if hosts else 3.4))
 	w.start(Vector3(spot.x, Land.height(spot.x, spot.z), spot.z), 0.0 if hosts else PI)
-	var seen := {blows = 0, hits = 0, miss = 0.0, got = 0, pushed = 0.0}
-	net.strike_came.connect(func(_s: int, m: Dictionary) -> void: seen.blows += int(m.kind == "blow"))
+	var seen := {blows = 0, bites = 0, hits = 0, miss = 0.0, got = 0, pushed = 0.0}
+	net.strike_came.connect(func(_s: int, m: Dictionary) -> void:
+		seen.blows += int(m.kind != "hit")
+		seen.bites += int(m.kind == "bite"))
 	main.strikes.landed.connect(func(v: CreatureView, at: Vector3, _way: Vector3, _p: float, what: int) -> void:
 		if what != Strikes.BODY:
 			return
@@ -408,9 +528,11 @@ func _duel() -> void:
 					t += get_process_delta_time()
 				w.puppet = Vector4.ZERO
 				await wait(0.25)
-				bot.mouse("down", Vector2(300, 200))
+				# третий раз кусает: сосед должен увидеть и это
+				var button := MOUSE_BUTTON_RIGHT if n == 2 else MOUSE_BUTTON_LEFT
+				bot.mouse("down", Vector2(300, 200), button)
 				await get_tree().process_frame
-				bot.mouse("up", Vector2(300, 200))
+				bot.mouse("up", Vector2(300, 200), button)
 				await wait(1.3)
 		else:
 			var t := 0.0
@@ -425,6 +547,7 @@ func _duel() -> void:
 		await wait(1.0)
 	print(">> ", me, ": ударов соседа видел ", seen.blows, ", из них попало ", seen.hits, ", сам попал ", seen.got, ", меня сдвинуло на ", snappedf(seen.pushed, 0.01), " м, рука соседа от места удара не дальше ", snappedf(seen.miss, 0.01), " м")
 	expect(seen.blows >= (6 if looks else 3), me + ": видит удары соседа")
+	expect(seen.bites == (2 if looks else 1), me + ": видит укус соседа, раз: %d" % seen.bites)
 	expect(seen.hits >= (4 if looks else 2) and seen.get("near", 0) >= 2 and seen.miss < 0.75, me + ": и видит, как рука дошла")
 	if not looks:
 		expect(seen.got >= 2, me + ": сам попадает")
@@ -465,16 +588,16 @@ func _odds() -> void:
 							w.puppet = Vector4(0, 0.6, 0, 0)
 							await get_tree().process_frame
 							t += get_process_delta_time()
-							if at.z - w.position.z < main.mine.body.reach_out(main.far[1].view.body.frame().z * 0.75) + main.far[1].view.body.frame().x + gap:
+							if at.z - w.position.z < main.strikes._reach(main.far[1].view.body.frame().z * 0.75, "bite" in args) + main.far[1].view.body.frame().x + gap:
 								break
 						w.puppet = Vector4.ZERO
 						await wait(0.3)
 						hits.clear()
 						main.strikes._count = n - 1
 						main.strikes._rest = 0.0
-						main.strikes.press(true)
+						main.strikes.press(true, "bite" in args)
 						await get_tree().process_frame
-						main.strikes.press(false)
+						main.strikes.press(false, "bite" in args)
 						var near := 9.0
 						var where := Vector3.ZERO
 						for i in 54:
