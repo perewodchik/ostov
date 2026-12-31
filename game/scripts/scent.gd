@@ -45,7 +45,7 @@ func _ready() -> void:
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_custom_data = true
 	mm.mesh = q
-	mm.instance_count = 150
+	mm.instance_count = 220
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 11
 	for i in mm.instance_count:

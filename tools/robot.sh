@@ -7,7 +7,7 @@ case "$1" in fauna=check*|fauna=host*|fauna=127*|fauna=192*) run="godot --headle
 case "$1" in marks=*) run="godot --headless --fixed-fps 60" ;; world=dash*|flora=check*|critters=check*) run="godot --headless" ;; world=film*) run="xvfb-run -a -s '-screen 0 1920x1080x24' godot --fixed-fps 24" ;; esac
 case "$1" in diary=check*|diary=host*|diary=127*) run="godot --headless" ;; esac
 # первым шагам нужны живые звери: их включает слово, которое начинается с fauna
-case "$1" in first=check*) run="godot --headless"; set -- "$@" fauna_on=1 ;; first=*) set -- "$@" fauna_on=1 ;; esac
+case "$1" in first=check*|first=host*|first=127*) run="godot --headless"; set -- "$@" fauna_on=1 ;; first=*) set -- "$@" fauna_on=1 ;; esac
 case "$1" in bumps=look*|bumps=film*) run="xvfb-run -a -s '-screen 0 1920x1080x24' godot --fixed-fps ${FPS:-60}" ;; bumps*) run="godot --headless --fixed-fps ${FPS:-60}" ;; esac
 case "$*" in crowd*film=*|crowd*levels=*) ;; crowd*) run="godot --headless" ;; esac
 eval "$run --audio-driver Dummy --path . --resolution ${SIZE:-800x450} -- \"\$@\"" 2>&1 | grep --line-buffered -E "кадр|верно|НЕВЕРНО|ИТОГ|хозяин|гость|ERROR|SCRIPT|at:|>>" | grep --line-buffered -vE "leaked|cleanup|_free_rids|XDG|godot-rust"

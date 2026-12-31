@@ -12,8 +12,8 @@ const NEAR_BEAST := 60.0
 const SHOWN := 12.0 # столько видно строку, если её не слушают
 const IDLE := 20.0 # столько надо простоять, чтобы она вернулась
 const SMELLS := ["Пахнет ягодами", "Пахнет плодами", "Пахнет ракушками", "Пахнет мясом"]
-const TINTS := [Color(1.0, 0.60, 0.66), Color(1.0, 0.72, 0.42), Color(0.66, 0.88, 0.95), Color(1.0, 0.55, 0.40)]
-const FUR := Color(1.0, 0.80, 0.46)
+const TINTS := [Color(1.0, 0.83, 0.82), Color(1.0, 0.88, 0.72), Color(0.84, 0.95, 1.0), Color(1.0, 0.80, 0.70)]
+const FUR := Color(1.0, 0.92, 0.74)
 ## К кому ведёт знакомиться: мирные стада. Скок мал и пуглив, к нему в последнюю очередь.
 const CALM := {0: 0.0, 1: 4.0, 7: 6.0, 3: 14.0}
 
@@ -215,23 +215,30 @@ func _watch(dt: float) -> void:
 ## Первый ещё не сделанный шаг, для которого рядом что-то есть. Заодно ведёт запах.
 func _choose(dt: float) -> int:
 	if not did[MOVE]: return MOVE
-	if not did[EAT] and _to_food(dt): return EAT
-	if not did[FRIEND] and _to_beast(dt): return FRIEND
+	if not did[EAT] and _to_food(): return EAT
+	if not did[FRIEND] and _to_beast(): return FRIEND
 	# звери и еда приходят не сразу
 	_none += dt
 	return _step if _none < 3.0 else DIARY
 
 
-func _to_food(dt: float) -> bool:
+func _to_food() -> bool:
 	var life: Life = main.life
 	var me: Vector3 = main.walk.position
 	var f: Dictionary = life.foods.get(_food, {})
 	if f.is_empty() or f.left <= 0 or not life.can_eat(f.dish) or _flat(f.at, me) > NEAR_FOOD * 1.3:
 		f = {}
+		var best := INF
+		var hunter: bool = main.mine.body.mouth() == 4 and life._sharp(main.mine) > 0.4
 		for o: Dictionary in life.foods.values():
 			if o.left <= 0 or o.dish == Life.BONE or not life.can_eat(o.dish) or _skip.get(o.id, 0.0) > _time: continue
 			var far := _flat(o.at, me)
-			if far < NEAR_FOOD and (f.is_empty() or far < _flat(f.at, me)): f = o
+			if far > NEAR_FOOD: continue
+			# зубастому сперва мясо и ракушки, а ягоды, только если больше нечего
+			if hunter and o.dish in [Life.BERRY, Life.FRUIT]: far += 1000.0
+			if far < best:
+				best = far
+				f = o
 	if f.is_empty():
 		_food = -1
 		return false
@@ -243,11 +250,11 @@ func _to_food(dt: float) -> bool:
 		_food = -1
 		return _step == EAT
 	_none = 0.0
-	_blow(_flat(f.at, me), 1.2, 3.0, dt)
+	_blow(_flat(f.at, me), 1.2, 3.0)
 	return true
 
 
-func _to_beast(dt: float) -> bool:
+func _to_beast() -> bool:
 	var life: Life = main.life
 	var me: Vector3 = main.walk.position
 	var b: Beast = life.beasts.get(_beast)
@@ -271,7 +278,7 @@ func _to_beast(dt: float) -> bool:
 		_beast = -1
 		return _step == FRIEND
 	_none = 0.0
-	_blow(_flat(b.position, me), 3.5, 7.0, dt)
+	_blow(_flat(b.position, me), 3.5, 7.0)
 	return true
 
 
@@ -284,10 +291,10 @@ static func _flat(a: Vector3, b: Vector3) -> float:
 	return Vector2(a.x - b.x, a.z - b.z).length()
 
 
-## Сила запаха: у цели тает, на бегу по нему слабеет, а если его не слушают, еле виден.
-func _blow(far: float, gone: float, full: float, _dt: float) -> void:
+## Сила запаха: у цели тает, на бегу слабеет, ночью бледнее, а если его не слушают, еле виден.
+func _blow(far: float, gone: float, full: float) -> void:
 	var run := clampf(main.walk.speed / 4.0, 0.0, 1.0)
-	scent.wish = smoothstep(gone, full, far) * (1.0 - 0.45 * run) * (1.0 if _said < SHOWN else 0.5)
+	scent.wish = smoothstep(gone, full, far) * (1.0 - 0.45 * run) * (1.0 if _said < SHOWN else 0.5) * (1.0 - 0.35 * main.weather.dark())
 
 
 func _line() -> Array[Array]:

@@ -1,6 +1,7 @@
 extends "res://dev/fauna.gd"
 # Первые минуты на берегу: подсказки идут по делам игрока, запах ведёт туда, куда можно дойти.
 #   tools/robot.sh first=check                                       без картинки, все четыре шага по настоящим правилам
+#   tools/robot.sh first=host   и рядом   first=127.0.0.1            в гостях то же, у каждого своё
 #   tools/robot.sh first=папка what=move,run,eat,eat2,friend,diary [hour=10] [who=p0]    кадры; eat2 тот же запах издали и сбоку
 var f: FirstSteps
 
@@ -16,6 +17,7 @@ func _ready() -> void:
 	life.set_process(true)
 	Engine.max_fps = 60
 	if args.first == "check": await _check()
+	elif args.first == "host" or "127." in args.first: await _pair()
 	else: await _shoot()
 	print("ИТОГ: ", "всё верно" if bad == 0 else "ошибок %d" % bad)
 	for file: String in [f.file, main.diary.file]:
@@ -188,7 +190,7 @@ func _flat(a: Vector3, b: Vector3) -> float:
 ## Зубастому ягоды не предлагаем, если они ему не по зубам.
 func _meat() -> void:
 	for p in 12:
-		if not main.mine.body.preset(p): break
+		main.mine.body.preset(p)
 		await bot.settle(main.mine)
 		await wait(0.1)
 		var can := range(4).filter(func(d: int) -> bool: return life.can_eat(d))
@@ -197,6 +199,8 @@ func _meat() -> void:
 		w.start(main.mine.home, 0.0)
 		await wait(4.0)
 		var got: Dictionary = life.foods.get(f._food, {})
+		var wild: bool = main.mine.body.mouth() == 4 and life._sharp(main.mine) > 0.4
+		if wild and got: expect(got.dish in [Life.SHELL, Life.MEAT] or not life.foods.values().any(func(o: Dictionary) -> bool: return o.dish in [Life.SHELL, Life.MEAT] and o.left > 0 and _flat(o.at, main.mine.home) < 40.0), "зубастому не ягоды")
 		expect(got.is_empty() and f._step != FirstSteps.EAT or got.dish in can, "зверь %d, рот %d, острота %.1f, ест %s: ведёт к «%s»" % [p, main.mine.body.mouth(), life._sharp(main.mine), str(can), Life.DISHES[got.dish] if got else "никуда, шаг %d" % f._step])
 
 
@@ -220,16 +224,46 @@ func _ways() -> void:
 	expect(found > 0, "дорог от гнёзд к еде: %d из %d, самая дорогая %.1f мс" % [found, all, worst])
 
 
+func _pair() -> void:
+	var net: Net = main.net
+	var hosts: bool = args.first == "host"
+	if hosts: net.host()
+	else: net.join(args.first)
+	while net.players() < 2 or main.views.size() < 2: await get_tree().process_frame
+	await until(func() -> bool: return main.views.values().all(func(v: CreatureView) -> bool: return v.body.settled()), 60.0)
+	main.go(true)
+	w.puppet = Vector4.ZERO
+	if hosts:
+		await until(func() -> bool: return net.players() < 2, 120.0)
+		expect(f.did == [false, false, false, false], "хозяин: чужие дела ему не засчитаны")
+		return
+	expect(await until(func() -> bool: return says("идти"), 8.0), "гость: сперва ходьба")
+	face(w.position + Vector3(-1, 0, 4))
+	w.puppet = Vector4(0, 1, 0, 0)
+	await until(func() -> bool: return f.did[0], 8.0)
+	w.puppet = Vector4.ZERO
+	expect(await until(func() -> bool: return says("Пахнет"), 14.0), "гость: пахнет едой: %s" % str(f._text))
+	expect(await trail(func() -> bool: return not life.tasty.is_empty() and life.can_eat(life.tasty.dish), 60.0), "гость: дошёл по запаху")
+	await wait(0.6)
+	await key(KEY_E)
+	expect(await until(func() -> bool: return f.did[1], 4.0), "гость: поел, шаг пройден")
+	expect(await until(func() -> bool: return says("Рядом"), 8.0), "гость: зовёт знакомиться: %s" % str(f._text))
+	net.leave("")
+	await wait(1.0)
+
+
 # --- кадры
 
 func _shoot() -> void:
 	DirAccess.make_dir_recursive_absolute(args.first)
 	RenderingServer.render_loop_enabled = false
-	main.weather.set_now(float(args.get("hour", "10")), 0)
 	main.go(true)
 	w.puppet = Vector4.ZERO
 	var tag: String = args.get("tag", "")
-	for what: String in args.get("what", "move,run,eat,eat2,friend,diary").split(","):
+	# what=eat@18.8 снимет в этот час, иначе в `hour`
+	for one: String in args.get("what", "move,run,eat,eat2,friend,diary").split(","):
+		var what := one.get_slice("@", 0)
+		main.weather.set_now(float(one.get_slice("@", 1) if "@" in one else args.get("hour", "10")), 0)
 		f.reset()
 		w.start(main.mine.home, 0.0)
 		main.camera.start_chase(main.mine.body.frame(), 0.0, -main.mine.box().position.z)
@@ -240,7 +274,7 @@ func _shoot() -> void:
 			var far := float(args.get("far", "10"))
 			var way := f.scent.way.duplicate()
 			if way:
-				print(">> дорога %.1f м до %s" % [f.scent._pitch * 63, way[0]])
+				print(">> %d с, дорога %.1f м до %s" % [Time.get_ticks_msec() / 1000, f.scent._pitch * 63, way[0]])
 				# по дороге, пока не останется `far` метров
 				var at := f.scent.along(minf(far, f.scent._reach))
 				var ahead := f.scent.along(minf(far, f.scent._reach) - 2.0)
@@ -255,6 +289,6 @@ func _shoot() -> void:
 		await until(func() -> bool: return f._text.size() > 0 or what in ["friend", "eat"], 4.0)
 		RenderingServer.render_loop_enabled = true
 		for z in 3: await RenderingServer.frame_post_draw
-		get_viewport().get_texture().get_image().save_jpg("%s/%s%s.jpg" % [args.first, what, tag], 0.93)
+		get_viewport().get_texture().get_image().save_jpg("%s/%s%s.jpg" % [args.first, one.replace("@", "_"), tag], 0.93)
 		RenderingServer.render_loop_enabled = false
-		print("кадр ", what, " ", f._text, " запах ", f.scent.power)
+		print("кадр ", one, " ", Time.get_ticks_msec() / 1000, " с ", f._text, " запах ", f.scent.power)
