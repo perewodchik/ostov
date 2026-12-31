@@ -42,7 +42,7 @@ func _move(dt: float) -> void:
 		var v := 1.0 + 0.1 * (i % 5)
 		var a := time * v / s.y + i
 		var p := Vector3(s.x + sin(a) * s.y, 0, s.z + cos(a) * s.y)
-		p.y = Land.about(p.x, p.z)
+		p.y = Land.height(p.x, p.z)
 		var way := Vector3(cos(a), 0, -sin(a))
 		herd[i].drive(dt, p, atan2(way.x, way.z), way * v)
 
@@ -193,7 +193,7 @@ func _parts() -> void:
 	lap.call("видно ли", on, func(b: Beast) -> void: b._seen(b.position))
 	lap.call("место", on, func(b: Beast) -> void: b.position += Vector3(0.001, 0, 0); b.rotation.y += 0.001)
 	lap.call("высота", on, func(b: Beast) -> void: Land.height(b.position.x, b.position.z))
-	lap.call("высота на глаз", on, func(b: Beast) -> void: Land.about(b.position.x, b.position.z))
+	lap.call("высота на глаз", on, func(b: Beast) -> void: Land.height(b.position.x, b.position.z))
 	lap.call("rouse", on, func(b: Beast) -> void: b.body.rouse(b.position, 0.0, Vector3.ZERO))
 	for k: String in laps: print("кадр %s: %.1f мкс на зверя" % [k, laps[k]])
 

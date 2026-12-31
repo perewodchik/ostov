@@ -81,12 +81,6 @@ impl Land {
         land::height(creature::glam::Vec2::new(x, z))
     }
 
-    /// То же, но быстро и на глаз, с ошибкой в сантиметр: для диких зверей.
-    #[func]
-    fn about(x: f32, z: f32) -> f32 {
-        land::about(creature::glam::Vec2::new(x, z))
-    }
-
     /// Сколько метров до края мира: внутри плюс.
     #[func]
     fn edge(x: f32, z: f32) -> f32 {

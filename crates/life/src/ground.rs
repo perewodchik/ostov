@@ -103,7 +103,7 @@ impl Ground {
                 g.solid(Vec2::new(at.x, at.z), size.x.max(size.z) * 0.5);
             }
         }
-        for (a, b, r) in land::trunks() {
+        for (a, b, r) in land::KINDS.into_iter().filter(|k| matches!(k, land::Kind::Tree | land::Kind::TreeFern)).flat_map(|k| land::trunks(k, &land::plant(k))) {
             let foot = Vec2::new(a.x, a.z);
             let low = land::height(foot);
             // к стволу зверь подходит боком, а изгиб выше головы ему не мешает

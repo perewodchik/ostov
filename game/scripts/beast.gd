@@ -95,7 +95,6 @@ var _far := 0.0
 var _aim: Variant = null
 var _size := 1.0
 var _full := 0.0
-var _nap := 0.0
 
 
 ## Зверь вида `what` (номер в `life::KINDS`), взрослый или детёныш. Пока тело строится, он невидим; потом придёт `changed`.
@@ -114,7 +113,8 @@ static func make(what: int, small: bool) -> Beast:
 ## Построить тела заранее, пока идёт загрузка. Кусок за кадр, поэтому надо звать `tend`, пока зверей ещё нет.
 static func prepare() -> void:
 	for part: String in ["pelt", "skin", "hard", "fur", "eye", "shade"]: _shaders.append(load("res://shaders/%s.gdshader" % part))
-	for id in 16: _order(id)
+	# сперва те, кто живёт у лагуны, где начинается игра
+	for id: int in [0, 1, 6, 12, 14, 2, 13, 15, 8, 4, 10, 9, 5, 3, 7, 11]: _order(id)
 
 
 ## Все ли заказанные тела готовы.
@@ -351,10 +351,7 @@ func _show(dt: float) -> void:
 		_blink_in = randf_range(2.0, 6.0)
 		_blink = 1.0
 	_blink = move_toward(_blink, 0.0, dt * 5.5)
-	# спит ли, говорит CreatureView, если он это уже умеет
-	var sleepy: Variant = get(&"doze")
-	_nap = move_toward(_nap, float(sleepy) if sleepy != null else 0.0, dt * 1.5)
-	_eyes.set_instance_shader_parameter("lids", Vector4(maxf(sin(_blink * PI), _nap), m.x, m.y, 0))
+	_eyes.set_instance_shader_parameter("lids", Vector4(maxf(sin(_blink * PI), body.drowse()), m.x, m.y, 0))
 	if level == NEAR:
 		if _furry: _comb()
 		_now.set_instance_shader_parameter("mien", Vector4(m.x, FLUFF * (1.0 - _full), _full, 0))

@@ -372,7 +372,7 @@ func pop(at: Vector3) -> void:
 
 
 func box() -> AABB:
-	return _layers[0].box if _layers[0].parts else AABB(Vector3(-0.5, 0, -1), Vector3(1, 1.5, 2))
+	return _layers[0].box if _layers and _layers[0].parts else AABB(Vector3(-0.5, 0, -1), Vector3(1, 1.5, 2))
 
 
 func _paint() -> void:

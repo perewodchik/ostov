@@ -93,6 +93,15 @@ func nearest(ok := func(_b: Beast) -> bool: return true) -> Beast:
 	return null
 
 
+## Переносится туда, где гнездо этого вида, и ждёт, пока зверей станет видно.
+func visit(kind: int) -> void:
+	for n: Dictionary in Fauna.nests():
+		if n.kind != kind: continue
+		stand(n.at, 6.0)
+		await until(func() -> bool: return nearest(func(b: Beast) -> bool: return kind_of(b) == kind and not cub(b) and b.is_ready()) != null, 12.0)
+		return
+
+
 ## Подходит к зверю и держится рядом, пока не скажут хватит.
 func chase(b: Beast, far: float, sec: float, enough: Callable) -> bool:
 	var t := 0.0
@@ -208,6 +217,8 @@ func _check() -> void:
 	expect(off < 0.02, "стоят на земле: мимо на %.3f м" % off)
 	await eat()
 	await give()
+	# Валуны живут на лугу, до них далеко: переносимся
+	await visit(2)
 	await fight()
 	# упереться в зверя: сквозь него не пройти
 	var b := nearest(func(o: Beast) -> bool: return kind_of(o) == 2 and not cub(o))

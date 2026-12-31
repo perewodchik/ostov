@@ -7,7 +7,8 @@ const DT: f32 = 0.05;
 
 fn solids() -> Vec<(Vec2, f32)> {
     let mut v: Vec<(Vec2, f32)> = world::land::stones().iter().filter(|s| s.1.x >= 0.7).map(|(p, s, ..)| (Vec2::new(p.x, p.z), s.x.max(s.z) * 0.5)).collect();
-    v.extend(world::land::trunks().iter().filter(|(a, ..)| a.y < world::land::height(Vec2::new(a.x, a.z)) + 1.0).map(|(a, _, r)| (Vec2::new(a.x, a.z), *r)));
+    let trunks: Vec<_> = [world::land::Kind::Tree, world::land::Kind::TreeFern].into_iter().flat_map(|k| world::land::trunks(k, &world::land::plant(k))).collect();
+    v.extend(trunks.iter().filter(|(a, ..)| a.y < world::land::height(Vec2::new(a.x, a.z)) + 1.0).map(|(a, _, r)| (Vec2::new(a.x, a.z), *r)));
     v
 }
 

@@ -1854,7 +1854,7 @@ impl Sculptor {
         let step = (self.walker.clear() + 0.1).max(0.5);
         self.walker.probes(d).into_iter().map(|p| {
             let far = Vec2::new(p.x - d.pos.x, p.z - d.pos.z).length();
-            world::land::about(Vec2::new(p.x, p.z)).clamp(d.pos.y - 0.6 - far, d.pos.y + step + far)
+            world::land::height(Vec2::new(p.x, p.z)).clamp(d.pos.y - 0.6 - far, d.pos.y + step + far)
         }).collect()
     }
 

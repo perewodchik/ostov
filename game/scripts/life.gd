@@ -83,6 +83,7 @@ func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
 	quiet = not args.is_empty() and not Array(args).any(func(a: String) -> bool: return a.begins_with("fauna"))
 	_wild = Fauna.new()
+	if not quiet: Beast.prepare()
 	main.net.herd_came.connect(_take)
 	main.net.larder_came.connect(func(rev: int, list: Array) -> void: _lay(rev, list))
 	main.net.deed_came.connect(_soon)
@@ -198,6 +199,7 @@ func _process(dt: float) -> void:
 		return
 	_time += dt
 	if main.net.rules(): _rule(dt)
+	if beasts.is_empty(): Beast.tend()
 	_show(dt)
 	_rank()
 	_play(dt)
@@ -371,7 +373,7 @@ func _show(dt: float) -> void:
 		b.fear = move_toward(b.fear, tr.now[11], dt * 3.0)
 		_pose(b, int(tr.now[8]))
 		_gaze(b, int(tr.now[9]))
-		if at.distance_to(me) < REACH:
+		if at.distance_to(me) < REACH and b.is_ready():
 			var h := tr.hull
 			h.at = b.position
 			h.yaw = b.rotation.y
@@ -416,7 +418,7 @@ func _rank() -> void:
 	var me: Vector3 = main.walk.position if main.walk.on else main.mine.position
 	_close.clear()
 	for b: Beast in beasts.values():
-		_close.append([b.position.distance_to(me), b])
+		if b.is_ready(): _close.append([b.position.distance_to(me), b])
 	_close.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
 
 

@@ -163,7 +163,7 @@ impl Beast {
         self.kin().hp * if self.cub { 0.4 } else { 1.0 }
     }
     pub fn pace(&self, i: usize) -> f32 {
-        self.kin().pace[i] * if self.cub { 0.88 } else { 1.0 }
+        self.kin().pace[i] * if self.cub { 0.69 } else { 1.0 }
     }
     pub fn wade(&self) -> f32 {
         self.kin().wade * self.small()
