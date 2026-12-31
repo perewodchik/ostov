@@ -258,8 +258,8 @@ fn dome(rough: bool) -> Shape {
         let (mid, seam) = scute(p);
         // по хребту тупой киль
         let keel = 0.020 * (-(p.x / 0.07).powi(2)).exp();
-        let shell = egg(p, v(0.0, -0.02, 0.0), v(r, high, r * 1.18)) + 0.011 * (1.0 - smooth(0.0, 0.16, seam)) - 0.010 * (1.0 - smooth(0.0, 0.6, mid)) - keel;
-        let solid = carve(shell, egg(p, v(0.0, -0.05, 0.0), v(r - 0.034, high - 0.016, r * 1.18 - 0.034)), 0.006);
+        let shell = egg(p, v(0.0, -0.02, 0.0), v(r, high, r * 1.18)) + 0.009 * (1.0 - smooth(0.0, 0.16, seam)) - 0.010 * (1.0 - smooth(0.0, 0.6, mid)) - keel;
+        let solid = carve(shell, egg(p, v(0.0, -0.05, 0.0), v(r - 0.066, high - 0.046, r * 1.18 - 0.066)), 0.006);
         // край отломан зубцами, спереди пролом
         let jag = 0.12 * lump(p, 3.4, 71) + 0.05 * lump(p, 9.0, 73);
         let gap = egg(p, v(0.30, 0.04, 0.30), v(0.15, 0.17, 0.17)) + jag;
@@ -439,8 +439,8 @@ pub fn carcass(kind: u8, rough: bool) -> Shape {
             let t = lerp(-1.22, 0.42 - 0.25 * y, x);
             let a = lerp(0.42, -1.55, y);
             // проваливается между рёбрами
-            let sag = 0.035 * ((t + 0.42) / 1.40 * (ribs - 1) as f32 * TAU).cos() * smooth(0.0, 0.2, y);
-            let p = l.at(t, a, 1.075 + sag + 0.05 * lump(v(x * 4.0, y * 4.0, 1.0), 1.0, 91));
+            let sag = 0.075 * ((t + 0.42) / 1.40 * (ribs - 1) as f32 * TAU).cos() * smooth(0.0, 0.2, y);
+            let p = l.at(t, a, 1.06 + sag + 0.12 * lump(v(x * 4.0, y * 4.0, 1.0), 1.0, 91));
             let edge = x.min(1.0 - x).min(y).min(1.0 - y) * 2.0;
             s.dot(p, l.q * v(a.sin(), a.cos(), 0.0), [x, y], [stuff::HIDE, kind as f32 / 8.0], tone, edge);
         }

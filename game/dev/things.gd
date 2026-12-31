@@ -96,8 +96,8 @@ func _show(what: String) -> void:
 			look = Vector3(0, 0.0, -0.45 if all.size() > 4 else 0.0)
 		"meat":
 			for i in all.size():
-				made.append(lay(Things.make(3, all[i]), (i - (all.size() - 1) * 0.5) * 2.6, -0.6 * (i % 2), 1.2, 99 if i % 2 == 0 else 2))
-			near = Vector3(0, 1.3 + 0.2 * all.size(), 1.4 + 1.2 * all.size())
+				made.append(lay(Things.make(3, all[i]), (i - (all.size() - 1) * 0.5) * 2.6, -0.6 * (i % 2), 1.9, 99 if i % 2 == 0 else 2))
+			near = Vector3(0.3, 1.0 + 0.3 * all.size(), 1.5 + 1.1 * all.size())
 			look = Vector3(0, 0.15, 0)
 		"home":
 			made.append(null)

@@ -52,8 +52,8 @@ void fragment() {
 		if (seed > 0.85) {
 			// щитки панциря: у каждого кольца роста, шов тёмный
 			float ring = 0.5 + 0.5 * sin(t * 38.0 + b.w * 1.5);
-			c = mix(vec3(0.150, 0.120, 0.070), vec3(0.235, 0.205, 0.135), ring * 0.55 + 0.45 * a.w) * (0.55 + 0.55 * d.w + 0.25 * b.w);
-			c = mix(c, vec3(0.33, 0.30, 0.235), smoothstep(0.50, 0.70, vnoise(q * 8.0) * 0.7 + b.w * 0.3) * 0.75);
+			c = mix(vec3(0.050, 0.043, 0.026), vec3(0.120, 0.105, 0.062), ring * 0.55 + 0.45 * a.w) * (0.55 + 0.55 * d.w + 0.25 * b.w);
+			c = mix(c, vec3(0.25, 0.225, 0.175), smoothstep(0.54, 0.66, vnoise(q * 8.0) * 0.7 + b.w * 0.3) * 0.75);
 			c *= mix(0.16, 1.0, smoothstep(0.0, 0.16, x)) * mix(0.35, 1.0, open);
 			slope += vec3(0.0, cos(t * 38.0 + b.w * 1.5), 0.0) * 0.12 * f1;
 		}
@@ -74,7 +74,8 @@ void fragment() {
 	} else if (what < 3.5) {
 		// лоскут шкуры: рваный край, короткая свалявшаяся шерсть, изнанка голая
 		float rag = vnoise(at * 26.0) * 0.6 + vnoise(at * 70.0) * 0.4;
-		if (open < 0.10 + rag * 0.42 - 0.12 || (rag > 0.74 && open < 0.75)) discard;
+		float bite = vnoise(at * 9.0 + seed * 40.0);
+		if (open < rag * 0.42 + smoothstep(0.35, 0.8, bite) * 0.55 - 0.08 || rag > 0.72) discard;
 		float hair = vnoise(vec3(x * 150.0, t * 22.0, seed * 9.0)) * 0.6 + vnoise(vec3(x * 320.0, t * 60.0, 3.0)) * 0.4;
 		c *= FRONT_FACING ? 0.45 + 1.05 * hair : 0.0;
 		if (!FRONT_FACING) c = vec3(0.145, 0.082, 0.050) * (0.6 + 0.6 * rag);
