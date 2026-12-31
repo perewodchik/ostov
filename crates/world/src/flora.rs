@@ -1004,7 +1004,7 @@ pub fn woods() -> &'static Woods {
                 let r = |m| hash(id, m, 10 + k, 88);
                 let q = p + Vec2::new(r(1) - 0.5, r(2) - 0.5) * 5.5;
                 let c = land::cover(q);
-                if c.mud + c.clay + c.dune + c.rock + c.mineral > 0.5 || land::shore(q) < 2.4 || land::trail(q) < 1.7 || land::steep(q) > 0.14 || land::shade(q) > 0.05 || q.distance(map::GIANT) < 9.0 || land::PLACES.iter().any(|c| c.distance(q) < 7.0) {
+                if c.mud + c.clay + c.dune + c.rock + c.mineral > 0.5 || land::shore(q) < 2.4 || land::trail(q) < 1.7 || land::steep(q) > 0.14 || land::shade(q) > 0.05 || crate::landmarks::taken(q) || crate::landmarks::wet(q) || q.distance(map::GIANT) < 9.0 || land::PLACES.iter().any(|c| c.distance(q) < 7.0) {
                     continue;
                 }
                 if free(&all, q, 0.3, 0.9) {

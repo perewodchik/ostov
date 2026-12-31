@@ -449,6 +449,42 @@ static func plop(at: Vector3, power: float) -> void:
 		me._at(me._pick("step_water"), at, lerpf(-14.0, -5.0, power), randf_range(1.25, 1.55), 3.5, 2)
 
 
+## Мелкая живность, виды по порядку из critters.gd. Свои записи ей не нужны: крылья, вода, песок и дальние голоса уже есть.
+func critter(what: int, at: Vector3, power: float) -> void:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null or cam.global_position.distance_to(at) > (70.0 if what in [Critters.CRY, Critters.HERON] else 30.0):
+		return
+	match what:
+		Critters.BURST, Critters.FLUTTER:
+			# стая снялась: хлопки россыпью, сначала густо, потом реже
+			var small := what == Critters.FLUTTER
+			for i in 3 + int(7.0 * power):
+				get_tree().create_timer(i * 0.055 + 0.012 * i * i * randf()).timeout.connect(func() -> void:
+					_at(_pick("wing_feather"), at + Vector3(randf_range(-1.5, 1.5), 0.4 + i * 0.12, randf_range(-1.5, 1.5)), (-17.0 if small else -9.0) + randf_range(-3.0, 1.0) - i * 0.6, randf_range(2.3, 2.9) if small else randf_range(1.35, 1.75), 5.0, 2))
+		Critters.CRY:
+			_voice([0, 4, 5][randi() % 3], at, lerpf(-13.0, -7.0, power), randf_range(0.50, 0.62), 11.0)
+		Critters.CHIRP:
+			_voice([1, 2, 5][randi() % 3], at, -19.0, randf_range(1.6, 2.1), 4.0)
+		Critters.HERON:
+			_voice(3, at, -8.0, randf_range(0.62, 0.74), 9.0)
+		Critters.SCUTTLE:
+			if _may("scuttle", 0.12):
+				for i in 3:
+					get_tree().create_timer(i * 0.07).timeout.connect(func() -> void: _at(_pick("step_sand"), at, -17.0 - i * 2.0, randf_range(2.3, 3.0), 2.5, 2))
+		Critters.PLOP:
+			plop(at, power)
+		Critters.HOP:
+			_at(_pick("step_grass"), at, -17.0, randf_range(2.0, 2.6), 2.5, 2)
+		Critters.FLICK, Critters.STAB:
+			_at(_pick("step_water"), at, -17.0, randf_range(1.7, 2.1), 3.0, 2)
+
+
+## Один определённый голос из дальних: у каждого вида он свой.
+func _voice(i: int, at: Vector3, db: float, pitch: float, size: float) -> void:
+	var list := _all("far")
+	if i < list.size(): _at(list[i], at, db, pitch, size, 2)
+
+
 ## Схватил лапами: взмах, шлепок когтей по шкуре.
 static func snatch(at: Vector3) -> void:
 	if me:
@@ -730,6 +766,9 @@ func _shore(dt: float) -> void:
 		var way := Vector3(randf_range(0.2, 1.0), 0, randf_range(-1.0, 1.0)).normalized()
 		var p := Vector3(ear.x, 0, ear.z) + way * randf_range(16.0, 42.0)
 		p.y = Land.height(p.x, p.z) + randf_range(2.0, 7.0)
+		# днём голос идёт оттуда, где птица и правда есть; никого рядом нет, значит, поёт кто-то в кронах
+		var bird: Vector3 = main.critters.singer(ear) if not night else Vector3.INF
+		if bird.distance_to(ear) < 55.0: p = bird
 		if p.y > land + 2.0:
 			_at(_pick("dark" if night else "far"), p, randf_range(-13.0, -6.0), randf_range(0.90, 1.12), 11.0, 2)
 

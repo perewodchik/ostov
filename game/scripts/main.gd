@@ -21,6 +21,7 @@ var prey := Prey.new()
 var updraft := Updraft.new()
 var mood := Mood.new()
 var life := Life.new()
+var critters := Critters.new()
 
 
 func _ready() -> void:
@@ -69,10 +70,13 @@ func _ready() -> void:
 	add_child(mood)
 	life.main = self
 	add_child(life)
+	critters.main = self
+	add_child(critters)
 	hud.walk_wanted.connect(go)
 	meter.still = not OS.get_cmdline_user_args().is_empty()
 	meter.picked.connect(func(level: int) -> void:
 		shore.grade(level)
+		critters.grade(level)
 		hud.quality(meter.title()))
 	hud.quality_wanted.connect(meter.next)
 	add_child(meter)
