@@ -144,7 +144,7 @@ func _wound(p: Vector2, b: Beast, s: Array) -> void:
 
 ## Рычит на меня: ещё можно отойти.
 func _warn(p: Vector2) -> void:
-	_text(p - Vector2(0, 40), "не подходи", 21, Color(0.96, 0.46, 0.34, 0.80 + 0.20 * sin(Time.get_ticks_msec() * 0.009)))
+	_text(p - Vector2(0, 40), "не подходи", 24, Color(1.0, 0.58, 0.44, 0.88 + 0.12 * sin(Time.get_ticks_msec() * 0.009)))
 
 
 ## Показал знак и ждёт такого же: клавиша, слово и сколько ещё ждёт.

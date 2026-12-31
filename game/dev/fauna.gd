@@ -523,15 +523,18 @@ func _acts() -> void:
 		for b in row:
 			var long := maxf(b.box().size.z, 1.0)
 			along += long * 0.5 + 0.25
-			at.append(spot + Vector3(0, 0, along))
+			at.append(Vector3(spot.x, Land.height(spot.x, spot.z + along), spot.z + along))
 			along += long * 0.5 + 0.25
 			b.body.rouse(at[-1], 0.0, Vector3.ZERO)
+		for i in row.size(): row[i].position = at[i]
 		if act >= 20 and act < 30:
 			for b in row: life._gesture(b, act - 20)
 		elif act >= 30:
 			for b in row: main.strikes.begin(b, 1, Vector2(0.0, 0.6), act == 31)
 		var t := 0.0
-		var mid := spot + Vector3(0, 0, (along - 8.5) * 0.5)
+		# кого камера не видит, того и не считают: сперва она смотрит на весь ряд
+		cam.fov = 60
+		cam.look_at_from_position(spot + Vector3(26, 9, 4), spot + Vector3(0, 0, 4))
 		for end: float in times:
 			while t < end:
 				for i in row.size():
@@ -544,6 +547,11 @@ func _acts() -> void:
 					life._pose(b, act if act < 20 else Life.STAND)
 				t += 1.0 / 60.0
 				if fmod(t, 0.1) < 0.017: await get_tree().process_frame
+			for b in row:
+				var spine := b.body.nodes()
+				var probes := b.body.lie(b.position, 0.0, Vector3.ZERO)
+				print(">> дело %d вид %d%s: спина %.2f м над землёй, перепад под лапами %.2f, подробность %d" % [act, b.kind, " мал." if b.cub else "", (b.global_transform * spine[spine.size() / 2]).y - b.position.y, Array(probes).max() - Array(probes).min(), b.level])
+			if DisplayServer.get_name() == "headless": continue
 			var many := int(args.get("split", "2"))
 			var part := row.size() / many
 			for h in many:
