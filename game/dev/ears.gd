@@ -29,6 +29,9 @@ func _ready() -> void:
 	if part == "sky":
 		await _sky()
 		return
+	if part == "nest":
+		await _nest()
+		return
 	if part == "crawl":
 		await _crawl()
 		return
@@ -277,6 +280,49 @@ func _sky() -> void:
 	got.save_to_wav(args.ears)
 	_measure(got)
 	print("кадр сыграно ", s.played)
+	print("ИТОГ ошибок: %d" % robot.bad)
+	get_tree().quit()
+
+
+## Рождение: `part=nest`. Всё в двух метрах от зверя, для сравнения там же удар по камню.
+func _nest() -> void:
+	main.sounds.set_process(false) # прибой и голоса мешают мерить
+	main.go(true)
+	await secs(1.0)
+	AudioServer.set_bus_mute(AudioServer.get_bus_index(Sounds.TRACKS[2]), true)
+	var at: Vector3 = main.walk.position + Vector3(1.5, 0.5, 1.5)
+	main.sounds.played.clear()
+	var whole: AudioStreamWAV
+	for what: Array in [
+		["удар по камню", func() -> void: Sounds.hit(at, "stone", 1.0)],
+		["толчок", func() -> void: Sounds.shell(at, Sounds.KNOCK, 0.6)],
+		["толчок малыша", func() -> void: Sounds.shell(at, Sounds.KNOCK, 0.6, 10.0)],
+		["трещина", func() -> void: Sounds.shell(at, Sounds.CRACK, 0.6)],
+		["развалилась", func() -> void: Sounds.shell(at, Sounds.BURST, 1.0)],
+		["солома", func() -> void: Sounds.straw(at, 0.6)],
+		["отряхнулся", func() -> void: Sounds.shake(main.mine)],
+	]:
+		# у каждого своя запись: часы у записи свои, и в общей соседние звуки залезли бы друг к другу
+		main.sounds._quiet.clear() # за время `_process` эти сроки не идут
+		_marks.clear()
+		_t0 = Time.get_ticks_msec()
+		_rec.set_recording_active(true)
+		mark(what[0])
+		await secs(0.1)
+		what[1].call()
+		await secs(1.6)
+		mark("конец")
+		_rec.set_recording_active(false)
+		var got := _rec.get_recording()
+		_measure(got)
+		if whole:
+			whole.data = whole.data + got.data
+		else:
+			whole = got
+	whole.save_to_wav(args.ears)
+	var p: Dictionary = main.sounds.played
+	print("кадр сыграно ", p)
+	robot.expect(p.get("shell_knock", 0) == 2 and p.get("shell_crack", 0) == 1 and p.get("shell_burst", 0) == 1 and p.get("straw", 0) == 1 and p.get("shake", 0) == 1, "каждый звук рождения сыгран")
 	print("ИТОГ ошибок: %d" % robot.bad)
 	get_tree().quit()
 

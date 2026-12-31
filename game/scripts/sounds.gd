@@ -8,6 +8,8 @@ signal called(what: int)
 
 enum { MURMUR, GLAD, ROAR, EFFORT, OOF, PAIN, CALL, SNARL, FEAR, GROWL }
 const CRIES := 10
+## Что со скорлупой: толкнулись изнутри, побежала трещина, развалилась.
+enum { KNOCK, CRACK, BURST }
 
 const PLACE := "res://sounds/"
 const SETTINGS := "user://sound.cfg"
@@ -499,6 +501,33 @@ static func eat(view: CreatureView) -> void:
 	var head := view.global_transform * (view.body.nodes()[0] as Vector3)
 	me._at(me._pick("eat"), head, -2.0, lerpf(1.3, 0.75, me._beast(view).heavy) * randf_range(0.95, 1.05), 6.0)
 	view.body.say(0.35, 0.8)
+
+
+## Скорлупа: KNOCK, CRACK или BURST. `power` от 0 до 1, `kilos` вес того, кто внутри: в большом яйце всё ниже.
+static func shell(at: Vector3, what: int, power: float, kilos := 150.0) -> void:
+	what = clampi(what, KNOCK, BURST)
+	if me == null or not me._may("shell%d%s" % [what, Vector3i(at)], 0.05):
+		return
+	var h := _heavy(kilos)
+	var k := sqrt(clampf(power, 0.0, 1.0))
+	var file: String = ["shell_knock", "shell_crack", "shell_burst"][what]
+	var db := lerpf([-15.0, -14.0, -9.0][what], [-3.0, 0.0, 3.0][what], k)
+	me._at(me._pick(file), at, db, lerpf(1.32, 0.76, h) * randf_range(0.95, 1.06), 6.0)
+
+
+## Солома в гнезде зашуршала под телом.
+static func straw(at: Vector3, power: float) -> void:
+	if me and me._may("straw%s" % Vector3i(at), 0.12):
+		me._at(me._pick("straw"), at, lerpf(-12.0, 1.0, sqrt(clampf(power, 0.0, 1.0))), randf_range(0.90, 1.10), 6.0)
+
+
+## Отряхнулся: шкура хлопает по бокам. Тяжёлый трясётся реже и ниже: и то и другое делает высота.
+static func shake(view: CreatureView) -> void:
+	if me == null or view == null:
+		return
+	var h: float = me._beast(view).heavy
+	var mid := view.global_position + Vector3.UP * view.body.frame().z * 0.7
+	me._at(me._pick("shake"), mid, lerpf(-5.0, 2.0, h), lerpf(1.30, 0.78, h) * randf_range(0.96, 1.04), 6.0)
 
 
 ## Рука или голова пошла вперёд.
