@@ -2,7 +2,7 @@ use creature::glam::Vec3;
 use godot::classes::mesh::ArrayType;
 use godot::prelude::*;
 use world::land::{self, Kind};
-use world::{map, plants};
+use world::{landmarks, map, plants};
 
 fn arrays(pos: &[Vec3], normal: &[Vec3], uv: Option<Vec<Vector2>>, index: &[u32]) -> VarArray {
     let v = |p: &Vec3| Vector3::new(p.x, p.y, p.z);
@@ -132,6 +132,49 @@ impl Land {
         };
         arrays(&l.pos, &l.normal, Some(l.uv.iter().map(|u| Vector2::new(u[0], u[1])).collect()), &l.index)
     }
+
+    /// Твёрдые приметы долины: [имя, вид вблизи, вид издалека, на что встают лапы, выпуклые глыбы, капсулы по 7 чисел].
+    #[func]
+    fn marks() -> VarArray {
+        let cloud = |v: &Vec<Vec3>| v.iter().map(|p| Vector3::new(p.x, p.y, p.z)).collect::<PackedVector3Array>().to_variant();
+        landmarks::marks()
+            .iter()
+            .map(|m| {
+                let lumps: VarArray = m.lumps.iter().map(cloud).collect();
+                let pills: PackedFloat32Array = m.pills.iter().flat_map(|(a, b, r)| [a.x, a.y, a.z, b.x, b.y, b.z, *r]).collect();
+                varray![m.name, &form(&m.near), &form(&m.far), &form(&m.floor), &lumps, &pills].to_variant()
+            })
+            .collect()
+    }
+
+    /// Слой водопада.
+    #[func]
+    fn fall(layer: i64) -> VarArray {
+        form(&landmarks::fall(layer.max(0) as usize))
+    }
+
+    /// Ручей наверху, от источников к водопаду.
+    #[func]
+    fn brook() -> VarArray {
+        form(&landmarks::brook())
+    }
+
+    /// Горячие лужи, последним гейзер: [борт, вода, середина воды].
+    #[func]
+    fn pools() -> VarArray {
+        (0..=landmarks::POOLS.len())
+            .map(|i| {
+                let (rim, water, at) = landmarks::pool(i);
+                varray![&form(&rim), &form(&water), Vector3::new(at.x, at.y, at.z)].to_variant()
+            })
+            .collect()
+    }
+}
+
+fn form(f: &landmarks::Form) -> VarArray {
+    let mut a = arrays(&f.pos, &f.normal, Some(f.uv.iter().map(|u| Vector2::new(u.x, u.y)).collect()), &f.index);
+    a.set(ArrayType::COLOR.ord() as usize, &f.tint.iter().map(|c| Color::from_rgba(c[0], c[1], c[2], c[3])).collect::<PackedColorArray>().to_variant());
+    a
 }
 
 fn ground(t: &land::Terrain) -> VarArray {

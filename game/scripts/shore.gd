@@ -8,6 +8,8 @@ var _sun := DirectionalLight3D.new()
 var traces := Traces.new()
 ## Земля и растения: рядом подробно, вдали просто.
 var valley: Valley
+## Кости, водопад, источники, арка и иглы.
+var landmarks: Landmarks
 var _motes := MultiMeshInstance3D.new()
 var _shafts := MeshInstance3D.new()
 ## Подробное вблизи и простое вдали: [узел вблизи, узел вдали, узел для тени, граница, докуда тень].
@@ -28,6 +30,8 @@ func _ready() -> void:
 	valley = Valley.new(_material("land"))
 	add_child(valley)
 	_green = valley.green
+	landmarks = Landmarks.new()
+	add_child(landmarks)
 	_air()
 	add_child(traces)
 
@@ -174,6 +178,7 @@ func grade(level: int) -> void:
 		if p[2]:
 			p[2].visibility_range_end = p[4] * [0.4, 0.7, 1.0][level]
 	valley.grade(level)
+	landmarks.grade(level)
 	_sharpen()
 
 
