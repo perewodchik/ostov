@@ -84,7 +84,7 @@ void vertex() {
 
 void fragment() {
 #ifdef PALM
-	if (leaf > 0.5 && melts(place, FRAGCOORD.xy, 1.0)) discard;
+	if (!IN_SHADOW_PASS && leaf > 0.5 && melts(place, FRAGCOORD.xy, 1.0)) discard;
 #endif
 	// жилка и две половинки листа: лента без них выглядит вырезанной из бумаги
 	float rib = mix(0.70, 1.08, smoothstep(0.0, 0.45, abs(across - 0.5) * 2.0)) * mix(0.90, 1.06, step(0.5, across));

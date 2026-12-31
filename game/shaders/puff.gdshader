@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode blend_mix, cull_disabled, shadows_disabled, depth_draw_never, diffuse_lambert_wrap, specular_disabled;
+render_mode blend_mix, cull_disabled, depth_draw_never, diffuse_lambert_wrap, specular_disabled;
 #include "noise.gdshaderinc"
 // Клуб пыли: растёт, тает и мягко входит в землю.
 uniform sampler2D depth : hint_depth_texture, filter_nearest, repeat_disable;
