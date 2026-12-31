@@ -586,6 +586,9 @@ func _pick_up(id: int) -> void:
 
 ## Съеденное видно: ягод на кусте меньше, туша тает.
 func _portion(f: Dictionary) -> void:
+	if f.dish == BERRY:
+		main.shore.valley.orchard.serve(f.at, f.left / 4.0)
+		return
 	for n: Node in f.node.get_children():
 		if n.has_meta("portion"): n.visible = n.get_meta("portion") < f.left
 
@@ -610,7 +613,8 @@ func _dish_mesh(dish: int, _kind: int) -> Node3D:
 		if portion >= 0: n.set_meta("portion", portion)
 		root.add_child(n)
 	match dish:
-		BERRY:
+		BERRY: pass # куст с плодами стоит в долине: Orchard
+		-1:
 			put.call(Vector3(0.9, 0.7, 0.9), Vector3(0, 0.3, 0), Color(0.13, 0.22, 0.08), -1)
 			for i in 6: put.call(Vector3.ONE * 0.10, Vector3(sin(i * 1.05) * 0.40, 0.42 + 0.06 * (i % 2), cos(i * 1.05) * 0.40), Color(0.62, 0.05, 0.12), i)
 		FRUIT: put.call(Vector3(0.24, 0.22, 0.24), Vector3(0, 0.10, 0), Color(0.80, 0.42, 0.10), 0)

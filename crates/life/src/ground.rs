@@ -118,6 +118,9 @@ impl Ground {
                 g.trees.push(foot);
             }
         }
+        for (at, r) in world::obstacles() {
+            g.solid(at, r);
+        }
         let mid = map::MIDDLE;
         let far = (map::REACH / 3.0) as i32 + 1;
         for j in -far..=far {
@@ -216,7 +219,7 @@ impl Ground {
         if land::edge(p) < 6.0 || dry < 0.05 || PLACES.iter().any(|c| c.distance(p) < 7.5) {
             return false;
         }
-        if !self.free(p, (r + 0.8).min(3.0)) || self.steep(p, r.max(1.0)) > 0.35 || self.lairs.iter().any(|l| Vec2::new(l.nest.at.x, l.nest.at.z).distance(p) < 9.0) {
+        if !self.free(p, (r + 0.8).min(3.0)) || self.steep(p, r.max(1.0)) > 0.35 || self.lairs.iter().any(|l| Vec2::new(l.nest.at.x, l.nest.at.z).distance(p) < 9.0) || world::flora::near(p, &[land::Kind::Berry]) < r + 1.3 || world::landmarks::taken(p) {
             return false;
         }
         let far = PLACES.iter().map(|c| c.distance(p)).fold(f32::MAX, f32::min);
@@ -259,23 +262,8 @@ impl Ground {
     }
 
     fn plant(&mut self) {
-        // кусты гуще у начала игры, дальше по нескольку на место
-        for s in &map::SITES {
-            let (many, round) = if s.name == "лагуна" { (9, 40.0) } else { (4, s.round) };
-            let mut put = 0;
-            for (n, p) in spiral(s.at, round / 400f32.sqrt(), 400).enumerate() {
-                if put >= many || (n * 7 + 3) % 5 != 0 {
-                    continue;
-                }
-                let ok = land::edge(p) > 5.0 && self.deep(p) < -0.22 && land::grass(p) > 0.25 && self.steep(p, 1.0) < 0.5 && self.free(p, 0.9)
-                    && PLACES.iter().all(|c| c.distance(p) > 5.0) && self.bushes.iter().all(|b| b.distance(p) > 6.5)
-                    && self.lairs.iter().all(|l| Vec2::new(l.nest.at.x, l.nest.at.z).distance(p) > l.nest.r + 1.5);
-                if ok {
-                    self.bushes.push(p);
-                    put += 1;
-                }
-            }
-        }
+        // кусты растут там же, где нарисованы, и в том же порядке: номер куста один у еды и у картинки
+        self.bushes = world::flora::orchard().iter().map(|p| Vec2::new(p.at.x, p.at.z)).collect();
         for s in &map::SITES {
             let from = if land::edge(s.at) > 4.0 { s.at } else { continue };
             if let Some(p) = spiral(from + Vec2::new(9.0, 7.0), 1.1, 900).find(|p| land::edge(*p) > 4.0 && self.deep(*p) < -0.1 && self.free(*p, 0.5) && self.relics.iter().all(|r| r.distance(*p) > 14.0) && PLACES.iter().all(|c| c.distance(*p) > 11.0)) {

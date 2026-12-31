@@ -8,7 +8,7 @@ uniform vec3 green : source_color = vec3(0.205, 0.240, 0.100);
 uniform vec3 stone : source_color = vec3(0.36, 0.38, 0.41);
 uniform vec3 forest : source_color = vec3(0.13, 0.22, 0.12);
 uniform vec3 clay : source_color = vec3(0.345, 0.165, 0.098);
-uniform vec3 silt : source_color = vec3(0.150, 0.128, 0.100);
+uniform vec3 silt : source_color = vec3(0.225, 0.188, 0.140);
 varying vec3 world;
 varying vec3 up;
 varying vec4 cover; // лес или ил, дюны, камень, корка источников
@@ -208,9 +208,9 @@ void fragment() {
 			vec3 hole = flat_cells(q * 6.0, 1.0, 0.0, away, to);
 			float pit = smoothstep(0.10, 0.05, hole.z) * step(0.55, hole.y) * keep(px, 14.0);
 			float heap = smoothstep(0.26, 0.10, hole.z) * step(0.55, hole.y) * keep(px, 14.0);
-			ooze = mix(ooze, vec3(0.20, 0.17, 0.13), heap * 0.6) * (1.0 - 0.85 * pit);
+			ooze *= (1.0 + 0.10 * heap) * (1.0 - 0.60 * pit);
 			c = mix(c, ooze, lies);
-			slope = mix(slope, vec3(mid.x, 0.0, mid.y) * 0.06 + vec3(small.x, 0.0, small.y) * 0.04 * fs - vec3(to.x, 0.0, to.y) * heap * 1.2, lies);
+			slope = mix(slope, vec3(mid.x, 0.0, mid.y) * 0.06 + vec3(small.x, 0.0, small.y) * 0.04 * fs - vec3(to.x, 0.0, to.y) * heap * 0.5, lies);
 			damp = max(damp, lies * 0.55);
 			wet = max(wet, lies * smoothstep(0.50, 0.25, mid.z * 0.6 + big.z * 0.4 + high * 0.5) * 0.8);
 		}
@@ -218,13 +218,13 @@ void fragment() {
 			// корка источников: белая накипь, по мокрому жёлтые, рыжие и бурые разводы
 			float lies = smoothstep(0.12, 0.50, crust + (mid.z - 0.5) * 0.3);
 			float flow = flat_fbm(q * 0.16 + big.xy * 0.10) + (mid.z - 0.5) * 0.10 + (small.z - 0.5) * 0.05;
-			vec3 k = mix(vec3(0.400, 0.372, 0.315), vec3(0.42, 0.275, 0.075), smoothstep(0.42, 0.50, flow));
-			k = mix(k, vec3(0.36, 0.135, 0.035), smoothstep(0.50, 0.57, flow));
+			vec3 k = mix(vec3(0.285, 0.258, 0.208), vec3(0.330, 0.205, 0.055), smoothstep(0.36, 0.47, flow));
+			k = mix(k, vec3(0.285, 0.100, 0.028), smoothstep(0.47, 0.55, flow));
 			k = mix(k, vec3(0.20, 0.085, 0.045), smoothstep(0.58, 0.66, flow));
 			// мелкие запруды: гребешки поперёк стока
 			float lace = flat_noise(q * 2.6 + big.xy * 0.5).z * 6.0;
 			float rimmed = pow(abs(fract(lace) - 0.5) * 2.0, 6.0);
-			k = mix(k * (0.82 + 0.25 * small.z), vec3(0.50, 0.47, 0.40), rimmed * 0.35 * keep(px, 6.0));
+			k = mix(k * (0.82 + 0.25 * small.z), vec3(0.36, 0.33, 0.27), rimmed * 0.35 * keep(px, 6.0));
 			c = mix(c, k, lies);
 			slope = mix(slope, vec3(mid.x, 0.0, mid.y) * 0.10 + vec3(small.x, 0.0, small.y) * 0.08 * fs, lies);
 			wet = max(wet, lies * smoothstep(0.44, 0.56, flow) * 0.55);

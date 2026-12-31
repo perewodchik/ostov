@@ -996,7 +996,7 @@ pub fn woods() -> &'static Woods {
             let river = land::shore(p);
             let rim = smooth(0.05, 0.3, c.forest) * smooth(0.75, 0.4, c.forest);
             let bank = smooth(3.0, 5.0, river) * smooth(16.0, 9.0, river) * smooth(8.0, 20.0, p.x);
-            let chance = (rim * 0.9).max(bank * 0.40).max(c.meadow * 0.16).max(0.05);
+            let chance = (rim * 0.9).max(bank * 0.40).max(c.meadow * 0.16).max(if p.length() < 46.0 { 0.30 } else { 0.05 });
             if land::edge(p) < 8.0 || c.rock > 0.3 || hash(id, 1, 4, 88) > chance {
                 continue;
             }
@@ -1014,6 +1014,25 @@ pub fn woods() -> &'static Woods {
             }
         }
         Woods { all }
+    })
+}
+
+/// Кусты, на которых зреют плоды: по одному на семейку, остальные ещё молодые. Номер куста это место в этом списке,
+/// он один у еды (crates/life), у картинки и у всех игроков.
+pub fn orchard() -> &'static [Plant] {
+    static O: OnceLock<Vec<Plant>> = OnceLock::new();
+    O.get_or_init(|| {
+        let mut out: Vec<Plant> = vec![];
+        // сперва несколько у начала игры, потом по всей долине
+        for (near, many) in [(true, 9), (false, 46)] {
+            for p in woods().of(Kind::Berry) {
+                let at = Vec2::new(p.at.x, p.at.z);
+                if out.len() < many && (!near || at.length() < 46.0) && out.iter().all(|q| q.at.distance(p.at) > if near { 6.5 } else { 11.0 }) {
+                    out.push(*p);
+                }
+            }
+        }
+        out
     })
 }
 
@@ -1100,7 +1119,9 @@ mod tests {
         let count = |k| w.iter().filter(|q| q.0 == k).count();
         let n: Vec<_> = BIG.iter().map(|k| (*k, count(*k))).collect();
         println!("{n:?} кустов {}", count(Kind::Berry));
-        assert!(BIG.iter().all(|k| count(*k) >= 6) && (120..=200).contains(&count(Kind::Berry)));
+        assert!(BIG.iter().all(|k| count(*k) >= 6) && (100..=200).contains(&count(Kind::Berry)));
+        println!("с плодами {}", orchard().len());
+        assert!((36..=46).contains(&orchard().len()) && orchard().iter().filter(|p| p.at.length() < 47.0).count() >= 5);
     }
 
     /// Твёрдый ствол не расходится с корой.

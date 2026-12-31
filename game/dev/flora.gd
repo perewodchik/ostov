@@ -28,7 +28,7 @@ func _check() -> void:
 	var v: Valley = main.shore.valley
 	var o := v.orchard
 	var all := v.fruit_state()
-	expect(all.size() > 120 and all.size() < 200, "кустов %d, плодов %d" % [all.size(), Array(all).reduce(func(a: int, b: int) -> int: return a + b)])
+	expect(all.size() >= 36 and all.size() <= 46, "кустов %d, плодов %d" % [all.size(), Array(all).reduce(func(a: int, b: int) -> int: return a + b)])
 	expect(v.fruit_near(Vector3(-60, 0, 0), 3.0).is_empty(), "в море плодов нет")
 	var at: Vector3 = o._bush[7].origin
 	var f := v.fruit_near(at, 3.0)

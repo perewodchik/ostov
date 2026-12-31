@@ -20,6 +20,7 @@ const LIE := 70.0 # столько лежит на земле
 var left := PackedInt32Array()
 var material: ShaderMaterial
 var _full := PackedInt32Array()
+var _cap := PackedInt32Array()
 var _bush: Array[Transform3D] = []
 var _seed := PackedFloat32Array()
 var _spots := Land.fruit_spots()
@@ -45,6 +46,7 @@ func _ready() -> void:
 		if c not in by: by[c] = []
 		by[c].append(i)
 	left = _full.duplicate()
+	_cap = _full.duplicate()
 	_home.resize(_bush.size())
 	var fruit := Valley._mesh(Land.fruit(0))
 	var nut := Valley._mesh(Land.fruit(1))
@@ -143,6 +145,18 @@ func put(id: int, n: int) -> void:
 	changed.emit(id, n)
 
 
+## Сколько на кусте осталось еды, от 0 до 1: это решает хозяин игры, а здесь видно. Больше этого куст не отрастит.
+func serve(at: Vector3, much: float) -> void:
+	for id in _bush.size():
+		if Vector2(_bush[id].origin.x - at.x, _bush[id].origin.z - at.z).length() < 0.3:
+			var n := ceili(_full[id] * much)
+			var less := n < _cap[id]
+			_cap[id] = n
+			if n < left[id]: put(id, n)
+			elif n > left[id] and not less: _clock[id] = minf(_clock.get(id, 1.0), 1.0)
+			return
+
+
 ## Удар по кусту или пальме. Зерно от номера и остатка, поэтому у всех игроков падает одинаково.
 func knock(at: Vector3, force: float) -> void:
 	for id in _bush.size():
@@ -208,9 +222,12 @@ func _process(dt: float) -> void:
 	for id: int in _clock.keys():
 		_clock[id] -= dt
 		if _clock[id] > 0.0: continue
+		if left[id] >= _cap[id]:
+			_clock.erase(id)
+			continue
 		left[id] += 1
 		_young.append([id, _full[id] - left[id], 0.0])
-		if left[id] < _full[id]: _clock[id] = GROW * (0.8 + 0.4 * _seed[id])
+		if left[id] < _cap[id]: _clock[id] = GROW * (0.8 + 0.4 * _seed[id])
 		else: _clock.erase(id)
 		changed.emit(id, left[id])
 	for y in _young:

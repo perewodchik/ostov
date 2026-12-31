@@ -69,6 +69,7 @@ var _paths: Array[Vector4] = [] # где зверь был и где в посл
 var _giant: Array[MeshInstance3D] = []
 var _dusk := ReflectionProbe.new()
 var _mist := FogVolume.new()
+var _beams := MultiMeshInstance3D.new()
 
 
 func _init(land: ShaderMaterial) -> void:
@@ -443,6 +444,32 @@ func _grove() -> void:
 	f.edge_fade = 0.6
 	_mist.material = f
 	add_child(_mist)
+	_shine(s[0], r)
+
+
+## Лучи сквозь листву: стоят там, где между деревьями просветы.
+func _shine(mid: Vector3, r: float) -> void:
+	var q := QuadMesh.new()
+	q.material = ShaderMaterial.new()
+	q.material.shader = load("res://shaders/beam.gdshader")
+	q.material.render_priority = 3
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 14
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = q
+	mm.instance_count = 64
+	for i in mm.instance_count:
+		var a := rng.randf() * TAU
+		var p := mid + Vector3(cos(a), 0, sin(a)) * r * sqrt(rng.randf()) * 0.95
+		p.y = Land.height(p.x, p.z) - 0.3
+		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, p))
+		mm.set_instance_custom_data(i, Color(rng.randf(), rng.randf_range(0.7, 2.6), rng.randf_range(13.0, 19.0), 0))
+	_beams.multimesh = mm
+	_beams.custom_aabb = AABB(mid - Vector3(r * 1.6, 5, r * 1.6), Vector3(r * 3.2, 40, r * 3.2))
+	_beams.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_beams)
 
 
 ## Время суток и погода: их же получает Shore.paint.
@@ -451,7 +478,12 @@ func paint(s: Dictionary) -> void:
 	var up: Color = s.middle.lerp(s.haze, 0.35)
 	_dusk.ambient_color = up.lerp(Color(0.42, 0.55, 0.30) * up.get_luminance() * 1.7, 0.55)
 	# ночью под деревьями всё равно видно, куда идёшь
-	_dusk.ambient_color_energy = s.ambient * lerpf(0.56, 1.0, s.night)
+	_dusk.ambient_color_energy = s.ambient * lerpf(1.9, 1.0, s.night)
+	_beams.visible = s.shafts > 0.01 and _level >= 1
+	var m := _beams.multimesh.mesh.surface_get_material(0) as ShaderMaterial
+	m.set_shader_parameter("sun", s.way.normalized())
+	m.set_shader_parameter("tint", s.light)
+	m.set_shader_parameter("power", 0.22 * smoothstep(0.0, 0.2, s.shafts))
 	(_mist.material as FogMaterial).density = lerpf(0.030, 0.010, s.night)
 
 

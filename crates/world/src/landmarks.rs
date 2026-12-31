@@ -35,6 +35,14 @@ pub fn taken(p: Vec2) -> bool {
         || (p.x > 156.0 && p.x < 207.0 && map::along(p, &map::STREAM).0 < 2.6)
 }
 
+/// Кругами то, что дикому зверю надо обходить: иглы, лужи, гейзер, верх лестницы, опоры арки, череп.
+pub fn blocks() -> Vec<(Vec2, f32)> {
+    let mut v: Vec<_> = NEEDLES.iter().map(|n| (Vec2::new(n.0, n.1), n.3 * 0.95)).collect();
+    v.extend(POOLS.iter().map(|q| (Vec2::new(q.0, q.1), q.2 + 0.3)));
+    v.extend([(GEYSER, 2.0), (STEPS, 8.0), (ARCH + Vec2::Y * 6.0, 3.5), (ARCH - Vec2::Y * 6.0, 3.5), (BONES + FACE * 10.5, 1.5)]);
+    v
+}
+
 /// Внутри скелета ветер сгладил гребни дюн: зверь проходит под рёбрами, а не съезжает с крутого бока.
 pub fn sheltered(p: Vec2) -> f32 {
     let z = (p - BONES).dot(FACE).clamp(-5.0, 6.0);

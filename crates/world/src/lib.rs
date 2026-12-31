@@ -6,7 +6,27 @@ pub mod landmarks;
 pub mod map;
 pub mod plants;
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
+
+/// Лес, великан, мангры и скалы сверху: где стоит и какого радиуса. Стволы пальм и камни-россыпи сюда не входят.
+pub fn obstacles() -> Vec<(Vec2, f32)> {
+    let mut v = landmarks::blocks();
+    for k in [land::Kind::Kapok, land::Kind::Slim, land::Kind::Gnarl, land::Kind::Log, land::Kind::Mangrove] {
+        for p in flora::woods().of(k) {
+            let (s, c) = p.turn.sin_cos();
+            for (a, b, r) in flora::solid(k, p.size) {
+                // выше роста зверю не мешает
+                for q in if a.y.abs() < 2.0 { [Some(a), (b.y < 2.2 / p.size).then_some(b)] } else { [None, None] }.into_iter().flatten() {
+                    let q = q * p.size;
+                    v.push((Vec2::new(p.at.x + c * q.x + s * q.z, p.at.z - s * q.x + c * q.z), r * p.size));
+                }
+            }
+        }
+    }
+    v.push((map::GIANT, 2.4));
+    v
+}
+
 
 pub(crate) fn hash(x: i32, y: i32, z: i32, seed: u32) -> f32 {
     let mut h = seed ^ 0x9E37_79B9;

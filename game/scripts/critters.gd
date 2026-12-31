@@ -14,7 +14,7 @@ enum { BURST, FLUTTER, CRY, CHIRP, HERON, SCUTTLE, PLOP, HOP, FLICK, STAB }
 const SHADED := [GULL, WADER, FINCH, CRAB, FROG]
 
 var main: Node3D
-var life := Fauna.new()
+var life := Swarm.new()
 var nodes: Array[MultiMeshInstance3D] = []
 ## Кого ещё боится живность, кроме игроков: по два вектора на зверя, место и (рост, скорость, 0). Сюда подключаются дикие звери.
 var strangers: Callable = func() -> PackedVector3Array: return PackedVector3Array()

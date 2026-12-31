@@ -7,7 +7,7 @@ use world::critters::{Beast, Critters, Scene};
 /// Копии уходят прямо в видеокарту: по одной MultiMesh на вид.
 #[derive(GodotClass)]
 #[class(base = RefCounted)]
-struct Fauna {
+struct Swarm {
     life: Critters,
     to: Vec<Rid>,
 }
@@ -21,7 +21,7 @@ fn g(p: Vec3) -> Vector3 {
 }
 
 #[godot_api]
-impl IRefCounted for Fauna {
+impl IRefCounted for Swarm {
     fn init(_: Base<RefCounted>) -> Self {
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |t| t.subsec_nanos());
         Self { life: Critters::new(seed), to: vec![] }
@@ -29,7 +29,7 @@ impl IRefCounted for Fauna {
 }
 
 #[godot_api]
-impl Fauna {
+impl Swarm {
     /// Одна и та же жизнь каждый раз: для проверок и съёмки.
     #[func]
     fn sow(&mut self, seed: i64) {

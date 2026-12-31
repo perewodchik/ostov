@@ -69,10 +69,10 @@ impl Land {
         capsules(flora::giant_solid())
     }
 
-    /// Плодовые кусты: по 16 чисел, как у копии растения. Номер куста это его место в списке, он у всех один.
+    /// Кусты с плодами: по 16 чисел, как у копии растения. Номер куста это его место в списке, он у всех один.
     #[func]
     fn bushes() -> PackedFloat32Array {
-        flora::woods().of(Kind::Berry).flat_map(|p| placed(p, 0.0)).collect()
+        flora::orchard().iter().flat_map(|p| placed(p, 0.0)).collect()
     }
 
     /// Где на кусте висят плоды, в его осях, от нижних к верхним.

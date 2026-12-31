@@ -71,6 +71,12 @@ func _ready() -> void:
 	life.main = self
 	add_child(life)
 	critters.main = self
+	critters.strangers = func() -> PackedVector3Array:
+		var all := PackedVector3Array()
+		for b: Beast in life.beasts.values():
+			all.append(b.global_position)
+			all.append(Vector3(b.body.frame().z if b.body else 0.6, 1.0, 0))
+		return all
 	add_child(critters)
 	hud.walk_wanted.connect(go)
 	meter.still = not OS.get_cmdline_user_args().is_empty()
