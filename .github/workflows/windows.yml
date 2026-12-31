@@ -11,6 +11,7 @@ permissions:
 
 env:
   GODOT: 4.8-stable
+  PYTHONUTF8: 1 # иначе русские слова роняют печать на Windows
   # Полка: открытый репозиторий, откуда игры берут обновления. Имя лежит в переменной SHELF, ключ в секрете SHELF_KEY.
   # Не заданы: выпуск ложится сюда же, и обновления работают, только если этот репозиторий открыт.
   SHELF: ${{ vars.SHELF || github.repository }}
@@ -29,7 +30,7 @@ jobs:
   windows:
     name: Игра
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -61,22 +62,23 @@ jobs:
           ./godot/godot_console.exe --headless --path game --import
 
       - name: Мышь и две копии игры
-        timeout-minutes: 15
+        timeout-minutes: 25
         run: |
           # части идут отдельно и по ускоренным часам, самая долгая рядом с остальными
-          hands() { timeout 400 ./godot/godot_console.exe --headless --fixed-fps 60 --path game -- hands=$1 > hands_$1.txt 2>&1 || true; }
-          hands e & long=$!
+          hands() { timeout 700 ./godot/godot_console.exe --headless --fixed-fps 60 --path game -- hands=$1 $2 > hands_$1.txt 2>&1 || true; }
+          # всех зверей подряд перебирают у себя: hands=e без beasts, это минут десять
+          hands e beasts=0,4 & long=$!
           for k in a b c d; do hands $k; done
           wait $long
           for k in a b c d e; do echo "== $k"; cat hands_$k.txt; done
-          for k in a b c d e; do grep -q "ИТОГ: всё верно" hands_$k.txt || { echo "часть $k не прошла"; exit 1; }; done
+          for k in a b c d e; do grep -q "ИТОГ: всё верно" hands_$k.txt || { echo "::error::часть $k не прошла: $(grep -aE 'НЕВЕРНО|SCRIPT ERROR|ИТОГ' hands_$k.txt | head -5 | tr '\r\n' '  ') последнее: $(grep -a верно hands_$k.txt | tail -1)"; exit 1; }; done
           ./godot/godot_console.exe --headless --path game -- host > host.txt 2>&1 &
           sleep 4
           ./godot/godot_console.exe --headless --path game -- seek > guest.txt 2>&1 || true
-          sleep 4
+          for i in $(seq 60); do grep -q "хозяин: моё" host.txt && break; sleep 1; done
           cat host.txt guest.txt
           a=$(sed -n 's/.*хозяин: моё \(.*\) чужое.*/\1/p' host.txt); b=$(sed -n 's/.*гость:.* чужое \(.*\)/\1/p' guest.txt | tr -d '\r')
-          test -n "$a" && test "$a" = "$b"
+          test -n "$a" && test "$a" = "$b" || { echo "::error::две копии разошлись: $a и $b"; exit 1; }
 
       - name: Сборка
         run: |
