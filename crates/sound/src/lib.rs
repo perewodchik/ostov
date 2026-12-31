@@ -5,6 +5,7 @@
 //! поэтому его считает сама игра, когда зверь меняется.
 pub mod desk;
 pub mod kit;
+pub mod nest;
 pub mod shore;
 pub mod steps;
 pub mod voice;
@@ -29,5 +30,6 @@ pub fn all() -> Vec<Sound> {
     let mut v = steps::all();
     v.extend(desk::all());
     v.extend(shore::all());
+    v.extend(nest::all());
     v
 }

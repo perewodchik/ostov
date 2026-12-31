@@ -21,7 +21,7 @@ fn clean(name: &str, w: &[f32]) {
 #[test]
 fn files_are_clean_and_even() {
     let all = sound::all();
-    assert!(all.len() > 90);
+    assert!(all.len() > 150, "звуков всего {}", all.len());
     for s in &all {
         for w in &s.sides {
             clean(&s.name, w);
@@ -39,6 +39,41 @@ fn files_are_clean_and_even() {
             let k = loud(&a.sides[0]) / loud(&b.sides[0]);
             assert!((0.8..1.25).contains(&k), "{} и {}: громкость расходится в {k}", a.name, b.name);
         }
+    }
+}
+
+/// Сколько раз в секунду волна проходит через ноль: грубая мера того, звонкий звук или глухой.
+fn bright(w: &[f32]) -> f32 {
+    w.windows(2).filter(|p| (p[0] < 0.0) != (p[1] < 0.0)).count() as f32 / 2.0 / (w.len() as f32 / RATE)
+}
+
+#[test]
+fn birth_sounds_keep_their_shape() {
+    let all = sound::all();
+    let of = |what: &str| all.iter().filter(|s| s.name.starts_with(what)).map(|s| &s.sides[0]).collect::<Vec<_>>();
+    for (what, takes, from, to) in [("shell_knock", 3, 0.2, 0.5), ("shell_crack", 4, 0.13, 0.45), ("shell_burst", 2, 0.8, 1.3), ("straw", 3, 0.45, 0.95), ("shake", 2, 0.75, 1.05)] {
+        let list = of(what);
+        assert_eq!(list.len(), takes, "{what}");
+        for w in list {
+            let long = w.len() as f32 / RATE;
+            assert!((from..to).contains(&long), "{what}: {long} с");
+        }
+    }
+    // толчок изнутри глухой, трещина сухая и звонкая
+    for (a, b) in of("shell_knock").iter().zip(of("shell_crack")) {
+        assert!(bright(b) > bright(a) * 2.5, "трещина {} против толчка {}", bright(b), bright(a));
+    }
+    // шкура хлопает 7-9 раз в секунду: ищем шаг, с которым огибающая повторяет себя
+    for w in of("shake") {
+        let step = len(0.004);
+        let e: Vec<f32> = w.chunks(step).map(|c| c.iter().map(|x| x.abs()).sum::<f32>() / step as f32).collect();
+        let like = |lag: usize| {
+            let (a, b) = (&e[..e.len() - lag], &e[lag..]);
+            a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>() / (a.iter().map(|x| x * x).sum::<f32>() * b.iter().map(|x| x * x).sum::<f32>()).sqrt()
+        };
+        let best = (15..60).max_by(|a, b| like(*a).total_cmp(&like(*b))).unwrap();
+        let beat = 1.0 / (best as f32 * 0.004);
+        assert!((7.0..9.2).contains(&beat), "отряхивается {beat} раз в секунду");
     }
 }
 
