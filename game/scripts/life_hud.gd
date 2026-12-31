@@ -89,15 +89,17 @@ func _draw() -> void:
 	for id: int in life.pulses:
 		var b: Beast = life.beasts.get(id)
 		if b and (b != _whom or _mark <= 0.0): _name(b, minf(life.pulses[id] * 2.0, 1.0))
+	_guide()
 	for id: int in life.beasts:
 		var b: Beast = life.beasts[id]
 		if not b.is_ready() or not b.visible: continue
 		var at: Variant = null
-		if id in _sore or id in life.asks or life.act_of(b) == Life.THREAT: at = _over(b)
+		if id in _sore or id in life.asks or life.act_of(b) in [Life.THREAT, Life.LOST]: at = _over(b)
 		if at == null: continue
 		if id in _sore: _wound(at, b, _sore[id])
 		if life.act_of(b) == Life.THREAT and life.eye_of(b) == life.main.net.slot: _warn(at)
 		elif id in life.asks: _ask(at, life.asks[id])
+		elif life.act_of(b) == Life.LOST and (b != _whom or _mark <= 0.0): _text(at, "потерялся", 21, Color(Look.PAPER, 0.80 + 0.20 * sin(Time.get_ticks_msec() * 0.004)))
 
 
 ## Кого ранили, у того какое-то время видно, сколько в нём осталось сил.
@@ -142,6 +144,23 @@ func _wound(p: Vector2, b: Beast, s: Array) -> void:
 	if s[0] > 2.0: Look.bar(self, Rect2(r.position, Vector2(maxf(wide * s[0] / 100.0, 4.0), 4)), Color(RED if s[0] < 40.0 else Look.OCHRE, 0.95 * a))
 
 
+## Куда вести детёныша: стрелка вверху экрана и сколько осталось.
+func _guide() -> void:
+	if life.led < 0: return
+	var cam := get_viewport().get_camera_3d()
+	var to: Vector3 = life.led_to - life.main.walk.position
+	to.y = 0.0
+	var ahead := -cam.global_basis.z
+	var turn := Vector2(ahead.x, ahead.z).angle_to(Vector2(to.x, to.z))
+	var c := Vector2(size.x * 0.5, 150.0)
+	var fore := Vector2(sin(turn), -cos(turn))
+	var side := fore.orthogonal()
+	draw_circle(c, 34.0, Color(Look.NIGHT, 0.45), true, -1.0, true)
+	draw_arc(c, 34.0, 0.0, TAU, 48, Color(Look.PAPER, 0.25), 1.5, true)
+	draw_colored_polygon(PackedVector2Array([c + fore * 22.0, c - fore * 13.0 + side * 13.0, c - fore * 6.0, c - fore * 13.0 - side * 13.0]), Look.OCHRE)
+	_text(c + Vector2(0, 62), "домой %d м" % roundi(to.length()), 21, Look.PAPER)
+
+
 ## Рычит на меня: ещё можно отойти.
 func _warn(p: Vector2) -> void:
 	_text(p - Vector2(0, 40), "не подходи", 24, Color(1.0, 0.58, 0.44, 0.88 + 0.12 * sin(Time.get_ticks_msec() * 0.009)))
@@ -174,6 +193,9 @@ func _name(b: Beast, a: float) -> void:
 	var kin: Vector2i = b.get_meta("kin")
 	var text: String = life.kinds[kin.x].name
 	if kin.y: text += ", детёныш"
+	elif life.is_friend(b): text = life.name_of(b)
+	var rare := Beast.rare(b.get_meta("own", Vector2i(0, 99)).y)
+	if rare and not life.is_friend(b): text = "%s %s" % [Life.COATS[rare], text]
 	var f := Look.font(true)
 	var wide := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 21).x
 	draw_string_outline(f, p - Vector2(wide * 0.5, 14), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 21, 7, Color(Look.NIGHT, 0.55 * a))

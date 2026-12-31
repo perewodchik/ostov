@@ -52,6 +52,8 @@ pub(crate) enum Task {
     Eat(u8),
     /// Знакомится с игроком.
     Meet(u8),
+    /// Друг откапывает подарок: где, что и когда выкопает (ноль, пока не дошёл).
+    Dig(Vec2, Dish, f32),
     /// Замер и смотрит на игрока или зверя.
     Freeze(u8),
     Romp(Vec2),
@@ -77,6 +79,14 @@ pub(crate) struct Beast {
     pub age: f32,
     pub herd: usize,
     pub mother: Option<u8>,
+    /// Кто он такой, см. [`size`].
+    pub own: [u8; 2],
+    /// Сколько ещё он будет ждать, что его отведут к своим, с. Ноль: не терялся.
+    pub lost: f32,
+    /// За каким игроком идёт потерявшийся.
+    pub lead: Option<u8>,
+    /// Через сколько секунд друг снова что-нибудь найдёт.
+    pub dig_in: f32,
     /// Свой нрав: у каждого чуть другой.
     pub bold: f32,
 
@@ -116,6 +126,8 @@ pub(crate) struct Beast {
     pub grudge: [f32; PLAYERS],
     pub calm_t: [f32; PLAYERS],
     pub friend: Option<u8>,
+    /// Кого везёт, сел ли он уже и сколько его ещё ждать, с.
+    pub rider: Option<(u8, bool, f32)>,
     /// Какой жест показал и сколько секунд ждёт ответа.
     pub asked: Option<(Sign, u8, f32)>,
     pub sign_in: f32,
@@ -147,7 +159,7 @@ impl Beast {
         kind(self.kind)
     }
     pub fn small(&self) -> f32 {
-        if self.cub { 0.42 + 0.38 * (self.age / GROW).min(1.0) } else { 1.0 }
+        size(self.own) * if self.cub { 0.42 + 0.38 * (self.age / GROW).min(1.0) } else { 1.0 }
     }
     pub fn reach(&self) -> f32 {
         self.kin().reach * self.small()
@@ -232,6 +244,8 @@ pub struct Wild {
     /// Когда номер освободился: сразу его не занимаем, чтобы на экране один зверь не превратился в другого.
     freed: Vec<f32>,
     pub(crate) gifts: Vec<(u8, Gift, u8)>,
+    /// Когда потеряется следующий детёныш.
+    pub(crate) stray_in: f32,
     /// Для проверок: сколько раз хищники добыли зверя, сколько родилось, пришло, ушло и сколько было погонь.
     pub tally: [u32; 5],
 }
@@ -252,6 +266,7 @@ impl Wild {
             deeds: vec![],
             freed: vec![-1e9; BEASTS],
             gifts: vec![],
+            stray_in: 75.0,
             tally: [0; 5],
         };
         for _ in 0..8 {
@@ -300,10 +315,10 @@ impl Wild {
         let r = &mut self.rng;
         let yaw = r.f() * TAU - TAU * 0.5;
         let mut b = Beast {
-            id, kind: k, cub, age: if cub { 0.0 } else { GROW * 2.0 }, herd, mother: None, bold: r.range(0.8, 1.25), at, yaw, spin: 0.0, speed: 0.0, push: Vec2::ZERO,
+            id, kind: k, cub, age: if cub { 0.0 } else { GROW * 2.0 }, herd, mother: None, own: [r.below(256) as u8, r.below(256) as u8], lost: 0.0, lead: None, dig_in: r.range(35.0, 70.0), bold: r.range(0.8, 1.25), at, yaw, spin: 0.0, speed: 0.0, push: Vec2::ZERO,
             want: Want { to: at, pace: 0.0, near: 0.5, face: None, act: Act::Stand, eye: NOBODY }, way: yaw, steer_in: 0.0, think_in: r.f() * 0.4, stuck: 0.0, mark: at, detour: (0.0, 0.0),
             act: Act::Stand, eye: NOBODY, anger: 0.0, fear: 0.0, hp: 0.0, hunger: r.range(0.1, 0.55), thirst: r.range(0.0, 0.6), scare: at, scarer: NOBODY, flee: false, wind: 9.0,
-            task: Task::Free, task_t: r.range(0.0, 3.0), shy: r.range(0.0, 8.0), trust: [0.0; PLAYERS], grudge: [0.0; PLAYERS], calm_t: [0.0; PLAYERS], friend: None, asked: None, sign_in: 3.0, cry_in: 0.0,
+            task: Task::Free, task_t: r.range(0.0, 3.0), shy: r.range(0.0, 8.0), trust: [0.0; PLAYERS], grudge: [0.0; PLAYERS], calm_t: [0.0; PLAYERS], friend: None, rider: None, asked: None, sign_in: 3.0, cry_in: 0.0,
             foe: None, foe_t: 0.0, warn: 0.0, hunt: false, swing_in: 0.0, blow: None, blows: 0, hits: 0, sated: 0.0, down: 0.0, downed_by: NOBODY, beaten: 0.0, leaving: false,
         };
         b.hp = b.full_hp();
@@ -343,6 +358,7 @@ impl Wild {
         self.rain = rain;
         self.people(dt, folk);
         self.herds_step(dt);
+        self.strays(dt);
         let mut i = 0;
         while i < self.beasts.len() {
             let id = self.beasts[i].id;
@@ -387,7 +403,7 @@ impl Wild {
         b.hunger = (b.hunger + dt * if asleep { 0.0004 } else { 0.0018 + 0.0025 * busy }).min(1.0);
         b.thirst = (b.thirst + dt * if asleep { 0.0004 } else { 0.0015 + 0.002 * busy }).min(1.0);
         b.wind = (b.wind + dt * if busy > 0.7 { -1.0 } else { 0.6 }).clamp(0.0, 9.0);
-        for t in [&mut b.shy, &mut b.cry_in, &mut b.swing_in, &mut b.sign_in, &mut b.task_t, &mut b.foe_t, &mut b.sated] {
+        for t in [&mut b.shy, &mut b.cry_in, &mut b.swing_in, &mut b.sign_in, &mut b.task_t, &mut b.foe_t, &mut b.sated, &mut b.dig_in] {
             *t = (*t - dt).max(-1.0);
         }
         for s in 0..PLAYERS {
@@ -403,6 +419,9 @@ impl Wild {
             b.asked = (t > dt).then_some((sign, slot, t - dt));
         }
         self.beasts[i] = b;
+        if b.rider.is_some() {
+            return self.carry(i, dt);
+        }
         self.beasts[i].think_in -= dt;
         if self.beasts[i].think_in <= 0.0 {
             // кто спешит, думает чаще
@@ -456,8 +475,10 @@ impl Wild {
                 let f = self.stock.list[i];
                 if f.left == 0 && f.dish != Dish::Berry {
                     self.stock.list.swap_remove(i);
-                    self.stock.time.swap_remove(i);
-                    if f.dish != Dish::Bone {
+                    let left = self.stock.time.swap_remove(i);
+                    if f.dish != Dish::Bone && left > 0.0 {
+                        // это был подарок друга: само такое не растёт
+                    } else if f.dish != Dish::Bone {
                         let wait = self.rng.range(70.0, 170.0);
                         self.stock.later.push((wait, f.dish));
                     } else if self.stock.list.iter().filter(|f| f.dish == Dish::Bone).count() < self.g.relics.len() {
@@ -514,7 +535,7 @@ impl Wild {
         self.stock.later.push((40.0, dish));
     }
 
-    fn lay(&mut self, dish: Dish, kind: u8, at: Vec2, turn: f32, left: u8, time: f32) {
+    pub(crate) fn lay(&mut self, dish: Dish, kind: u8, at: Vec2, turn: f32, left: u8, time: f32) {
         if self.stock.list.len() >= FOODS {
             return;
         }
@@ -595,6 +616,7 @@ impl Wild {
             fear: n(b.fear),
             hp: (b.hp / b.full_hp() * 100.0).ceil().clamp(0.0, 100.0) as u8,
             trust: b.trust.map(|t| t.clamp(0.0, 15.0) as u8),
+            own: b.own,
         }
     }
 

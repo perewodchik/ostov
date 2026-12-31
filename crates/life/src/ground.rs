@@ -99,7 +99,7 @@ impl Ground {
             trail: vec![],
         };
         for (at, size, ..) in land::stones() {
-            if size.x >= 0.7 {
+            if size.x >= 0.45 {
                 g.solid(Vec2::new(at.x, at.z), size.x.max(size.z) * 0.5);
             }
         }

@@ -273,7 +273,7 @@ impl Wild {
     pub(crate) fn pick_prey(&mut self, h: usize, s: &Herd) -> Option<u8> {
         let far = if s.kind == KLYKACH { 130.0 } else { 100.0 };
         let mut best: Option<(f32, u8)> = None;
-        for b in self.beasts.iter().filter(|b| b.herd != h && b.down <= 0.0 && b.friend.is_none() && hunts(s.kind, b.kind, b.cub)) {
+        for b in self.beasts.iter().filter(|b| b.herd != h && b.down <= 0.0 && b.friend.is_none() && b.lost <= 0.0 && hunts(s.kind, b.kind, b.cub)) {
             let d = b.at.distance(s.mid);
             // последних из стаи не трогают: иначе вид пропал бы
             let left = self.beasts.iter().filter(|o| o.kind == b.kind).count();

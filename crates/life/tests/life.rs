@@ -1,12 +1,13 @@
 //! Долгая жизнь без картинки: никто не застрял, не утонул, не пропал, а игрок может дружить и драться.
 use glam::{Vec2, Vec3};
+use life::kinds::{KLYKACH, LOPUH, SHNYR, SKOK, VALUN};
 use life::*;
 use std::collections::{HashMap, HashSet};
 
 const DT: f32 = 0.05;
 
 fn solids() -> Vec<(Vec2, f32)> {
-    let mut v: Vec<(Vec2, f32)> = world::land::stones().iter().filter(|s| s.1.x >= 0.7).map(|(p, s, ..)| (Vec2::new(p.x, p.z), s.x.max(s.z) * 0.5)).collect();
+    let mut v: Vec<(Vec2, f32)> = world::land::stones().iter().filter(|s| s.1.x >= 0.45).map(|(p, s, ..)| (Vec2::new(p.x, p.z), s.x.max(s.z) * 0.5)).collect();
     let trunks: Vec<_> = [world::land::Kind::Tree, world::land::Kind::TreeFern].into_iter().flat_map(|k| world::land::trunks(k, &world::land::plant(k))).collect();
     v.extend(trunks.iter().filter(|(a, ..)| a.y < world::land::height(Vec2::new(a.x, a.z)) + 1.0).map(|(a, _, r)| (Vec2::new(a.x, a.z), *r)));
     v
@@ -364,12 +365,12 @@ fn old_friends_come_home() {
         w.step(DT, &[Folk::default(), man(Vec3::new(at.x, 0.0, at.y), Vec3::ZERO), Folk::default(), Folk::default()], 10.0, 0.0);
     };
     step(&mut w, home + glam::Vec2::X * 40.0, 0.2);
-    w.plea(1, &Plea::Old { kind: 0 });
+    w.plea(1, &Plea::Old { kind: 0, own: [77, 5] });
     assert_eq!(mine(&w), 0, "вдали от гнезда друзей не встречают");
     step(&mut w, home, 0.2);
-    w.plea(1, &Plea::Old { kind: 200 });
+    w.plea(1, &Plea::Old { kind: 200, own: [0; 2] });
     for kind in [0, 5, 7, 3] {
-        w.plea(1, &Plea::Old { kind });
+        w.plea(1, &Plea::Old { kind, own: [1; 2] });
     }
     assert_eq!(mine(&w), 3, "друзей не больше трёх");
     assert!(w.deeds().iter().all(|d| !matches!(d, Deed::Gift { .. })), "за старого друга подарка второй раз нет");
@@ -377,4 +378,159 @@ fn old_friends_come_home() {
     assert_eq!(mine(&w), 3, "друзья разбежались");
     w.left(1);
     assert_eq!(mine(&w), 0);
+}
+
+/// Друг, пока стоишь рядом, откапывает подарки, и они настоящие.
+#[test]
+fn a_friend_digs_up_presents() {
+    let mut w = Wild::new(4);
+    let home = world::land::PLACES[0];
+    let mut me = man(Vec3::new(home.x, 0.0, home.y), Vec3::ZERO);
+    let mut folk: [Folk; PLAYERS] = Default::default();
+    folk[0] = me;
+    w.step(DT, &folk, 10.0, 0.0);
+    for kind in [LOPUH, SKOK, SHNYR] {
+        w.plea(0, &Plea::Old { kind, own: [kind * 20, 9] });
+    }
+    let friends: Vec<_> = w.shot(None).beasts.into_iter().filter(|b| b.trust[0] == 15).collect();
+    assert_eq!(friends.len(), 3);
+    assert!(friends.iter().any(|b| b.kind == SKOK && b.own == [SKOK * 20, 9]), "вернулся не тот");
+    let mut dug = vec![];
+    for i in 0..(400.0 / DT) as usize {
+        // раз в минуту переходит на другое место
+        let leg = (i as f32 * DT / 60.0) as i32;
+        let walk = i as f32 * DT % 60.0 < 4.0;
+        me.vel = if walk { Vec3::new(if leg % 2 == 0 { 1.0 } else { -1.0 }, 0.0, 0.0) } else { Vec3::ZERO };
+        me.at += me.vel * DT;
+        folk[0] = me;
+        w.step(DT, &folk, 10.0, 0.0);
+        for d in w.deeds() {
+            if let Deed::Dug { dish, slot: 0, .. } = d {
+                let food = w.foods().1.iter().rfind(|f| f.dish == dish && Vec2::new(f.at.x - me.at.x, f.at.z - me.at.z).length() < 9.0);
+                assert!(food.is_some(), "{dish:?} не лежит рядом");
+                assert!(dish != Dish::Berry);
+                dug.push(dish);
+            }
+        }
+    }
+    println!("подарки: {dug:?}");
+    assert!((3..30).contains(&dug.len()), "{dug:?}");
+}
+
+/// Детёныш теряется, идёт за тем, кто подошёл спокойно, и стая это помнит.
+#[test]
+fn a_lost_cub_is_led_home() {
+    let (mut led, mut home) = (0, 0);
+    for seed in 5..9 {
+        let mut w = Wild::new(seed);
+        let start = world::land::PLACES[0];
+        let mut me = man(Vec3::new(start.x, 0.0, start.y), Vec3::ZERO);
+        let mut goal: Option<Vec2> = None;
+        let mut before = 0;
+        for i in 0..(700.0 / DT) as usize {
+            let shot = w.shot(None);
+            let at = Vec2::new(me.at.x, me.at.z);
+            let to = goal.or_else(|| shot.beasts.iter().find(|b| b.act == Act::Lost).map(|b| { let p = spot(b); Vec2::new(p.x, p.z) }));
+            // у препятствий обходит как умеет: немного виляя
+            let v = to.filter(|t| t.distance(at) > 2.0).map_or(Vec2::ZERO, |t| Vec2::from_angle((i as f32 * DT * 0.7).sin() * 0.5).rotate((t - at).normalize()) * 1.5);
+            me.vel = Vec3::new(v.x, 0.0, v.y);
+            me.at += me.vel * DT;
+            me.yaw = v.x.atan2(v.y);
+            let mut folk: [Folk; PLAYERS] = Default::default();
+            folk[0] = me;
+            w.step(DT, &folk, 10.0, 0.0);
+            for d in w.deeds() {
+                if let Deed::Stray { nest, how, .. } = d {
+                    let n = nests()[nest as usize];
+                    match how {
+                        Stray::Led => {
+                            led += 1;
+                            goal = Some(Vec2::new(n.at.x, n.at.z));
+                            before = w.shot(None).beasts.iter().filter(|b| b.kind == n.kind).map(|b| b.trust[0] as u32).sum();
+                        }
+                        Stray::Left => goal = None,
+                        Stray::Home => {
+                            home += 1;
+                            goal = None;
+                            let now: u32 = w.shot(None).beasts.iter().filter(|b| b.kind == n.kind).map(|b| b.trust[0] as u32).sum();
+                            assert!(now > before + 5, "стая не заметила: было {before}, стало {now}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("повёл {led}, привёл {home}");
+    assert!(led >= 4 && home >= 3, "повёл {led}, привёл {home}");
+}
+
+/// Верхом на большом друге: он под седоком, бьёт по слову, а мелкий друг не повезёт.
+#[test]
+fn a_big_friend_carries_me() {
+    let mut w = Wild::new(4);
+    let home = world::land::PLACES[0];
+    let mut me = man(Vec3::new(home.x, 0.0, home.y), Vec3::ZERO);
+    let step = |w: &mut Wild, me: &Folk| { let mut f: [Folk; PLAYERS] = Default::default(); f[0] = *me; w.step(DT, &f, 10.0, 0.0); };
+    step(&mut w, &me);
+    for kind in [KLYKACH, SKOK] {
+        w.plea(0, &Plea::Old { kind, own: [40, 9] });
+    }
+    let find = |w: &Wild, kind: u8| w.shot(None).beasts.into_iter().find(|b| b.kind == kind && b.trust[0] == 15).unwrap();
+    let ridden = |w: &Wild| w.shot(None).beasts.into_iter().find(|b| b.act == Act::Ridden);
+    let small = find(&w, SKOK);
+    w.plea(0, &Plea::Ride { beast: small.id });
+    let wild = w.shot(None).beasts.into_iter().find(|b| b.kind == VALUN).unwrap();
+    w.plea(0, &Plea::Ride { beast: wild.id });
+    step(&mut w, &me);
+    assert!(ridden(&w).is_none(), "повёз тот, кто не должен");
+    // подошёл вплотную
+    for _ in 0..200 {
+        let b = find(&w, KLYKACH);
+        let to = spot(&b) - me.at;
+        let far = Vec2::new(to.x, to.z).length();
+        if far < 2.0 { break }
+        me.vel = Vec3::new(to.x, 0.0, to.z) / far * 1.5;
+        me.at += me.vel * DT;
+        step(&mut w, &me);
+    }
+    let big = find(&w, KLYKACH);
+    w.plea(0, &Plea::Ride { beast: big.id });
+    step(&mut w, &me);
+    assert_eq!(ridden(&w).map(|b| (b.id, b.eye)), Some((big.id, 0)));
+    // сел: дальше зверь там же, где седок
+    me.at = spot(&ridden(&w).unwrap());
+    let prey = w.shot(None).beasts.into_iter().filter(|b| b.kind == LOPUH && !b.cub).min_by(|a, b| spot(a).distance(me.at).total_cmp(&spot(b).distance(me.at))).unwrap().id;
+    let (mut struck, mut fell, mut gift) = (0, false, false);
+    for _ in 0..(90.0 / DT) as usize {
+        let Some(o) = w.shot(None).beasts.into_iter().find(|b| b.id == prey) else { break };
+        let to = spot(&o) - me.at;
+        let far = Vec2::new(to.x, to.z).length();
+        me.yaw = to.x.atan2(to.z);
+        me.vel = if far > 1.3 { Vec3::new(to.x, 0.0, to.z) / far * 6.5 } else { Vec3::ZERO };
+        me.at += me.vel * DT;
+        w.plea(0, &Plea::Bid);
+        step(&mut w, &me);
+        let r = ridden(&w).expect("ссадил на ходу");
+        assert!(spot(&r).distance(Vec3::new(me.at.x, spot(&r).y, me.at.z)) < 0.05, "зверь отстал от седока");
+        for d in w.deeds() {
+            match d {
+                Deed::Struck { who, by, .. } if who == 10 + prey && by == 10 + big.id => struck += 1,
+                Deed::Fell { who, .. } if who == 10 + prey => fell = true,
+                Deed::Gift { slot: 0, gift: Gift::Beaten, kind: LOPUH } => gift = true,
+                _ => {}
+            }
+        }
+    }
+    println!("ударил {struck} раз, добыл: {fell}, засчитано: {gift}");
+    assert!(struck > 0 && fell && gift);
+    w.plea(0, &Plea::Off);
+    step(&mut w, &me);
+    assert!(ridden(&w).is_none());
+    // седок ушёл лепить: зверь свободен
+    w.plea(0, &Plea::Ride { beast: big.id });
+    step(&mut w, &me);
+    assert!(ridden(&w).is_some());
+    me.on = false;
+    step(&mut w, &me);
+    assert!(ridden(&w).is_none());
 }

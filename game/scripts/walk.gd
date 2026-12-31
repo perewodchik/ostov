@@ -44,6 +44,10 @@ var load := 0.0
 ## Кто-то несёт: отдаёт место, где его лапы. Пусто, если сам по себе.
 var carrier := Callable()
 var _tugs := 0
+## Зверь, на котором едет верхом: бежит он, а я только правлю.
+var steed: Beast = null
+var _up := 1.0 # насколько уже забрался ему на спину
+var _from := Transform3D.IDENTITY
 
 ## Большие камни берега, их список держит Shore.
 var boulders: Array[Dictionary] = []
@@ -80,6 +84,7 @@ static func fit(shape: CapsuleShape3D, col: CollisionShape3D, f: Vector3) -> voi
 
 
 func start(at: Vector3, turn: float) -> void:
+	alight()
 	on = true
 	position = at + Vector3(0, 0.02, 0)
 	velocity = Vector3.ZERO
@@ -96,6 +101,56 @@ func start(at: Vector3, turn: float) -> void:
 	reaching = false
 	load = 0.0
 	carrier = Callable()
+
+
+## Чьи лапы касаются земли: свои или того, на ком едет.
+func legs() -> CreatureView:
+	return steed if steed else view
+
+
+## Садится на `b`: дальше место на берегу даёт он.
+func mount(b: Beast) -> void:
+	_from = view.global_transform
+	_up = 0.0
+	steed = b
+	position = b.position
+	yaw = b.rotation.y
+	_stop()
+
+
+## Слезает на землю рядом.
+func alight() -> void:
+	if steed == null: return
+	var f := view.body.frame()
+	var side := steed.body.frame().x if is_instance_valid(steed) else 0.3
+	var was := position
+	steed = null
+	view.remove_meta("sits")
+	# туда, где ниже уступ и не глубоко
+	var best := INF
+	for s: float in [1.0, -1.0]:
+		var p := was + Vector3(cos(yaw), 0, -sin(yaw)) * s * (side + f.x + 0.35)
+		var y := Land.height(p.x, p.z)
+		var bad := absf(y - was.y) + (3.0 if y < Land.water() - 0.4 else 0.0)
+		if bad < best:
+			best = bad
+			position = Vector3(p.x, maxf(y, was.y - 0.3) + 0.05, p.z)
+	_stop()
+	view.stand_up(position, yaw)
+
+
+func _stop() -> void:
+	velocity = Vector3.ZERO
+	_push = Vector3.ZERO
+	speed = 0.0
+	_spin = 0.0
+	_jam = 0.0
+	_floor_y = position.y
+	_frame = Vector3.ZERO
+	_clear = -1.0
+	air = false
+	fly = false
+	face = NAN
 
 
 ## Через камень ниже своего брюха зверь идёт, как через кочку: лапы ступают на него или рядом, а туловище проходит сверху.
@@ -144,25 +199,27 @@ func _process(dt: float) -> void:
 	if not on:
 		return
 	dt = minf(dt, 0.05)
-	var f := view.body.frame()
+	if steed and not is_instance_valid(steed): alight()
+	var own := legs().body
+	var f := own.frame()
 	if f != _frame:
 		_frame = f
 		fit(_shape, _col, f)
-	_step_over(view.body.clear())
-	var pace := view.body.paces()
+	_step_over(own.clear())
+	var pace := own.paces()
 	var w := _wish()
 	if carrier.is_valid():
 		_hang(dt, w, f)
 		return
 	var way := Vector2(w.x, w.y)
-	var wing := view.body.wings()
+	var wing := own.wings()
 	if not fly and wing > 0.0 and air and _aloft > 0.12 and w.w > 0.5 and (not _was_space or velocity.y < 1.5):
 		fly = true
 		# первый взмах подхватывает
 		velocity.y = maxf(velocity.y, 1.5 + 1.5 * wing)
 		flew.emit(true)
 	camera.flying = fly
-	view.body.set_flying(fly)
+	own.set_flying(fly)
 	if fly:
 		_soar(dt, w, wing, f, pace)
 		return
@@ -176,12 +233,12 @@ func _process(dt: float) -> void:
 	# разворачиваться на полном ходу нельзя: сначала притормозит
 	top *= clampf(1.25 - absf(off) * 0.55, 0.12, 1.0)
 	# вес, вода и склон: всё это считает походка из тела, которое слепили
-	hull.shape(view.body)
+	hull.shape(own)
 	var sunk := clampf((Land.water() - position.y) / maxf(f.z, 0.2), 0.0, 1.0)
 	var fwd := Vector3(sin(yaw), 0, cos(yaw))
 	var up := get_floor_normal() if is_on_floor() else Vector3.UP
 	_grade = lerpf(_grade, clampf(-up.dot(fwd) / maxf(up.y, 0.3), -1.0, 1.0), 1.0 - exp(-dt * 8.0))
-	var heft := view.body.heft(_grade, sunk)
+	var heft := own.heft(_grade, sunk)
 	top *= heft.z
 
 	var grip := 0.25 if air else 1.0
@@ -265,7 +322,14 @@ func _process(dt: float) -> void:
 		speed *= lerpf(1.0, 0.45, smoothstep(6.0, 12.0, -falling))
 	# по кочкам тело идёт мягко, а в прыжке точно
 	_floor_y = position.y if air or was else lerpf(_floor_y, position.y, 1.0 - exp(-dt * 16.0))
-	view.stride(dt, Vector3(position.x, _floor_y, position.z), yaw, Vector3(velocity.x, falling if was != air else velocity.y, velocity.z) if air or was else fwd * speed + _push + out.limit_length(went), air)
+	var at := Vector3(position.x, _floor_y, position.z)
+	var go_ := Vector3(velocity.x, falling if was != air else velocity.y, velocity.z) if air or was else fwd * speed + _push + out.limit_length(went)
+	if steed:
+		_up = minf(_up + dt / 0.55, 1.0)
+		steed.bear(dt, at, yaw, go_, air, view, _up, _from)
+		camera.follow(at, yaw, speed / pace.z, f + Vector3(0, 0, view.body.frame().z * 0.75), velocity)
+		return
+	view.stride(dt, at, yaw, go_, air)
 	camera.follow(view.position, yaw, speed / pace.z, f, velocity)
 
 

@@ -129,7 +129,7 @@ func _check() -> void:
 	expect(d.has(0, "seen") and d.locked(61), "увидел Лопуха, найдено %d, деталь ещё закрыта" % d.found())
 	expect(await befriend(0), "подружился с Лопухом")
 	expect(not d.locked(61) and await pick(61), "его деталь открылась и берётся")
-	expect(0 in d.pals, "Лопух в списке друзей: %s" % str(d.pals))
+	expect(d.pals.any(func(p: Vector3i) -> bool: return p.x == 0), "Лопух в списке друзей: %s" % str(d.pals))
 	expect(await beat(3), "победил Скока")
 	expect(not d.locked(64) and await pick(64) and d.locked(65), "нога прыгуна открыта, пасть Шныря ещё нет")
 	# кость
@@ -172,13 +172,14 @@ func _check() -> void:
 	life._wild.left(0)
 	await wait(1.0)
 	expect(friends() == 0, "в новом мире друзей пока нет")
-	d.pals.assign([0, 5])
+	d.pals.assign([Vector3i(0, 40, 9), Vector3i(5, 1, 200)])
 	main.go(false)
 	await wait(0.3)
 	d._greeted = false
 	main.go(true)
 	w.puppet = Vector4.ZERO
 	expect(await until(func() -> bool: return friends() == 2, 8.0), "старые друзья пришли к гнезду: %d" % friends())
+	expect(main.life.beasts.values().any(func(b: Beast) -> bool: return b.get_meta("own") == Vector2i(40, 9) and b.kind == 0 and main.life.is_friend(b)), "и это те самые: %s" % ", ".join(d.pal_names()))
 	await wait(3.0)
 	d._greeted = false
 	await wait(3.0)
@@ -194,7 +195,7 @@ func _pair() -> void:
 	var net: Net = main.net
 	var hosts: bool = args.diary == "host"
 	var me := "хозяин" if hosts else "гость"
-	if not hosts: d.pals.assign([5, 0])
+	if not hosts: d.pals.assign([Vector3i(5, 1, 200), Vector3i(0, 40, 9)])
 	if hosts: net.host()
 	else: net.join(args.diary)
 	while net.players() < 2 or main.views.size() < 2: await get_tree().process_frame
@@ -242,7 +243,7 @@ func _shoot() -> void:
 		for i in [1, 2, 7]:
 			main.hud.tray.open(i)
 			await until(func() -> bool: return main.hud.tray.shelf._shown.all(func(it: Shelf.Item) -> bool: return it.ready and it.come >= 1.0), 60.0)
-			main.hud.tray.tag(d.hint(62))
+			main.hud.tray.tag(d.hint({1: 62, 2: 61, 7: 63}[i]))
 			await wait(0.2)
 			await bot.save(args.diary + "/shelf%d.png" % i)
 	if "card" in what or "shore" in what:

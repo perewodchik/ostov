@@ -242,7 +242,7 @@ func _process(_dt: float) -> void:
 		for b in life.near(4 - who.size(), 14.0): who.append(b.footing())
 	shore.trample(who)
 	net.offer(mine.body.bytes())
-	net.walk(mine.position, walk.yaw if walk.on else 0.0, walk.velocity if walk.on else Vector3.ZERO, (3 if walk.fly else 2 if walk.air else 1) if walk.on else 0)
+	net.walk(walk.steed.position if walk.steed else mine.position, walk.yaw if walk.on else 0.0, walk.velocity if walk.on else Vector3.ZERO, (3 if walk.fly else 2 if walk.air else 1) if walk.on else 0)
 	if walk.on:
 		# смотрит туда же, куда камера, а если она заглядывает ему в морду, то на неё
 		var ahead := -camera.global_basis.z

@@ -163,10 +163,17 @@ impl Wild {
         let high = self.g.height(at) + o.high * 0.6;
         self.deeds.push(Deed::Struck { who: foe, by: b.code(), at: Vec3::new(at.x, high, at.y), push: Vec3::new(shove.x, 0.8 + 1.2 * power, shove.y), power });
         if (foe as usize) < PLAYERS {
-            self.wound_player(foe as usize, harm, b.code());
+            // верхового прикрывает тот, на ком он едет
+            let under = self.folk[foe as usize].mount.and_then(|id| self.index(id));
+            self.wound_player(foe as usize, harm * if under.is_some() { 0.4 } else { 1.0 }, b.code());
+            if let Some(j) = under {
+                self.wound(j, harm * 0.6, Vec2::ZERO, b.code(), false);
+            }
         } else if let Some(j) = self.index(foe - 10) {
             // вес уже учтён, а здоровье у всех разное
-            self.wound(j, harm, shove, b.code(), b.hunt);
+            // под седоком хищник добывает мясо по-настоящему
+            let kill = b.hunt || b.rider.is_some() && b.kin().meat;
+            self.wound(j, harm, shove, b.code(), kill);
         }
     }
 
@@ -174,12 +181,14 @@ impl Wild {
     pub(crate) fn wound(&mut self, j: usize, harm: f32, push: Vec2, by: u8, kill: bool) {
         let from = self.body(by);
         let mut b = self.beasts[j];
+        // друга побьют, но он отлежится
+        let kill = kill && b.friend.is_none();
         b.push += push * (60.0 / b.kilos().max(8.0)).powf(0.4).clamp(0.4, 1.6);
         b.push = b.push.clamp_length_max(7.0);
         b.hp -= harm;
         if b.down > 0.0 {
             self.beasts[j] = b;
-            if kill || b.hp < -0.6 * b.full_hp() {
+            if kill || b.friend.is_none() && b.hp < -0.6 * b.full_hp() {
                 self.beasts[j].hp = f32::MIN;
                 self.beasts[j].down = self.beasts[j].down.min(0.5);
             }
@@ -198,8 +207,9 @@ impl Wild {
             self.beasts[j] = b;
             self.deeds.push(Deed::Fell { who: b.code(), by });
             self.cry(j, cry::PAIN, 0.0);
-            if (by as usize) < PLAYERS {
-                self.give(by, Gift::Beaten, b.kind);
+            let whose = by.checked_sub(10).map_or(Some(by), |id| self.index(id).and_then(|i| self.beasts[i].rider).map(|r| r.0));
+            if let Some(s) = whose.filter(|s| (*s as usize) < PLAYERS) {
+                self.give(s, Gift::Beaten, b.kind);
             }
             return;
         }
@@ -210,7 +220,7 @@ impl Wild {
         let kin = b.kin();
         let pals = self.beasts.iter().filter(|p| p.herd == b.herd && p.id != b.id && !p.cub && p.down <= 0.0 && p.at.distance(b.at) < 12.0).count() as f32;
         let size = (o.kilos / b.kilos()).powf(0.35);
-        let will = kin.brave * b.bold / size + 0.10 * pals.min(3.0) * kin.brave + if b.hp > 0.6 * b.full_hp() { 0.08 } else { -0.15 } - 0.5 * b.beaten;
+        let will = kin.brave * b.bold / size + 0.10 * pals.min(3.0) * kin.brave + if b.hp > 0.6 * b.full_hp() { 0.08 } else if kin.meat { -0.04 } else { -0.15 } - 0.5 * b.beaten;
         if b.friend.is_some() || will > 0.42 && !b.cub {
             if b.foe != Some(by) {
                 self.beasts[j].foe = Some(by);

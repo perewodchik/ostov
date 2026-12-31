@@ -115,7 +115,7 @@ void fragment() {
 		BACKLIGHT = accent * 0.22 * smoothstep(0.2, 0.9, t);
 	}
 	if (kind < 0.5) { c *= 0.86 + 0.28 * fib; rough += 0.14 * (fib - 0.4); }
-	ALBEDO = c * dye.rgb;
+	ALBEDO = coat(c);
 	ROUGHNESS = rough;
 	SPECULAR = leaf ? 0.18 : 0.5;
 	EMISSION = warm(owner, clamp(dot(NORMAL, VIEW), 0.0, 1.0), at);

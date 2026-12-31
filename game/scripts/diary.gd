@@ -20,8 +20,8 @@ var main: Node3D
 var file := FILE
 ## Вид -> {seen, friend, beaten, bone, day}.
 var book: Array[Dictionary] = []
-## Виды друзей, которые пойдут с игроком и в следующий раз, не больше трёх.
-var pals: Array[int] = []
+## Друзья, которые пойдут с игроком и в следующий раз, не больше трёх: вид и два числа, по которым это тот самый зверь.
+var pals: Array[Vector3i] = []
 ## В проверках, которые не про дневник, на полке открыто всё.
 var open := false
 
@@ -67,17 +67,22 @@ func read() -> void:
 		if day is String: one.day = day.left(10)
 		if one.friend or one.beaten: one.seen = true
 		book.append(one)
-	var list: Variant = c.get_value("druzya", "vidy", [])
+	var list: Variant = c.get_value("druzya", "kto", [])
 	if list is Array:
 		for v: Variant in list:
-			if v is int and v >= 0 and v < KINDS and v not in pals and pals.size() < PALS: pals.append(v)
+			if v is Vector3i and v.x >= 0 and v.x < KINDS and v == v.clampi(0, 255) and v not in pals and pals.size() < PALS: pals.append(v)
+	# в старых дневниках помнился только вид
+	list = c.get_value("druzya", "vidy", [])
+	if list is Array and pals.is_empty():
+		for v: Variant in list:
+			if v is int and v >= 0 and v < KINDS and pals.size() < PALS: pals.append(Vector3i(v, randi() % 256, 8 + randi() % 248))
 
 
 func write() -> void:
 	var c := ConfigFile.new()
 	for k in KINDS:
 		for m: String in book[k]: c.set_value("zver%d" % k, m, book[k][m])
-	c.set_value("druzya", "vidy", Array(pals))
+	c.set_value("druzya", "kto", Array(pals))
 	# сперва рядом, потом на место: выключенный посреди записи компьютер дневник не съест
 	if c.save(file + ".new") == OK:
 		DirAccess.rename_absolute(file + ".new", file)
@@ -135,6 +140,13 @@ func name_of(kind: int) -> String:
 	return main.life.kinds[kind].name
 
 
+## Друзья по именам.
+func pal_names() -> PackedStringArray:
+	var out := PackedStringArray()
+	for p in pals: out.append(Life.name_by(Vector2i(p.y, p.z)))
+	return out
+
+
 # --- жизнь на берегу
 
 func _happened(d: Dictionary) -> void:
@@ -145,15 +157,19 @@ func _happened(d: Dictionary) -> void:
 		note(d.kind, ["friend", "beaten", "bone"][d.gift])
 	elif d.deed == "trust" and d.beast in main.life.beasts:
 		var kin: Vector2i = main.life.beasts[d.beast].get_meta("kin")
+		var own: Vector2i = main.life.beasts[d.beast].get_meta("own")
+		var one := Vector3i(kin.x, own.x, own.y)
 		if d.up and d.now >= Life.FRIEND and kin.y == 0:
-			pals.erase(kin.x)
-			pals.push_front(kin.x)
+			pals.erase(one)
+			pals.push_front(one)
 			pals.resize(mini(pals.size(), PALS))
 			write()
-		elif not d.up and d.now < 9 and kin.x in pals:
+			changed.emit(kin.x, "pals")
+		elif not d.up and d.now < 9 and one in pals:
 			# обидел друга: в следующий раз он не придёт
-			pals.erase(kin.x)
+			pals.erase(one)
 			write()
+			changed.emit(kin.x, "pals")
 
 
 func _process(dt: float) -> void:
@@ -191,7 +207,7 @@ func _greet() -> void:
 		return
 	_greeted = true
 	if main.net.rules(): _greeted_home = true
-	for k in pals: main.life._ask({plea = "old", kind = k})
+	for p in pals: main.life._ask({plea = "old", kind = p.x, own = p.y, own2 = p.z})
 
 
 # --- что сказать
