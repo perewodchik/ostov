@@ -3,6 +3,7 @@ extends Node
 #   tools/robot.sh fauna=check                   один, без картинки: ходят по земле, не прыгают, еда, угощение, удар, обморок
 #   tools/robot.sh fauna=host                    в одном окне, а в другом fauna=127.0.0.1; ещё tools/bad_network.py 47900 47810 100 5 и fauna=127.0.0.1:47900
 #   tools/robot.sh fauna=папка acts=4,5,14 [who_=0,1,2,3] [t=1.5,3]    виды в ряд, каждый в этой позе: 20+ это жест, 30 удар, 31 укус
+#   tools/robot.sh fauna=папка marks=1    что игрок видит над зверями и на краях экрана: знак, доверие, угроза, раны, ноша, обморок
 #   tools/robot.sh fauna=папка [secs=6] [kind=0] [skip=4] [hour=10] [away=5] [ui=0] [food=1]    кадры рядом со стаей этого вида
 var main: Node3D
 var args := {}
@@ -49,6 +50,8 @@ func _ready() -> void:
 	elif args.fauna == "host" or "127." in args.fauna or "192." in args.fauna:
 		Engine.max_fps = 60
 		await _pair()
+	elif "marks" in args:
+		await _marks()
 	elif "acts" in args:
 		await _acts()
 	elif "scenes" in args:
@@ -562,7 +565,13 @@ func _acts() -> void:
 				eye.y = maxf(eye.y, Land.height(eye.x, eye.z) + 0.6)
 				cam.look_at_from_position(eye, here + Vector3.UP * tall * 0.38)
 				main.shore.arrive(eye)
+				# трава по пояс: под ней поз не видно
+				for plant in main.shore.valley.get_children():
+					if plant is MultiMeshInstance3D: plant.visible = "grass" in args
 				for b in row: b.drive(0.0001, b.position, 0.0, Vector3.ZERO if speed < 0.0 else Vector3(0, 0, 1))
+				for b in row:
+					b._t = 0.999 # без полупрозрачной смены подробностей
+					b.drive(0.005, b.position, 0.0, Vector3.ZERO if speed < 0.0 else Vector3(0, 0, 1))
 				for z in 3: await get_tree().process_frame
 				RenderingServer.render_loop_enabled = true
 				for z in (3 if n == 0 else 2): await RenderingServer.frame_post_draw
@@ -570,3 +579,69 @@ func _acts() -> void:
 				RenderingServer.render_loop_enabled = false
 				print("кадр ", n)
 				n += 1
+
+
+## Всё, что говорит игроку экран, по одному кадру на случай. Случаи подставные, чтобы не ждать их.
+func _marks() -> void:
+	DirAccess.make_dir_recursive_absolute(args.fauna)
+	RenderingServer.render_loop_enabled = false
+	main.weather.set_now(float(args.get("hour", "10")), 0)
+	main.go(true)
+	w.puppet = Vector4.ZERO
+	var shoot := func(what: String) -> void:
+		print(">> снимаю ", what)
+		if DisplayServer.get_name() == "headless": return
+		for z in 3: await get_tree().process_frame
+		RenderingServer.render_loop_enabled = true
+		for z in 2: await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_jpg("%s/%s.jpg" % [args.fauna, what], 0.93)
+		RenderingServer.render_loop_enabled = false
+		print("кадр ", what)
+	await visit(int(args.get("kind", "0")))
+	print(">> на месте")
+	await wait(4.0)
+	print(">> подождал")
+	main.hud._keys_left = 0.0
+	var ok := func(o: Beast) -> bool: return not cub(o) and o.is_ready() and life.act_of(o) not in [Life.FLEE, Life.DOWN]
+	var b := nearest(ok)
+	stand(b.position, 3.6)
+	# дальше хозяин молчит: зверь стоит там, где стоял, и играет то, что ему подставили
+	var set_ := func(act: int, eye: int, hp: float, trust: int) -> void:
+		var t: Life.Track = life._tracks[life.id_of(b)]
+		for s: PackedFloat32Array in t.at:
+			s[8] = act
+			s[9] = eye
+			s[12] = hp
+			s[13] = trust
+	var hold := func(sec: float, act: int, hp: float, trust: int) -> void:
+		var t := 0.0
+		life._shot_in = 1e9 # снимков больше не будет
+		while t < sec:
+			set_.call(act, 0, hp, trust)
+			for k: Life.Track in life._tracks.values(): k.seen = life._time
+			face(b.position)
+			await get_tree().process_frame
+			t += get_process_delta_time()
+	await hold.call(1.2, Life.CURIOUS, 100.0, 5)
+	life._deed({deed = "sign", who = 10 + life.id_of(b), sign = 1})
+	await hold.call(0.7, Life.CURIOUS, 100.0, 5)
+	await shoot.call("znak")
+	life.sign(1)
+	life._trusted({beast = life.id_of(b), slot = 0, now = 8, up = true})
+	await hold.call(0.75, Life.CURIOUS, 100.0, 8)
+	await shoot.call("rad")
+	life._trusted({beast = life.id_of(b), slot = 0, now = 15, up = true})
+	await hold.call(1.0, Life.CURIOUS, 100.0, 15)
+	await shoot.call("drug")
+	life.vitals = PackedFloat32Array([74, 46, 0, 2, 100, 100, 0, 0, 100, 100, 0, 0, 100, 100, 0, 0])
+	await hold.call(0.8, Life.THREAT, 100.0, 0)
+	await shoot.call("ugroza")
+	life.vitals[0] = 31.0
+	await hold.call(1.0, Life.FIGHT, 45.0, 0)
+	life._deed({deed = "struck", who = 0, by = 10 + life.id_of(b), at = w.position + Vector3.UP * 0.6, push = Vector3(2, 1, 0), power = 0.6})
+	await hold.call(0.15, Life.FIGHT, 45.0, 0)
+	await shoot.call("drama")
+	life.vitals[0] = 0.0
+	life.vitals[2] = 1.0
+	await hold.call(2.2, Life.STAND, 45.0, 0)
+	await shoot.call("obmorok")

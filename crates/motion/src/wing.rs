@@ -111,6 +111,9 @@ impl Walker {
             0.75 * amp * wave(1.45) + drop[2] * fold,
         ];
         let back = [bend[0] * fold + 0.9 * tuck, bend[1] * fold - 1.7 * tuck, bend[2] * fold + 1.4 * tuck];
+        // туловище лежит с задранной грудью или нагнулось к траве, а сложенные перья держатся ровнее него
+        let ahead = (trunk * Vec3::Z).with_y(0.0).normalize_or(Vec3::Z);
+        let trunk = trunk.slerp(Quat::from_rotation_y(ahead.x.atan2(ahead.z)), fold * (1.0 - flat) * (0.40 + 0.55 * self.mien.down()));
         let hug = Quat::from_rotation_y(s * 0.36 * fold * (1.0 - flat));
         // кость, сжатая вдоль размаха
         let near = |k: usize, v: Vec3| v * Vec3::new(short[k], 1.0, 1.0);
