@@ -711,7 +711,7 @@ fn needle(i: usize) -> (Vec3, impl Fn(Vec3) -> f32 + Sync, f32, f32) {
             v(k.floor()) + (v(k.floor() + 1.0) - v(k.floor())) * smooth(0.86, 1.0, a)
         };
         let shelf = 0.55 * layer(2.3, 1) + 0.34 * layer(0.75, 2);
-        let body = wide * (1.04 - 0.40 * t + 0.14 * smooth(0.82, 0.97, t));
+        let body = wide * (1.04 - 0.40 * t + 0.14 * smooth(0.82, 0.97, t)) - if i == 5 { 0.75 * smooth(0.86, 1.0, t) } else { 0.0 };
         // столб гранёный: каждый толстый пласт это глыба, чуть повёрнутая и сдвинутая
         let twist = 0.30 * layer(2.3, 5);
         let slide = Vec2::new(layer(2.3, 6), layer(2.3, 7)) * 0.22 * wide;
@@ -752,14 +752,14 @@ pub fn needles() -> Mark {
                 let g = |p: Vec3| {
                     let d = f(p);
                     if i != 5 { return d }
-                    let c = top + Vec3::new(peak.x + 0.15, 0.82, peak.y);
+                    let c = top + Vec3::new(peak.x + 0.22, 1.12, peak.y);
                     let q = Quat::from_rotation_z(0.16) * (p - c);
-                    let e = (Vec3::new(q.x / 1.75, q.y / 1.02, q.z / 1.45)).abs();
+                    let e = (Vec3::new(q.x / 1.95, q.y / 1.10, q.z / 1.55)).abs();
                     let k = (e.x.powf(2.6) + e.y.powf(2.6) + e.z.powf(2.6)).powf(1.0 / 2.6);
                     d.min((k - 1.0) * 1.0 + 0.30 * fbm(p * 1.1, 77))
                 };
                 let half = wide * 1.75 + 1.6;
-                let (lo, hi) = (Vec3::new(-half, -1.9, -half), Vec3::new(half, high + if i == 5 { 2.6 } else { 1.0 }, half));
+                let (lo, hi) = (Vec3::new(-half, -1.9, -half), Vec3::new(half, high + if i == 5 { 3.0 } else { 1.0 }, half));
                 let own = hash(i as i32, 8, 8, 8);
                 let tint = move |_: Vec3, n: Vec3, open: f32| [open, own, smooth(0.5, 0.9, n.y), 0.0];
                 let make = |cell: f32| {
