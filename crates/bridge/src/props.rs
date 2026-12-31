@@ -18,13 +18,29 @@ fn arrays(s: &Shape) -> VarArray {
     a
 }
 
+/// Осколки яйца для игры: по словарю на каждый, см. `props::Shard`.
+fn shards(all: &[props::Shard]) -> VarArray {
+    let v = |p: creature::glam::Vec3| Vector3::new(p.x, p.y, p.z);
+    all.iter().map(|s| {
+        let mut d = VarDictionary::new();
+        d.set("mid", v(s.mid));
+        d.set("out", v(s.out));
+        d.set("bowl", v(s.down[0]));
+        d.set("dome", v(s.down[1]));
+        d.set("when", s.when);
+        d.set("size", s.size);
+        d.set("hull", &s.hull.iter().map(|p| v(*p)).collect::<PackedVector3Array>());
+        d.to_variant()
+    }).collect()
+}
+
 /// Что вылепить: вид вещи, два её номера и простая ли нужна.
 type Job = (i64, String, usize, usize, bool);
-type Made = (i64, Shape, Option<world::land::Terrain>);
+type Made = (i64, Shape, Option<world::land::Terrain>, Vec<props::Shard>);
 
 fn make((id, what, a, b, rough): Job) -> Made {
     let kind = a.min(7) as u8;
-    let bed = |b: props::Bed| (id, b.things, Some(b.soil));
+    let bed = |b: props::Bed| (id, b.things, Some(b.soil), vec![]);
     let one = match what.as_str() {
         "fruit" => props::fruit(a as u32, rough),
         "shell" => props::shell(a as u32, rough),
@@ -33,6 +49,11 @@ fn make((id, what, a, b, rough): Job) -> Made {
         "flesh" => props::flesh(kind, b, rough),
         "sprig" => props::sprig(),
         "morsel" => props::morsel(rough),
+        "cradle" => props::cradle(a as u32, rough),
+        "egg" => {
+            let e = props::egg(a as u32, rough);
+            return (id, e.shape, None, e.shards);
+        }
         "home" => return bed(props::home(a, rough)),
         "nest" => match ::life::nests().get(a) {
             Some(n) => return bed(props::nest(n, rough)),
@@ -40,7 +61,7 @@ fn make((id, what, a, b, rough): Job) -> Made {
         },
         _ => Shape::default(),
     };
-    (id, one, None)
+    (id, one, None, vec![])
 }
 
 /// Лепит вещи на берегу в своих потоках: плоды, ракушки, кости, туши и гнёзда. Игра забирает готовое.
@@ -54,7 +75,7 @@ struct Props {
 #[godot_api]
 impl Props {
     /// Начинает работу. Каждая вещь: [номер, вид, первое число, второе, простая ли].
-    /// Виды: fruit, shell, bone и carcass (зверь), flesh (зверь, порция), sprig, morsel, nest, home.
+    /// Виды: fruit, shell, bone и carcass (зверь), flesh (зверь, порция), sprig, morsel, nest, home, egg и cradle (зерно).
     #[func]
     fn begin(jobs: VarArray) -> Gd<Props> {
         let all: Vec<Job> = jobs
@@ -89,15 +110,22 @@ impl Props {
         self.left
     }
 
-    /// Готовая вещь: [номер, сетка], а у гнезда ещё [земля под ним]. Пусто, если ничего не готово.
+    /// Готовая вещь: [номер, сетка], у гнезда ещё [земля под ним], у яйца ещё [осколки]. Пусто, если ничего не готово.
     #[func]
     fn take(&mut self) -> VarArray {
-        let Ok((id, shape, soil)) = self.done.try_recv() else { return VarArray::new() };
+        let Ok((id, shape, soil, broken)) = self.done.try_recv() else { return VarArray::new() };
         self.left -= 1;
         match soil {
             Some(t) => varray![id, &arrays(&shape), &ground(&t)],
+            None if !broken.is_empty() => varray![id, &arrays(&shape), &shards(&broken)],
             None => varray![id, &arrays(&shape)],
         }
+    }
+
+    /// Насколько венок гнезда игрока выше земли в этом месте, м. Вне гнёзд 0.
+    #[func]
+    fn straw(x: f32, z: f32) -> f32 {
+        props::straw(creature::glam::Vec2::new(x, z))
     }
 
     /// Сколько порций мяса у взрослого.

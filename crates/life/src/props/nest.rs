@@ -423,6 +423,23 @@ pub fn nest(n: &Nest, rough: bool) -> Bed {
     Bed { things: s, soil }
 }
 
+/// Насколько венок гнезда игрока поднимает то, что на него упало, м над землёй. Вне гнёзд 0.
+pub fn straw(p: Vec2) -> f32 {
+    let one = |(slot, c): (usize, &Vec2)| {
+        let site = Site { at: Vec3::ZERO, r: HOME, turn: slot as f32 };
+        let d = p - *c;
+        let (wide, tall) = site.warp(d.y.atan2(d.x));
+        let k = d.length() / (HOME * wide);
+        if k > 1.3 { 0.0 } else { crown(k) * tall }
+    };
+    PLACES.iter().enumerate().map(one).fold(0.0, f32::max)
+}
+
+/// Верх венка на доле радиуса `k`.
+fn crown(k: f32) -> f32 {
+    0.012 + 0.112 * (1.0 - ((k - 1.0) / 0.165).powi(2)).max(0.0).sqrt()
+}
+
 /// Гнездо игрока вокруг его места: мягкий низкий венок, внутри просторно, и зверя он не закрывает.
 pub fn home(slot: usize, rough: bool) -> Bed {
     let c = PLACES[slot.min(3)];
@@ -433,8 +450,7 @@ pub fn home(slot: usize, rough: bool) -> Bed {
     let w = Weave { many: 170, ring: 1.0, wide: 0.17, high: 0.105, thick: [0.0035, 0.0085], span: [0.25, 1.0], wild: 0.10 };
     core(&mut s, &site, w, rough, rgb(104.0, 88.0, 58.0));
     wicker(&mut s, &site, w, &mut r, rough, &[rgb(150.0, 122.0, 82.0), rgb(116.0, 92.0, 64.0), straw[0], straw[2]]);
-    let top = |k: f32| 0.012 + 0.112 * (1.0 - ((k - 1.0) / 0.165).powi(2)).max(0.0).sqrt();
-    thatch(&mut s, &site, 300, 0.86, 1.14, top, [0.14, 0.38], 0.011, 0.14, &mut r, rough, &straw);
+    thatch(&mut s, &site, 300, 0.86, 1.14, crown, [0.14, 0.38], 0.011, 0.14, &mut r, rough, &straw);
     litter(&mut s, &site, 900, 0.94, &mut r, rough, &[straw[0], straw[1], straw[3], rgb(120.0, 100.0, 66.0)]);
     // по краю стебли торчат наружу, как легли
     for i in 0..if rough { 20 } else { 120 } {
@@ -459,7 +475,7 @@ pub fn home(slot: usize, rough: bool) -> Bed {
     for i in 0..9 {
         let a = r.f() * TAU;
         let k = r.range(0.82, 1.14);
-        feather(&mut s, site.on(a, k, top(k) + 0.012), r.f() * TAU, r.range(0.09, 0.15), if i % 4 == 0 { rgb(232.0, 168.0, 150.0) } else { rgb(236.0, 230.0, 216.0) }, r.f(), rough);
+        feather(&mut s, site.on(a, k, crown(k) + 0.012), r.f() * TAU, r.range(0.09, 0.15), if i % 4 == 0 { rgb(232.0, 168.0, 150.0) } else { rgb(236.0, 230.0, 216.0) }, r.f(), rough);
     }
     let soil = site.soil(1.36, rough, |k, _| 0.008 * smooth(1.36, 1.1, k), |k, _, kind, _, cover| {
         let m = smooth(1.17, 0.85, k);

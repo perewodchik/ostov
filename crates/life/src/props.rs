@@ -2,12 +2,14 @@
 //! Каждая вещь есть в двух видах, подробном и простом для дали, и по одному зерну всегда выходит одинаковой.
 mod bones;
 mod clay;
+mod egg;
 mod green;
 mod nest;
 
 pub use bones::{carcass, flesh, morsel, portions, relic};
+pub use egg::{Egg, Shard, cradle, egg};
 pub use green::{fruit, shell, sprig};
-pub use nest::{Bed, bald, home, nest};
+pub use nest::{Bed, bald, home, nest, straw};
 
 use glam::{Quat, Vec3};
 use std::f32::consts::{PI, TAU};
@@ -224,10 +226,10 @@ pub(crate) fn lump(p: Vec3, f: f32, seed: u32) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn sound(name: &str, s: &Shape, wide: f32, high: f32, most: usize) {
+    pub(super) fn sound(name: &str, s: &Shape, wide: f32, high: f32, most: usize) {
         let n = s.pos.len();
         assert!(n > 0 && s.normal.len() == n && s.uv.len() == n && s.what.len() == n && s.color.len() == n, "{name}: ряды разной длины");
         assert!(s.pos.iter().chain(&s.normal).all(|v| v.is_finite()) && s.color.iter().flatten().chain(s.uv.iter().flatten()).all(|v| v.is_finite()), "{name}: не числа");
