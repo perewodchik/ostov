@@ -2,7 +2,7 @@ extends Node
 # Дикие звери: живут ли, видны ли одинаково у двоих, слушается ли хозяин просьб.
 #   tools/robot.sh fauna=check                   один, без картинки: ходят по земле, не прыгают, еда, угощение, удар, обморок
 #   tools/robot.sh fauna=host                    в одном окне, а в другом fauna=127.0.0.1; ещё tools/bad_network.py 47900 47810 100 5 и fauna=127.0.0.1:47900
-#   tools/robot.sh fauna=папка [secs=6] [kind=0] [skip=4] [hour=10] [away=5] [ui=0]    кадры рядом со стаей этого вида
+#   tools/robot.sh fauna=папка [secs=6] [kind=0] [skip=4] [hour=10] [away=5] [ui=0] [food=1]    кадры рядом со стаей этого вида
 var main: Node3D
 var args := {}
 var bot: Node
@@ -363,10 +363,16 @@ func _film() -> void:
 	await until(func() -> bool: return life._tracks.size() <= life.beasts.size(), 5.0)
 	var b := nearest(func(o: Beast) -> bool: return kind_of(o) == kind and not cub(o))
 	if b == null: b = nearest()
-	for v: Beast in life.beasts.values(): await bot.settle(v)
+	await until(func() -> bool: return life.near(8, 40.0).all(func(v: Beast) -> bool: return v.body.settled()), 60.0)
+	print(">> звери построены")
 	stand(b.position, float(args.get("away", "5")))
 	if args.get("ui", "1") == "0": main.hud.visible = false
 	main.hud._keys_left = 0.0
+	# еда у ног: видно и подсказку, и полоски
+	if "food" in args:
+		var near_ := life.foods.values().filter(func(f: Dictionary) -> bool: return f.left > 0)
+		near_.sort_custom(func(p: Dictionary, q: Dictionary) -> bool: return p.at.distance_to(w.position) < q.at.distance_to(w.position))
+		stand(near_[0].at, 1.0)
 	await wait(1.0)
 	face(b.position)
 	var skip := int(args.get("skip", "4"))
