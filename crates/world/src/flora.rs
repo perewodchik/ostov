@@ -727,7 +727,7 @@ fn berry_tufts() -> impl Iterator<Item = (Vec3, Vec3, f32)> {
 }
 
 /// Где на кусте висят плоды, в его осях. Первые висят ниже: до них дотянется и мелкий.
-pub const FRUITS: usize = 9;
+pub const FRUITS: usize = 12;
 
 pub fn fruit_spots() -> Vec<Vec3> {
     let tufts: Vec<_> = berry_tufts().collect();
@@ -736,7 +736,7 @@ pub fn fruit_spots() -> Vec<Vec3> {
             let q = |k| rnd(441, i, k);
             let (_, c, r) = tufts[1 + i as usize % 6];
             let o = Vec3::new(c.x, 0.0, c.z).normalize_or(Vec3::X);
-            let o = Quat::from_rotation_y((q(1) - 0.5) * 1.9 + if i > 5 { 1.0 } else { 0.0 }) * o;
+            let o = Quat::from_rotation_y((q(1) - 0.5) * 1.9 + (i / 6) as f32) * o;
             c + o * r * 1.10 + Vec3::Y * (r * (0.7 * q(2) - 0.55))
         })
         .collect();

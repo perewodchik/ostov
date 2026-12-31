@@ -57,7 +57,7 @@ vec2 wash(vec2 root) {
 	return go / (1.0 + length(go));
 }
 
-// Между камерой и зверем листва тает зерном, а не исчезает разом. `tight`: у толстого ствола просвет уже.
+// Между камерой и зверем листва тает зерном, а не исчезает разом. `tight`: меньше единицы, и просвет шире: за толстым стволом иначе не видно зверя.
 bool melts(vec3 place, vec2 frag, float tight) {
 	if (eye.w <= 0.0) return false;
 	vec3 way = prey - eye.xyz, to = place - eye.xyz;

@@ -40,7 +40,7 @@ func _ready() -> void:
 		var t := _place(look, i * 16)
 		_bush.append(t)
 		_seed.append(look[i * 16 + 12])
-		_full.append(5 + int(look[i * 16 + 12] * 4.99))
+		_full.append(7 + int(look[i * 16 + 12] * 5.99))
 		var c := Vector2i(floori(t.origin.x / SIDE), floori(t.origin.z / SIDE))
 		if c not in by: by[c] = []
 		by[c].append(i)

@@ -23,7 +23,7 @@ const BEDS := [
 	{side = 20.0, near = 16.0, mid = 62.0, reach = 0.0, dark = 65.0, look = "palm", own = {}},
 	{side = 8.0, near = 11.0, reach = 64.0, dark = 22.0, look = "plant", own = {dark = Color(0.10, 0.115, 0.045), light = Color(0.50, 0.46, 0.25), sway = 0.11}},
 	# лес: с досками корней, стройные, корявые, поваленные
-	{side = 20.0, near = 20.0, mid = 68.0, reach = 0.0, dark = 90.0, look = "flora", own = {wide = 3.4, gloom = 1.0, sway = 0.45, bark = Color(0.47, 0.43, 0.38), dark = Color(0.10, 0.19, 0.09), light = Color(0.36, 0.45, 0.21)}},
+	{side = 20.0, near = 20.0, mid = 68.0, reach = 0.0, dark = 90.0, look = "flora", own = {wide = 3.4, grain = 1.5, gloom = 1.0, sway = 0.45, bark = Color(0.47, 0.43, 0.38), dark = Color(0.10, 0.19, 0.09), light = Color(0.36, 0.45, 0.21)}},
 	{side = 20.0, near = 18.0, mid = 62.0, reach = 0.0, dark = 90.0, look = "flora", own = {wide = 2.6, gloom = 1.0, sway = 0.55, bark = Color(0.40, 0.33, 0.27), dark = Color(0.11, 0.22, 0.12), light = Color(0.34, 0.46, 0.25)}},
 	{side = 20.0, near = 18.0, mid = 62.0, reach = 0.0, dark = 90.0, look = "flora", own = {wide = 3.0, gloom = 1.0, sway = 0.35, bark = Color(0.33, 0.27, 0.23), dark = Color(0.09, 0.16, 0.10), light = Color(0.31, 0.39, 0.20)}},
 	{side = 20.0, near = 14.0, mid = 45.0, reach = 0.0, dark = 60.0, look = "flora", own = {bark = Color(0.33, 0.26, 0.21), dark = Color(0.10, 0.18, 0.09)}},
@@ -385,7 +385,7 @@ func _stand_giant() -> void:
 	var at: Vector3 = Land.sites()["дерево"][0]
 	var m := ShaderMaterial.new()
 	m.shader = load("res://shaders/flora.gdshader")
-	for p: Array in [["wide", 6.0], ["sway", 0.5], ["bark", Color(0.46, 0.41, 0.35)], ["dark", Color(0.12, 0.19, 0.08)], ["light", Color(0.40, 0.46, 0.21)]]:
+	for p: Array in [["wide", 6.0], ["grain", 2.2], ["sway", 0.5], ["bark", Color(0.46, 0.41, 0.35)], ["dark", Color(0.12, 0.19, 0.08)], ["light", Color(0.40, 0.46, 0.21)]]:
 		m.set_shader_parameter(p[0], p[1])
 	green.append(m)
 	melting.append(m)
@@ -393,7 +393,7 @@ func _stand_giant() -> void:
 	for level in 3: meshes.append(_mesh(Land.giant(level)))
 	for i in 4:
 		var node := MeshInstance3D.new()
-		node.mesh = meshes[[0, 1, 2, 1][i]]
+		node.mesh = meshes[[0, 1, 2, 0][i]] # тень от той же витой коры: от простой на ней были бы пятна
 		node.material_override = m
 		node.position = at
 		node.custom_aabb = meshes[0].get_aabb().grow(0.5)
@@ -413,6 +413,7 @@ func _reach_giant() -> void:
 	_giant[1].visibility_range_begin = 42.0 * k
 	_giant[1].visibility_range_end = 130.0 * k
 	_giant[2].visibility_range_begin = 130.0 * k
+	_giant[3].visibility_range_end = 95.0 * k
 
 
 # ---- сумрак в лесу ----
@@ -450,7 +451,7 @@ func paint(s: Dictionary) -> void:
 	var up: Color = s.middle.lerp(s.haze, 0.35)
 	_dusk.ambient_color = up.lerp(Color(0.42, 0.55, 0.30) * up.get_luminance() * 1.7, 0.55)
 	# ночью под деревьями всё равно видно, куда идёшь
-	_dusk.ambient_color_energy = s.ambient * lerpf(0.42, 0.95, s.night)
+	_dusk.ambient_color_energy = s.ambient * lerpf(0.56, 1.0, s.night)
 	(_mist.material as FogMaterial).density = lerpf(0.030, 0.010, s.night)
 
 

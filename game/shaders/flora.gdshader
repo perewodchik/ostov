@@ -16,6 +16,8 @@ uniform float wide = 1.5;
 uniform float low = 0.0;
 /// Под пологом сумрачно и там, куда тени от солнца уже не достают.
 uniform float gloom = 0.0;
+/// Во сколько раз борозды коры мельче: у толстого ствола их больше.
+uniform float grain = 1.0;
 uniform float reach = 0.0;
 /// Насколько темно вокруг: ставит Shore.paint. Ночью светятся пластинки под шляпками.
 uniform float night = 0.0;
@@ -88,14 +90,15 @@ void fragment() {
 		if (!IN_SHADOW_PASS && melts(place, FRAGCOORD.xy, 1.0)) discard;
 		c = mix(dark, light, clamp(tone * (0.72 + 0.55 * leaf.z), 0.0, 1.0)) * own_tone;
 		// редкие листья желтеют, половинки листа ловят свет по-разному
-		c = mix(c, vec3(0.30, 0.25, 0.06), step(0.965, leaf.z) * 0.7);
+		c = mix(c, vec3(0.30, 0.25, 0.06), step(0.982, leaf.z) * 0.45);
 		c *= mix(0.80, 1.10, smoothstep(0.0, 0.16, abs(leaf.y))) * mix(0.90, 1.08, step(0.0, leaf.y));
 		// свет у кроны общий, как у шара, поэтому изнанка нормаль не меняет
 		n = normalize(NORMAL + (VIEW_MATRIX * vec4(vec3(leaf.z, fract(leaf.z * 7.0), fract(leaf.z * 13.0)) - 0.5, 0.0)).xyz * 0.75);
 		rough_ = 0.50;
 		thin = 1.0;
 	} else {
-		if (!IN_SHADOW_PASS && melts(place, FRAGCOORD.xy, 1.6)) discard;
+		// плод не тает: его высматривают
+		if (!IN_SHADOW_PASS && tissue != 8.0 && melts(place, FRAGCOORD.xy, tissue == 0.0 ? 0.60 : 1.1)) discard;
 		if (tissue == 2.0) {
 			// мясистый лист: светлая жилка посередине, боковые к краям, между ними вздуто
 			float side = abs(UV.x), rib = fract((UV.y - side * 0.22) * 9.0) - 0.5;
@@ -158,17 +161,17 @@ void fragment() {
 				rough_ = 0.85;
 			} else {
 				// спелый плод: охра с румянцем, крап и влажный блик
-				c = mix(vec3(0.86, 0.36, 0.055), vec3(0.78, 0.155, 0.035), smoothstep(0.2, 0.85, UV.y + 0.35 * (vnoise(vec3(UV.x, UV.y * 2.0, seed * 20.0)) - 0.5)));
-				c = mix(c, vec3(0.95, 0.66, 0.24), smoothstep(0.72, 0.80, vnoise(vec3(UV.x * 9.0, UV.y * 22.0, seed))) * 0.5);
-				rough_ = 0.27;
-				thin = 0.55;
+				c = mix(vec3(0.52, 0.175, 0.018), vec3(0.42, 0.060, 0.014), smoothstep(0.2, 0.85, UV.y + 0.35 * (vnoise(vec3(UV.x, UV.y * 2.0, seed * 20.0)) - 0.5)));
+				c = mix(c, vec3(0.58, 0.34, 0.09), smoothstep(0.72, 0.80, vnoise(vec3(UV.x * 9.0, UV.y * 22.0, seed))) * 0.5);
+				rough_ = 0.34;
+				thin = 0.10;
 			}
 			shade = 1.0;
 		} else {
 			// кора: продольные борозды, пятна лишайника и мох там, где сыро и куда не светит солнце
 			// вдоль ветки борозды петляют и рвутся, иначе кора полосатая
 			float bend = UV.x + 0.55 * (vnoise(vec3(UV.y * 1.7, UV.x * 0.8, seed)) - 0.5);
-			vec3 q = vec3(cos(bend) * 2.2, UV.y * 1.1, sin(bend) * 2.2);
+			vec3 q = vec3(cos(bend) * 2.2 * grain, UV.y * 1.1 * sqrt(grain), sin(bend) * 2.2 * grain);
 			vec4 deep = dnoise(q * vec3(3.0, 1.6, 3.0));
 			float near = 1.0 - smoothstep(16.0, 46.0, far);
 			float crack = smoothstep(0.02, 0.36, abs(deep.w - 0.5) * 2.0);
