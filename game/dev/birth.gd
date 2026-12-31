@@ -191,7 +191,7 @@ func _pair(runs: bool) -> void:
 	await at.call(21.0)
 	if runs: main.go(false)
 	await at.call(24.0)
-	if not runs: expect(main.far[other].abed and v.visible and v.position.distance_to(Vector3(8, v.position.y, 6)) < 0.8 and v.body.drowse() > 0.8, "%s: сосед лепит, а зверь спит там, где оставлен" % who)
+	if not runs: expect(main.far[other].abed and v.visible and v.position.distance_to(Vector3(8, v.position.y, 6)) < 0.8 and v.body.drowse() > 0.8, "%s: сосед лепит, а зверь спит там, где оставлен (%s, %.1f м, %.1f)" % [who, main.far[other].abed, v.position.distance_to(Vector3(8, v.position.y, 6)), v.body.drowse()])
 	else: body.swell(2.0, 3.0)
 	await at.call(27.0)
 	if runs: main.go(true)

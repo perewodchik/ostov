@@ -303,7 +303,10 @@ func _line() -> Array[Array]:
 	if _more > 0.0:
 		return [["Shift", "бегом"], ["Пробел", "прыжок, ещё раз: полёт" if main.hud._winged() else "прыжок"]]
 	# у еды и у зверя уже говорит сама игра: E, F или знак
-	if life.asks or life.hints().any(func(p: Array) -> bool: return p[0] == "E"): return []
+	if life.asks: return []
+	var does: Array = life.hints().filter(func(p: Array) -> bool: return p[0] == "E").map(func(p: Array) -> String: return p[1])
+	# сытому у куста «E съесть» вести дальше не мешает
+	if does and (_step == EAT or not (does[0] as String).begins_with("съесть")): return []
 	match _step:
 		EAT:
 			if _food in life.foods: return [["*leaf", SMELLS[life.foods[_food].dish]]]
