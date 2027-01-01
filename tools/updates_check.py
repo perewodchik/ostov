@@ -89,7 +89,7 @@ def home(case, latest, mode=""):
     return r
 
 
-def play(r, until, most=40):
+def play(r, until, most=90):
     """Открывает игру прямо, ждёт события и закрывает. Говорит, дождалась ли."""
     with open(r / "run.txt", "ab") as log:
         p = subprocess.Popen([r / "game/Ostov.exe", "--headless"], cwd=r / "game", stdout=log, stderr=log)

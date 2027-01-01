@@ -77,7 +77,8 @@ pub fn rock(seed: u32, size: Vec3, stand: bool, detail: usize) -> Rock {
     let radius = |d: Vec3| -> f32 {
         // мягкий минимум по плоскостям: рёбра слегка обкатаны
         let k = 26.0;
-        let s: f32 = planes.iter().map(|(n, h)| (-k * (h / d.dot(*n).max(1e-3)).min(4.0)).exp()).sum();
+        // дальше четырёх радиусов плоскость добавляет ровно ноль, а экспонента дорогая
+        let s: f32 = planes.iter().map(|(n, h)| h / d.dot(*n).max(1e-3)).filter(|far| *far < 4.0).map(|far| (-k * far).exp()).sum();
         -(s.ln()) / k
     };
     let scale = size.max_element();
@@ -99,8 +100,8 @@ pub fn rock(seed: u32, size: Vec3, stand: bool, detail: usize) -> Rock {
     };
     let mut out = Rock { pos: vec![], normal: vec![], index: vec![] };
     let n = detail;
-    for face in 0..6 {
-        let base = out.pos.len() as u32;
+    let side = |face: usize| {
+        let (mut pos, mut normal) = (vec![], vec![]);
         let axis = face / 2;
         let sign = if face % 2 == 0 { 1.0 } else { -1.0 };
         let dir = |i: f32, j: f32| {
@@ -113,13 +114,28 @@ pub fn rock(seed: u32, size: Vec3, stand: bool, detail: usize) -> Rock {
         for j in 0..=n {
             for i in 0..=n {
                 let (i, j) = (i as f32, j as f32);
-                out.pos.push(surface(dir(i, j)));
+                pos.push(surface(dir(i, j)));
                 let e = 0.6;
                 let a = surface(dir(i + e, j)) - surface(dir(i - e, j));
                 let b = surface(dir(i, j + e)) - surface(dir(i, j - e));
-                out.normal.push(a.cross(b).normalize_or(Vec3::Y));
+                normal.push(a.cross(b).normalize_or(Vec3::Y));
             }
         }
+        (pos, normal)
+    };
+    // подробную глыбу лепят шесть потоков, по грани каждый: иначе игра открывается на десять секунд дольше
+    let sides: Vec<_> = if n < 20 {
+        (0..6).map(side).collect()
+    } else {
+        std::thread::scope(|s| {
+            let side = &side;
+            (0..6).map(|face| s.spawn(move || side(face))).collect::<Vec<_>>().into_iter().map(|h| h.join().unwrap()).collect()
+        })
+    };
+    for (pos, normal) in sides {
+        let base = out.pos.len() as u32;
+        out.pos.extend(pos);
+        out.normal.extend(normal);
         let w = n as u32 + 1;
         for j in 0..n as u32 {
             for i in 0..n as u32 {
