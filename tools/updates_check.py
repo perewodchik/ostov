@@ -6,7 +6,7 @@
 
 Каждый случай идёт в своей папке. Чужие процессы не трогает: закрывает только те, что открыл сам.
 """
-import gzip, hashlib, http.server, json, os, shutil, subprocess, sys, threading, time
+import gzip, hashlib, http.server, json, os, shutil, subprocess, sys, threading, time, traceback
 from pathlib import Path
 
 sys.stdout.reconfigure(encoding="utf8")
@@ -17,12 +17,16 @@ os.environ["APPDATA"] = str(WORK / "appdata")
 SITES = {}   # метка -> {имя: байты}
 CASES = {}   # случай -> {"latest": метка, "mode": порча, "log": что скачали}
 ok = True
+# игры открываются не все разом: на слабой машине GitHub шесть сразу грузятся дольше минуты
+DOORS = threading.Semaphore(3)
 
 
 def expect(what, words):
     global ok
     ok &= bool(what)
     print("верно  " if what else "НЕВЕРНО", words, flush=True)
+    if not what and os.environ.get("GITHUB_ACTIONS"):
+        print(f"::error::{words}", flush=True)  # видно на странице сборки без входа
 
 
 class Serve(http.server.BaseHTTPRequestHandler):
@@ -118,14 +122,14 @@ def closed(r, force=False):
             return True
         except OSError:
             return False
-    return wait(free, 40)
+    return wait(free, 90)
 
 
 def build_of(r):
     return json.loads((r / "game/version.json").read_text(encoding="utf8"))["build"]
 
 
-def wait(what, most=25):
+def wait(what, most=90):
     end = time.time() + most
     while time.time() < end and not what():
         time.sleep(0.1)
@@ -149,7 +153,7 @@ def usual():
 def torn():
     r = home("обрыв".encode().hex(), "v0.2.0", "обрыв")
     case = CASES[r.name]
-    play(r, lambda: any(n > 100_000 for _, n in case["log"]) and not (r / "update/part.gz").exists() or None, 15)
+    play(r, lambda: any(n > 100_000 for _, n in case["log"]) and not (r / "update/part.gz").exists() or None)
     time.sleep(0.5)
     expect(not (r / "update/ready").exists(), "оборванное не ставится")
     start(r)
@@ -164,10 +168,13 @@ def torn():
 def rotten():
     r = home("порча".encode().hex(), "v0.2.0", "порча")
     case = CASES[r.name]
-    # после порчи игра просит только раз в две минуты
-    play(r, lambda: any(n.endswith(".gz") for n, _ in case["log"]))
-    ready = play(r, (r / "update/ready").exists, 12)
-    expect(not ready and any(n.endswith(".gz") for n, _ in case["log"]), "испорченное в дороге не ставится")
+    # как скачает испорченное, даём ещё двенадцать секунд: не поставит ли. Снова спросит она только через две минуты
+    came = []
+    def enough():
+        if not came and any(n.endswith(".gz") for n, _ in case["log"]): came.append(time.time())
+        return (r / "update/ready").exists() or came and time.time() - came[0] > 12
+    play(r, enough)
+    expect(not (r / "update/ready").exists() and any(n.endswith(".gz") for n, _ in case["log"]), "испорченное в дороге не ставится")
 
 
 def dead():
@@ -183,7 +190,12 @@ def dead():
     expect(build_of(r) == 1, "с третьего запуска вернулась прежняя")
     closed(r)
     case["log"].clear()
-    play(r, lambda: len(case["log"]) > 1, 15)
+    # как спросит описание, ждём ещё восемь секунд: не потянется ли за файлами
+    asked = []
+    def more():
+        if case["log"] and not asked: asked.append(time.time())
+        return len(case["log"]) > 1 or asked and time.time() - asked[0] > 8
+    play(r, more)
     expect([n for n, _ in case["log"]] == ["latest.json"] and not (r / "update").exists(), "сломанную больше не качает")
     case["latest"] = "v0.4.0"
     expect(play(r, (r / "update/ready").exists), "а следующую качает")
@@ -196,7 +208,10 @@ def held():
     time.sleep(3)
     start(r)
     expect(build_of(r) == 1 and (r / "update/ready").exists(), "пока открыта вторая игра, файлы не меняются")
-    time.sleep(8)
+    # вторую игру, что открыла запускалка, закрываем, остаётся только первая: её и ждёт перезапуск
+    exe = r / "game/Ostov.exe"
+    subprocess.run(["powershell", "-NoProfile", "-Command", f"Get-Process Ostov -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -eq '{exe}' -and $_.Id -ne {other.pid} }} | Stop-Process -Force"])
+    expect(other.poll() is None, "первая игра ещё открыта")
     t = threading.Timer(4, other.kill)
     t.start()
     start(r, "--again")
@@ -207,7 +222,7 @@ def silent():
     r = home("тихо".encode().hex(), "v0.9.9")
     CASES[r.name]["latest"] = "v0.0.0"  # такой метки нет
     SITES["v0.0.0"] = {"latest.json": b'{"version":"9","build":99,"tag":"v0.0.0","files":[{"path":"../x","name":"a.gz","sha256":"' + b"0" * 64 + b'","size":1,"pack":1}]}'}
-    play(r, lambda: CASES[r.name]["log"], 25)
+    play(r, lambda: CASES[r.name]["log"])
     time.sleep(1)
     expect(CASES[r.name]["log"] and not (r / "update").exists(), "описанию с чужими путями не верит")
 
@@ -218,7 +233,16 @@ site("v0.2.0", 2, {"game/Ostov.pck": mark, "game/version.json": number(2, "0.2.0
 site("v0.3.0", 3, {"game/Ostov.pck": lambda raw: b"\0" * 5000, "game/version.json": number(3, "0.3.0")})
 site("v0.4.0", 4, {"Ostov.exe": mark, "game/Ostov.pck": mark, "game/version.json": number(4, "0.4.0")})
 threading.Thread(target=http.server.ThreadingHTTPServer(("127.0.0.1", 47999), Serve).serve_forever, daemon=True).start()
-all_ = [threading.Thread(target=f, name=f.__name__) for f in (usual, torn, rotten, dead, held, silent)]
+def case_(f):
+    with DOORS:
+        try:
+            f()
+        except Exception:
+            traceback.print_exc()
+            expect(False, f"{f.__name__}: проверка оборвалась")
+
+
+all_ = [threading.Thread(target=case_, args=(f,)) for f in (dead, held, torn, usual, rotten, silent)]
 for t in all_: t.start()
 for t in all_: t.join()
 for r in WORK.iterdir():
