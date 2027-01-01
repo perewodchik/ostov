@@ -1,13 +1,14 @@
 class_name Strikes
 extends Node3D
 # Удар на берегу: левая кнопка мыши, X на геймпаде. Укус: правая кнопка, Y. Держишь кнопку, зверь бьёт подряд.
-# Удар только рукой, а безрукий бодает лбом. Кусает рот, какой есть: клюв, пасть или хобот.
+# Удар никогда не ртом: рукой, передней лапой, крылом, ногой или хвостом, что есть. Кусает рот: клюв, пасть или хобот.
+# И то и другое летит туда, куда смотрит камера: если зверь стоит к этому боком или спиной, он сперва разворачивается.
 # Движение рук считает crates/motion/src/strike.rs, здесь решается, когда бить, куда и во что попал.
 # В соседа попадает тот, кто бил: он видел, как рука дошла. Остальным об этом говорит сеть.
 
-## Начал удар или укус, ещё на замахе. `how`: 0 рука, 1 обе руки сверху, 2 лоб, 3 клюв, 4 пасть, 5 хобот, 6 рта нет, только фыркнул.
+## Начал удар или укус, ещё на замахе. `how`: 0 рука, 1 обе сверху, 2 хвост, 3 клюв, 4 пасть, 5 хобот, 6 рта нет, только фыркнул, 7 крыло.
 signal began(view: CreatureView, how: int)
-## Рука или голова пошла вперёд. `how` тот же.
+## Рука, хвост или рот пошли вперёд. `how` тот же.
 signal swung(view: CreatureView, at: Vector3, power: float, how: int)
 ## Попал. `way`: куда шёл удар.
 signal landed(view: CreatureView, at: Vector3, way: Vector3, power: float, what: int)
@@ -17,6 +18,8 @@ signal snapped(view: CreatureView, at: Vector3, power: float, how: int)
 enum { BODY, STONE, TREE, BUSH, SAND, WATER }
 
 const SOLID := 1 | 4 | 8
+const LIFT: Array[float] = [0.22, 0.10, 0.30, 0.12, 0.16, 0.26, 0.0, 0.34] # насколько вверх подбрасывает удар, по `how`
+const AIDE := 0.30 # насколько мимо взгляда может стоять цель, чтобы удар сам довернулся, рад
 
 var main: Node3D
 var last := [] # куда бил в прошлый раз, для проверок
@@ -26,6 +29,7 @@ var _pad := [false, false]
 var _want := [0.0, 0.0] # щелчок помнится, пока не кончился прошлый удар
 var _wait := 0.0
 var _rest := 9.0
+var _turn := 0.0 # сколько уже разворачивается к тому, на что смотрит
 var _count := 0
 var _live := {} # кто бьёт прямо сейчас -> что уже задел
 var _late: Array[Dictionary] = [] # попадания, до которых рука соседа на моём экране ещё не дошла
@@ -65,14 +69,17 @@ func _process(dt: float) -> void:
 				press(x, i == 1)
 		if _wait <= 0.0:
 			# свежий щелчок важнее той кнопки, которую держат
-			if _want[1] > 0.0 or _held[1] and _want[0] <= 0.0:
-				_strike(true)
-			elif _want[0] > 0.0 or _held[0]:
-				_strike()
+			var bite: bool = _want[1] > 0.0 or _held[1] and _want[0] <= 0.0
+			if bite or _want[0] > 0.0 or _held[0]:
+				if _facing(dt):
+					_strike(bite)
+				else:
+					_want[int(bite)] = maxf(_want[int(bite)], 0.1)
 	else:
 		_held = [false, false]
 		_want = [0.0, 0.0]
-	if _wait < -0.05:
+		_turn = 0.0
+	if _wait < -0.05 and _turn == 0.0:
 		walk.face = NAN
 	for v: Variant in _live.keys(): # сосед мог уйти посреди удара, поэтому без типа
 		if not is_instance_valid(v) or v.body.blow() < 0:
@@ -87,7 +94,24 @@ func _process(dt: float) -> void:
 			_far_hit(m)
 
 
-## Куда бить: в соседа перед носом, а если его нет, туда, куда смотрит камера.
+## Бьёт ли этот удар ртом.
+static func oral(how: int) -> bool:
+	return how >= 3 and how <= 6
+
+
+## Повернулся ли зверь к тому, на что смотрит игрок, хотя бы настолько, чтобы достать. Если нет, разворачивается.
+func _facing(dt: float) -> bool:
+	var walk: Walk = main.walk
+	var look: float = main.camera.yaw + PI
+	if walk.steed or absf(angle_difference(walk.yaw, look)) < (0.6 if _turn == 0.0 else 0.12) or _turn > 0.6:
+		_turn = 0.0
+		return true
+	_turn += dt
+	walk.face = look
+	return false
+
+
+## Куда бить: туда, куда смотрит камера. Если почти там кто-то стоит, удар доворачивается точно в него.
 func _strike(bite := false) -> void:
 	var walk: Walk = main.walk
 	if walk.steed:
@@ -100,18 +124,17 @@ func _strike(bite := false) -> void:
 	_count = 0 if _rest > 1.4 else (_count + 1) % 252
 	_rest = 0.0
 	var ahead: float = main.camera.yaw + PI
-	# камера заглянула зверю в морду: бьёт туда, куда смотрит сам
-	if absf(angle_difference(walk.yaw, ahead)) > 1.9:
-		ahead = walk.yaw
+	var look := ahead
 	# камера смотрит круто вниз или вверх: бьёт по тому, что под ногами или над головой
 	var up := (-0.12 if bite else 0.2) if main.camera.pitch > 0.45 else size.z * 1.25 if main.camera.pitch < 0.0 else NAN
 	var gap := 9.0
-	var best := 1.0
+	var best := 9.0
 	for v in _foes():
 		var to: Vector3 = v.position - walk.position
 		var far := Vector2(to.x, to.z).length()
-		var off := absf(angle_difference(ahead, atan2(to.x, to.z)))
-		if off > best or far > _reach(NAN, bite) + v.box().size.length() * 0.5 + 1.3:
+		# вплотную большой зверь занимает полвзгляда: мимо считается от его бока, а не от середины
+		var off := absf(angle_difference(look, atan2(to.x, to.z))) - atan2(0.35 * minf(v.box().size.x, v.box().size.z), maxf(far, 0.2))
+		if off > minf(best, AIDE) or far > _reach(NAN, bite) + v.box().size.length() * 0.5 + 1.3:
 			continue
 		var spot := _spot(v, atan2(to.x, to.z), far, bite)
 		if spot.y < 1.3:
@@ -119,6 +142,11 @@ func _strike(bite := false) -> void:
 			gap = spot.y
 			ahead = atan2(to.x, to.z)
 			up = spot.x
+	var ball: Variant = main.games.reach(look, _reach(NAN, bite)) if gap > 8.0 else null
+	if ball != null:
+		ahead = atan2(ball.x, ball.z)
+		up = maxf(ball.y, 0.25)
+		gap = Vector2(ball.x, ball.z).length() - Games.R - _reach(up, bite)
 	var side := angle_difference(walk.yaw, ahead)
 	# стоя поворачивается к цели всем телом и делает короткий шаг, на бегу доводит рукой
 	if walk.speed < 0.35 * body.paces().y:
@@ -126,7 +154,7 @@ func _strike(bite := false) -> void:
 		side -= clampf(side, -0.6, 0.6)
 		# столько не хватает руке: зверь срывается с места ровно на это расстояние
 		# длинная шея с лишним шагом пронесла бы рот за спину соседа
-		var step := clampf(gap + (0.02 if bite else 0.24), 0.0, 1.15) if gap < 9.0 else 0.04 * size.y
+		var step := clampf(gap + (0.14 if bite else 0.34), 0.0, 1.15) if gap < 9.0 else 0.04 * size.y
 		walk.speed = maxf(walk.speed, sqrt(32.0 * step))
 	else:
 		walk.face = NAN
@@ -172,9 +200,9 @@ func _spot(foe: CreatureView, yaw: float, far: float, bite := false) -> Vector2:
 			d += near
 		if d > far + 1.0:
 			continue
-		# при прочих равных бьёт в середину, а не по ногам
+		# при прочих равных бьёт в середину, а не по ногам: тонкую лодыжку рот легко проносит мимо
 		var gap := d - _reach(y, bite)
-		var cost := maxf(gap, 0.0) + 0.25 * absf(y - middle)
+		var cost := maxf(gap, 0.0) + (0.6 if bite else 0.3) * absf(y - middle)
 		if cost < worth:
 			worth = cost
 			best = Vector2(y, gap)
@@ -191,7 +219,7 @@ func begin(v: CreatureView, n: int, aim: Vector2, bite := false) -> float:
 
 func _follow(v: CreatureView, e: Dictionary, dt: float) -> void:
 	var c := v.body.cuts()
-	var power := v.body.punch()
+	var power := minf(v.body.punch() * (main.tale.grit() if v == main.mine else 1.0), 1.0)
 	if c.is_empty():
 		# рот долетел и ничего не поймал
 		if e.seen:
@@ -211,6 +239,10 @@ func _follow(v: CreatureView, e: Dictionary, dt: float) -> void:
 		var to := Vector3(c[k + 7], c[k + 8], c[k + 9])
 		var r := c[k + 10]
 		var way := (to - from).normalized()
+		if mine and "мяч" not in e.touched and main.games.strike(root, from, to, r, power):
+			e.touched["мяч"] = 1
+			_shut(v, e, to, power)
+			main.camera.bump(1.5 + 2.0 * power)
 		if mine and _players(v, e, limb, from, to, r, way, power, dt):
 			continue
 		_things(v, e, limb, root, to, to - from, r, way, power, c[k + 11] > 0.5)
@@ -244,12 +276,13 @@ func _players(v: CreatureView, e: Dictionary, limb: int, from: Vector3, to: Vect
 				e.touched[slot + 100] = 1
 				var out := o.position - v.position
 				var push := (Vector3(out.x, 0, out.z).normalized() * 0.8 + Vector3(way.x, 0, way.z) * 0.45).normalized()
-				var lift: float = [0.22, 0.10, 0.34, 0.12, 0.16, 0.26, 0.0][v.body.blow()] + 0.15 * power
+				var lift: float = LIFT[v.body.blow()] + 0.15 * power
 				push = (push + Vector3.UP * lift) * (1.4 + 4.6 * power)
 				if slot >= 10:
-					main.life.strike(slot - 10, at, push, power, v.body.blow() >= 3)
+					main.life.strike(slot - 10, at, push, power, oral(v.body.blow()))
 				elif not (slot in main.far and main.far[slot].home):
 					main.net.hit(slot, at, push, power)
+					main.games.struck(main.net.slot, slot)
 				feel(o, at, push, power)
 			landed.emit(v, at, way, power, BODY)
 			main.camera.bump(2.0 + 5.0 * power)
@@ -259,7 +292,7 @@ func _players(v: CreatureView, e: Dictionary, limb: int, from: Vector3, to: Vect
 
 ## Челюсти или клюв сошлись: один раз за укус.
 func _shut(v: CreatureView, e: Dictionary, at: Vector3, power: float) -> void:
-	if v.body.blow() >= 3 and "shut" not in e:
+	if oral(v.body.blow()) and "shut" not in e:
 		e.shut = true
 		snapped.emit(v, at, power, v.body.blow())
 
@@ -268,12 +301,12 @@ func _shut(v: CreatureView, e: Dictionary, at: Vector3, power: float) -> void:
 func _things(v: CreatureView, e: Dictionary, limb: int, root: Vector3, to: Vector3, step: Vector3, r: float, way: Vector3, power: float, low: bool) -> void:
 	var traces: Traces = main.shore.traces
 	var arm := to - root
-	# морда впереди лба и летит быстро: камень замечает на кадр раньше, чтобы не войти в него
+	# морда и хвост летят быстро: камень замечают на кадр раньше, чтобы не войти в него
 	var tip := to + (arm.normalized() * r + step if limb < 0 else arm.normalized() * r * 0.5)
 	var q := PhysicsRayQueryParameters3D.create(root, tip, SOLID)
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
 	# в землю бьют обеими руками или ртом
-	var slam: bool = v.body.blow() == 1 or v.body.blow() >= 3
+	var slam: bool = v.body.blow() == 1 or oral(v.body.blow())
 	if hit:
 		var p: Vector3 = hit.position
 		var ground: bool = hit.normal.y > 0.6 and absf(p.y - Land.height(p.x, p.z)) < 0.06 and not hit.collider is RigidBody3D

@@ -268,10 +268,12 @@ fn a_mess_of_everything_stays_whole() {
                 let old: &Vec<Affine3A> = old;
                 for b in 0..LIMB {
                     let p = if b == HEAD { w.rest.nodes[0] } else { w.rest.nodes[b.min(w.rest.nodes.len() - 1)] };
-                    worst.see("позвонок прыгнул", w.bones[b].transform_point3(p).distance(old[b].transform_point3(p)), 0.40 + 0.13 * p.distance(w.rest.nodes[w.rest.hip as usize]), &|| name.clone());
+                    worst.see("позвонок прыгнул", (w.spun.inverse() * w.bones[b]).transform_point3(p).distance(old[b].transform_point3(p)), 0.40 + 0.13 * p.distance(w.rest.nodes[w.rest.hip as usize]), &|| name.clone());
                 }
             }
-            last = Some(w.bones.clone());
+            // ударил хвостом с разворота: сам поворот прыжком не считается
+            let plain = w.spun.inverse();
+            last = Some(w.bones.iter().map(|b| plain * *b).collect());
         }
     }
     worst.done();

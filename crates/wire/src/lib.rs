@@ -5,7 +5,7 @@ use life::{ACTS, BEASTS, DISHES, Deed, FOODS, Food, KINDS, NOBODY, Plea, Shot};
 use serde::{Deserialize, Serialize};
 
 /// Меняется, когда старая и новая сборки перестают понимать друг друга.
-pub const PROTOCOL: u16 = 14;
+pub const PROTOCOL: u16 = 15;
 pub const PLAYERS: u8 = 4;
 /// Сильнее чужой удар никого не толкнёт, м/с.
 pub const SHOVE: f32 = 12.0;
@@ -52,7 +52,19 @@ pub enum Message {
     /// Появился на берегу: 0 вылупляется из яйца, 1 то же, но коротко, 2 просыпается в гнезде, 3 просыпается там, где его оставили,
     /// 4 то же и отряхивается: его перелепили, 5 дальше без представления.
     Rise { who: u8, ms: u32, kind: u8 },
+    /// Мяч. От гостя: «я его толкнул, он теперь здесь и летит так». От хозяина: где мяч у всех, `who` трогал последним, `hits`: сколько раз
+    /// подряд подбросили, не уронив, `pass`: сколько пасов с прошлого гола, `goals`: очки за всю игру, `gate`: какой круг светится.
+    Ball { who: u8, at: [f32; 3], vel: [f32; 3], hits: u16, pass: u8, goals: u16, gate: u8 },
+    /// Общая игра: 0 никакой, 1 салки, 2 царь горы. `who`: водит или стоит на горе, 255 никто. `left`: сколько осталось, `score`: счёт по игрокам,
+    /// всё в десятых секунды. Говорит только хозяин.
+    Play { what: u8, who: u8, left: u16, score: [u16; PLAYERS as usize] },
+    /// Прошёл забег `run` за `time` десятых секунды.
+    Ran { who: u8, run: u8, time: u16 },
 }
+
+/// Сколько кругов для мяча и насколько быстро он летает, м/с.
+pub const GATES: u8 = 6;
+pub const KICK: f32 = 24.0;
 
 /// Сколько разных появлений бывает.
 pub const RISES: u8 = 6;
@@ -110,6 +122,9 @@ pub fn open(b: &[u8]) -> Option<Opened> {
             Message::Deed { deed } => fine_deed(deed),
             Message::Plea { who, plea } => *who < PLAYERS && fine_plea(plea),
             Message::Rise { who, kind, .. } => *who < PLAYERS && *kind < RISES,
+            Message::Ball { who, at, vel, gate, .. } => *who < PLAYERS && *gate < GATES && at.iter().all(|v| v.abs() < 300.0) && vel.iter().all(|v| v.abs() <= KICK),
+            Message::Play { what, who, left, score } => *what < 3 && (*who < PLAYERS || *who == NOBODY) && *left <= 3000 && score.iter().all(|s| *s <= 3000),
+            Message::Ran { who, run, time } => *who < PLAYERS && *run < 16 && *time > 0,
             Message::Blow { who, .. } | Message::Bite { who, .. } => *who < PLAYERS,
             Message::Hit { who, whom, at, push, power, .. } => *who < PLAYERS && *whom < PLAYERS && who != whom && *power <= 100 && at.iter().all(|v| v.abs() < 300.0) && push.iter().all(|v| v.abs() <= SHOVE),
         };
@@ -202,6 +217,10 @@ mod tests {
             Message::Move { who: 2, ms: 9, at: [40.0, 1.0, -7.5], yaw: 1.0, vel: [0.0; 3], how: How::Abed },
             Message::Cry { who: 3, what: 2 },
             Message::Rise { who: 1, ms: 77, kind: 5 },
+            Message::Ball { who: 1, at: [4.0, 1.5, -9.0], vel: [3.0, 6.0, -8.0], hits: 4, pass: 2, goals: 11, gate: 5 },
+            Message::Play { what: 1, who: 3, left: 850, score: [10, 0, 300, 44] },
+            Message::Play { what: 2, who: NOBODY, left: 10, score: [0; 4] },
+            Message::Ran { who: 2, run: 4, time: 231 },
             Message::Blow { who: 1, ms: 123_460, n: 250, aim: [-90, 40] },
             Message::Hit { who: 1, ms: 123_700, whom: 0, at: [1.0, 0.6, 8.0], push: [0.5, 1.0, 4.0], power: 64 },
             Message::Bite { who: 2, ms: 123_800, n: 3, aim: [20, -128] },
@@ -299,7 +318,12 @@ mod tests {
         assert_eq!(open(&seal(&Message::Sky { hour: 0, kind: 3, runs: true })), None);
         assert_eq!(open(&seal(&Message::Hold { who: 1, what: 3 })), None);
         assert_eq!(open(&seal(&Message::Hold { who: 1, what: 7 })), None);
+        assert_eq!(open(&seal(&Message::Play { what: 3, who: 0, left: 0, score: [0; 4] })), None);
+        assert_eq!(open(&seal(&Message::Play { what: 1, who: 4, left: 0, score: [0; 4] })), None);
+        assert_eq!(open(&seal(&Message::Ran { who: 0, run: 16, time: 5 })), None);
         for v in [f32::NAN, f32::INFINITY, 1e9] {
+            assert_eq!(open(&seal(&Message::Ball { who: 1, at: [v, 0.0, 0.0], vel: [0.0; 3], hits: 0, pass: 0, goals: 0, gate: 0 })), None);
+            assert_eq!(open(&seal(&Message::Ball { who: 1, at: [0.0; 3], vel: [0.0, v, 0.0], hits: 0, pass: 0, goals: 0, gate: 0 })), None);
             assert_eq!(open(&seal(&Message::Move { who: 1, ms: 1, at: [0.0, v, 0.0], yaw: 0.0, vel: [0.0; 3], how: How::Ground })), None);
             assert_eq!(open(&seal(&Message::Move { who: 1, ms: 1, at: [0.0; 3], yaw: v, vel: [0.0; 3], how: How::Ground })), None);
         }

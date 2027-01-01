@@ -84,6 +84,27 @@ impl Wire {
         pack(Message::Rise { who: who as u8, ms: ms as u32, kind: kind as u8 })
     }
 
+    /// Мяч, см. `Message::Ball`.
+    #[func]
+    fn ball(who: i64, at: Vector3, vel: Vector3, hits: i64, pass: i64, goals: i64, gate: i64) -> PackedByteArray {
+        let vel = vel.limit_length(Some(wire::KICK * 0.99));
+        pack(Message::Ball { who: who as u8, at: at.to_array(), vel: vel.to_array(), hits: hits.clamp(0, 9999) as u16, pass: pass.clamp(0, 99) as u8, goals: goals.clamp(0, 60_000) as u16, gate: gate as u8 })
+    }
+
+    /// Общая игра, см. `Message::Play`. Время и счёт в секундах, `who` меньше нуля: никто.
+    #[func]
+    fn play(what: i64, who: i64, left: f32, score: PackedFloat32Array) -> PackedByteArray {
+        let tenth = |v: f32| (v * 10.0).clamp(0.0, 3000.0) as u16;
+        let score = std::array::from_fn(|i| score.get(i).map_or(0, tenth));
+        pack(Message::Play { what: what as u8, who: u8::try_from(who).unwrap_or(life::NOBODY), left: tenth(left), score })
+    }
+
+    /// Прошёл забег за `time` секунд.
+    #[func]
+    fn ran(who: i64, run: i64, time: f32) -> PackedByteArray {
+        pack(Message::Ran { who: who as u8, run: run as u8, time: (time * 10.0).clamp(1.0, 60_000.0) as u16 })
+    }
+
     /// Время и погода от хозяина.
     #[func]
     fn sky(hour: f32, kind: i64, runs: bool) -> PackedByteArray {
@@ -177,6 +198,29 @@ impl Wire {
                     d.set("hour", hour as f32 * 0.01);
                     d.set("sky", kind as i64);
                     d.set("runs", runs);
+                }
+                Message::Ball { who, at, vel, hits, pass, goals, gate } => {
+                    d.set("kind", "ball");
+                    d.set("who", who as i64);
+                    d.set("at", Vector3::from_array(at));
+                    d.set("vel", Vector3::from_array(vel));
+                    d.set("hits", hits as i64);
+                    d.set("pass", pass as i64);
+                    d.set("goals", goals as i64);
+                    d.set("gate", gate as i64);
+                }
+                Message::Play { what, who, left, score } => {
+                    d.set("kind", "play");
+                    d.set("what", what as i64);
+                    d.set("who", if who == life::NOBODY { -1 } else { who as i64 });
+                    d.set("left", left as f32 * 0.1);
+                    d.set("score", &PackedFloat32Array::from(score.map(|s| s as f32 * 0.1).as_slice()));
+                }
+                Message::Ran { who, run, time } => {
+                    d.set("kind", "ran");
+                    d.set("who", who as i64);
+                    d.set("run", run as i64);
+                    d.set("time", time as f32 * 0.1);
                 }
                 Message::Hold { who, what } => {
                     d.set("kind", "hold");

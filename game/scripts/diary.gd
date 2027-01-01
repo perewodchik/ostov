@@ -212,11 +212,12 @@ func _greet() -> void:
 
 # --- что сказать
 
-func _tell(pic: String, title: String, more: String) -> void:
+func _tell(pic: String, title: String, more: String, secs := 5.0) -> void:
 	var m := Moment.new()
 	m.pic = Look.thumb(pic)
 	m.title = title
 	m.more = more
+	m.left = secs
 	_notes.append(m)
 	if _notes.size() == 1: _show_next()
 

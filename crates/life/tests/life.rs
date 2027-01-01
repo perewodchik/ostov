@@ -65,7 +65,7 @@ fn watch(w: &mut Wild, minutes: f32, from: f32, solid: &[(Vec2, f32)], mut play:
             }
             // никто не стоит столбом
             let e = moved.entry(b.id).or_insert((b.kind, p, t));
-            if e.0 != b.kind || e.1.distance(p) > 1.0 || matches!(b.act, Act::Sleep | Act::Rest | Act::Down | Act::Feast) {
+            if e.0 != b.kind || e.1.distance(p) > 1.0 || matches!(b.act, Act::Sleep | Act::Rest | Act::Down | Act::Feast | Act::Lost) {
                 *e = (b.kind, p, t);
             }
             assert!(t - e.2 < 240.0, "{} {} четыре минуты на месте, {:?} {}", k.name, b.id, b.act, w.spy(b.id));

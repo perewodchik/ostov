@@ -46,6 +46,9 @@ var carrier := Callable()
 var _tugs := 0
 ## Зверь, на котором едет верхом: бежит он, а я только правлю.
 var steed: Beast = null
+## История: с каждой ступенью бежит быстрее и прыгает выше.
+var tale: Tale
+var games: Games
 var _up := 1.0 # насколько уже забрался ему на спину
 var _from := Transform3D.IDENTITY
 
@@ -207,6 +210,8 @@ func _process(dt: float) -> void:
 		fit(_shape, _col, f)
 	_step_over(own.clear())
 	var pace := own.paces()
+	if tale and steed == null:
+		pace *= Vector4(1.0, tale.pace() * games.pace(), tale.pace() * games.pace(), tale.spring())
 	var w := _wish()
 	if carrier.is_valid():
 		_hang(dt, w, f)
@@ -224,7 +229,7 @@ func _process(dt: float) -> void:
 		_soar(dt, w, wing, f, pace)
 		return
 	# камера смотрит на зверя, значит «вперёд» от неё
-	var toward := camera.yaw + PI - atan2(way.x, way.y) if way else yaw if is_nan(face) else face
+	var toward := camera.yaw + PI - atan2(way.x, way.y) if way and is_nan(face) else yaw if is_nan(face) else face
 	# шагом, бегом и рывком: насколько отклонён стик или зажат Ctrl
 	var top := 0.0
 	if way:
@@ -244,7 +249,10 @@ func _process(dt: float) -> void:
 	var grip := 0.25 if air else 1.0
 	speed = move_toward(speed, top, (13.0 * heft.x if top > speed else 16.0 * lerpf(heft.x, 1.0, 0.4)) * grip * dt * clampf(pace.y / 4.0, 0.7, 1.6))
 	var limit := lerpf(5.5, 2.7, clampf(speed / pace.z, 0.0, 1.0)) * heft.y
-	_spin = lerpf(_spin, clampf(off * 6.0, -limit, limit) * grip, 1.0 - exp(-dt * 11.0))
+	# к удару разворачивается рывком
+	var snap := 0.0 if is_nan(face) or air else 1.0
+	limit = lerpf(limit, maxf(limit, 11.0 * clampf(heft.y, 0.6, 1.0)), snap)
+	_spin = lerpf(_spin, clampf(off * lerpf(6.0, 11.0, snap), -limit, limit) * grip, 1.0 - exp(-dt * lerpf(11.0, 24.0, snap)))
 	var turn := _spin * dt
 	yaw = wrapf(yaw + turn, -PI, PI)
 

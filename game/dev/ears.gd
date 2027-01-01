@@ -73,8 +73,8 @@ func _voice() -> void:
 		seen += 1
 		await get_tree().process_frame
 		var b: Dictionary = main.sounds._beast(main.mine)
-		if b.get("fresh", 0) and b.cries.all(func(l: Array) -> bool: return l.size() >= 3):
-			robot.expect(b.kilos > 5.0, "голос готов за %d мс, вес %.0f кг, нота %.0f Гц" % [Time.get_ticks_msec() - from, b.kilos, Voice.note(b.bytes, b.kilos)])
+		if b.get("who", "") and b.cries.all(func(l: Array) -> bool: return l.size() >= 2):
+			robot.expect(b.kilos > 5.0, "голос готов за %d мс, вес %.0f кг, голос %s, выше в %.2f" % [Time.get_ticks_msec() - from, b.kilos, b.who, b.tone])
 			return
 	robot.expect(false, "голос не появился")
 

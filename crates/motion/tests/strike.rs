@@ -3,7 +3,9 @@ use creature::glam::{Affine3A, Quat, Vec2, Vec3};
 use creature::plan::Piece;
 use creature::rig::{Chew, HEAD, LIMB, PER_LIMB, Rest};
 use creature::{Creature, Genome, zoo};
+use motion::strike::Way;
 use motion::{Drive, Walker};
+use std::f32::consts::PI;
 
 const DT: f32 = 1.0 / 60.0;
 
@@ -69,34 +71,46 @@ fn watch(name: &str, w: &Walker, last: &mut Option<Vec<Affine3A>>, seen: &mut Se
             let gap = b(k).transform_point3(p).distance(b(next).transform_point3(p));
             if gap > 0.03 * w.hip_height().max(1.0) { say(format!("сустав {k} конечности {i} разошёлся на {gap:.3}")); }
         }
-        if l.stand { continue; }
-        for k in (0..4).chain(4..4 + l.extra as usize) {
+        // в укусе ноги просто бегут, их проверяет gait.rs
+        if l.stand && (w.blow.way.bites() || !motion::strike::fights(&w.rest, i)) || l.wing() { continue; }
+        for k in (0..if l.stand { 2 } else { 4 }).chain(4..4 + l.extra as usize) {
             let m = b(k);
             if !m.is_finite() || (m.matrix3.determinant() - 1.0).abs() > 0.02 { say(format!("кость {k} руки {i} растянута")); }
             if let Some(old) = last {
                 let old = old[LIMB + i * PER_LIMB + k];
-                let turn = Quat::from_mat3a(&m.matrix3).angle_between(Quat::from_mat3a(&old.matrix3));
+                let turn = Quat::from_mat3a(&(w.spun.inverse() * m).matrix3).angle_between(Quat::from_mat3a(&old.matrix3));
                 if turn > if name.ends_with("драка") { 1.4 } else { 1.1 } { say(format!("кость {k} руки {i} повернулась за кадр на {turn:.2}")); }
             }
         }
-        let low = b(2).transform_point3(l.toe).y.min(b(2).transform_point3(l.ball).y);
+        let low = b(if l.stand { 3 } else { 2 }).transform_point3(l.toe).y.min(b(2).transform_point3(l.ball).y);
         if low < -0.05 { say(format!("рука {i} в земле на {low:.2}")); }
     }
     if let Some(old) = last {
         let p = w.rest.nodes[0];
-        let jump = w.bones[HEAD].transform_point3(p).distance(old[HEAD].transform_point3(p));
+        // обернулся вокруг себя: голова меряется относительно тела
+        let jump = (w.spun.inverse() * w.bones[HEAD]).transform_point3(p).distance(old[HEAD].transform_point3(p));
         let neck: f32 = w.rest.nodes[..=w.rest.chest as usize].windows(2).map(|w| w[0].distance(w[1])).sum();
         if jump > 0.20 + 0.09 * neck && !name.ends_with("драка") { say(format!("голова прыгнула на {jump:.2}")); }
     }
-    *last = Some(w.bones.clone());
+    let plain = w.spun.inverse();
+    *last = Some(w.bones.iter().map(|b| plain * *b).collect());
 }
 
+// звери поделены на три части, чтобы считались разом
 #[test]
-fn a_strike_keeps_every_arm_whole() {
+fn a_strike_keeps_every_arm_whole_1() { whole(0) }
+
+#[test]
+fn a_strike_keeps_every_arm_whole_2() { whole(1) }
+
+#[test]
+fn a_strike_keeps_every_arm_whole_3() { whole(2) }
+
+fn whole(part: usize) {
     let mut seen = Seen { bad: vec![] };
-    for (name, g) in beasts() {
+    for (name, g) in beasts().into_iter().skip(part).step_by(3) {
         let r = rest(&g);
-        let arms = r.limbs.iter().filter(|l| !l.stand).count();
+        let arms = r.limbs.iter().filter(|l| l.arm()).count();
         let mut w = Walker::new(r);
         let (walk, _, dash) = w.speeds();
         for speed in [0.0, walk, dash] {
@@ -110,18 +124,23 @@ fn a_strike_keeps_every_arm_whole() {
                     assert!((0.15..1.3).contains(&next), "{what}: ждать {next}");
                     let mut cut = 0;
                     let mut by_head = false;
-                    let mut far = 0.0f32;
-                    go(&mut w, &mut d, speed, 1.6, DT, |w, _| {
+                    let (mut far, mut aside) = (0.0f32, 0.0f32);
+                    go(&mut w, &mut d, speed, 1.6, DT, |w, d| {
                         watch(&what, w, &mut last, &mut seen);
                         cut += w.cuts.len();
-                        by_head |= w.cuts.iter().any(|c| c.limb.is_none());
+                        by_head |= w.blow.way.bites() || w.blow.head_cuts() || w.cuts.iter().any(|c| c.limb.is_none()) && w.blow.way != Way::Tail;
+                        if let Some(c) = w.cuts.iter().find(|c| c.limb.is_none()) {
+                            let off = (c.to.x - d.pos.x).atan2(c.to.z - d.pos.z) - aim.x;
+                            aside = aside.max((off + PI).rem_euclid(2.0 * PI) - PI).max(PI - (off + PI).rem_euclid(2.0 * PI));
+                        }
                         let way = Quat::from_rotation_y(aim.x * 0.4) * Vec3::Z;
                         far = w.cuts.iter().map(|c| (c.to - c.root).dot(way)).fold(far, f32::max);
                     });
                     if cut < 3 { seen.bad.push(format!("{what}: ничем не ударил")); }
-                    if arms > 0 && by_head { seen.bad.push(format!("{what}: руки есть, а бьёт головой")); }
+                    if by_head { seen.bad.push(format!("{what}: бьёт головой")); }
+                    if aside > 1.0 { seen.bad.push(format!("{what}: хвост задевает сбоку, {aside:.2}")); }
                     if arms > 0 {
-                        let most = w.rest.limbs.iter().filter(|l| !l.stand).map(motion::strike::long).fold(0.0, f32::max);
+                        let most = w.rest.limbs.iter().filter(|l| l.arm()).map(motion::strike::long).fold(0.0, f32::max);
                         if far < if aim.y.is_nan() { 0.55 } else { 0.30 } * most { seen.bad.push(format!("{what}: рука не дошла вперёд, {far:.2} из {most:.2}")); }
                     }
                 }
@@ -172,7 +191,7 @@ fn the_arm_comes_back() {
         a.strike(0, Vec2::new(0.0, f32::NAN));
         go(&mut a, &mut da, jog, 2.6, DT, |_, _| {});
         go(&mut b, &mut db, jog, 2.6, DT, |_, _| {});
-        for (i, l) in a.rest.limbs.iter().enumerate().filter(|(_, l)| !l.stand) {
+        for (i, l) in a.rest.limbs.iter().enumerate().filter(|(i, l)| l.arm() || motion::strike::fights(&a.rest, *i)) {
             let at = |w: &Walker| w.bones[LIMB + i * PER_LIMB + 2].transform_point3(l.ankle);
             assert!(at(&a).distance(at(&b)) < 0.02, "{name}: рука {i} осталась в стороне на {}", at(&a).distance(at(&b)));
         }
@@ -204,9 +223,9 @@ fn a_strike_goes_around_the_own_body() {
     assert!(bad.is_empty(), "{} бед\n{}", bad.len(), bad.join("\n"));
 }
 
-/// Зверь без единой конечности, только что загруженный из файла, бьёт головой и задевает ею.
+/// Зверь без единой конечности, только что загруженный из файла, бьёт хвостом с разворота и возвращается носом вперёд.
 #[test]
-fn a_worm_hits_with_its_head() {
+fn a_worm_hits_with_its_tail() {
     let mut r = rest(&beasts()[0].1);
     r.limbs.clear();
     let mut w = Walker::new(Rest::default());
@@ -215,8 +234,9 @@ fn a_worm_hits_with_its_head() {
     go(&mut w, &mut d, 0.0, 0.5, DT, |_, _| {});
     w.strike(0, Vec2::new(0.0, f32::NAN));
     let mut cuts = 0;
-    go(&mut w, &mut d, 0.0, 1.0, DT, |w, _| cuts += w.cuts.len());
-    assert!(cuts > 2, "голова ничего не задела");
+    go(&mut w, &mut d, 0.0, 2.0, DT, |w, _| cuts += w.cuts.len());
+    assert!(cuts > 2, "хвост ничего не задел");
+    assert!(w.spun == Affine3A::IDENTITY, "остался повёрнут");
 }
 
 /// Каждым ртом, какой есть на лотке, на обычной и на длинной шее, и вовсе без рта.
@@ -344,4 +364,23 @@ fn the_jaw_opens_and_shuts() {
         assert!(most > 0.35 && end.abs() < 1e-3, "{name}: на рыке {most}, после {end}");
     }
     assert!(tried >= 3, "ртов с челюстью проверено всего {tried}");
+}
+
+/// Кто чем бьёт: связка из трёх разных ударов, и ни одного ртом.
+#[test]
+fn every_body_has_its_own_combo() {
+    let mut all = std::collections::HashMap::new();
+    for (name, g) in beasts() {
+        let mut w = Walker::new(rest(&g));
+        let mut combo = vec![];
+        for n in 0..3u8 {
+            w.strike(n, Vec2::new(0.0, f32::NAN));
+            combo.push((w.blow.way, w.blow.side as i32));
+            assert!(!w.blow.way.bites(), "{name}: левой кнопкой кусает");
+        }
+        assert!(combo[0] != combo[1] && combo[1] != combo[2], "{name}: связка повторяется {combo:?}");
+        all.entry(format!("{:?}", motion::strike::tool(&w.rest))).or_insert_with(Vec::new).push(name);
+    }
+    for (tool, who) in &all { println!("{tool}: {} {:?}", who.len(), &who[..who.len().min(6)]); }
+    for t in ["Arm", "Paw", "Kick"] { assert!(all.contains_key(t), "никто не бьёт: {t}"); }
 }

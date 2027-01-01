@@ -24,6 +24,10 @@ signal larder_came(rev: int, foods: Array)
 signal deed_came(d: Dictionary)
 ## Гость просит хозяина: съесть, угостить, ударил зверя.
 signal plea_came(slot: int, p: Dictionary)
+## Мяч: от гостя «я толкнул», от хозяина «он вот где». Игра: во что играем все вместе. Забег: кто-то пробежал.
+signal ball_came(slot: int, m: Dictionary)
+signal play_came(m: Dictionary)
+signal ran_came(slot: int, run: int, time: float)
 ## Хозяину: вошёл гость, ему нужно рассказать, что уже есть в мире.
 signal arrived(slot: int)
 signal player_gone(slot: int)
@@ -148,6 +152,18 @@ func tell(bytes: PackedByteArray, to := -1, sure := true) -> void:
 		_send(0, bytes, sure)
 	elif _slots.find_key(to) != null:
 		_send(_slots.find_key(to), bytes, sure)
+
+
+## Гость толкнул мяч: где он теперь и как летит.
+func kick(at: Vector3, vel: Vector3) -> void:
+	if _peer and state == GUEST:
+		_send(1, Wire.ball(slot, at, vel, 0, 0, 0, 0))
+
+
+## Прошёл забег: пусть остальные знают время, которое надо побить.
+func ran(run: int, time: float) -> void:
+	if _peer and state in [HOST, GUEST]:
+		_send(0 if state == HOST else 1, Wire.ran(slot, run, time))
 
 
 ## Гость просит хозяина.
@@ -346,6 +362,22 @@ func _take(from: int, bytes: PackedByteArray) -> void:
 				for other: int in _slots:
 					if other != from:
 						_send(other, Wire.hold(who, m.what))
+		"ball":
+			var who: int = _slots.get(from, -1) if state == HOST else m.who
+			if state == HOST and (who not in _where or _where[who][1] not in ASHORE or (m.at as Vector3).distance_to(_where[who][0]) > 9.0):
+				return # толкнуть можно только тот мяч, что рядом
+			if state == HOST or from == 1: ball_came.emit(who, m)
+		"play" when state == GUEST and from == 1:
+			play_came.emit(m)
+		"ran":
+			var who: int = _slots.get(from, -1) if state == HOST else m.who
+			if who < 0 or who == slot or who not in _bodies:
+				return
+			ran_came.emit(who, m.run, m.time)
+			if state == HOST:
+				for other: int in _slots:
+					if other != from:
+						_send(other, Wire.ran(who, m.run, m.time))
 		"sky" when state == GUEST and from == 1:
 			sky_came.emit(m.hour, m.sky, m.runs)
 		"herd" when state == GUEST and from == 1:

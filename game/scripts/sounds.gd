@@ -8,6 +8,14 @@ signal called(what: int)
 
 enum { MURMUR, GLAD, ROAR, EFFORT, OOF, PAIN, CALL, SNARL, FEAR, GROWL }
 const CRIES := 10
+## Голоса записаны у настоящих зверей: кто говорит и сколько он весил. Тяжелее его, значит, ниже.
+const VOICES := {
+	bison = 500.0, cow = 450.0, deer = 110.0, sheep = 60.0, goat = 38.0, horse = 380.0, crane = 60.0, fowl = 25.0, squirrel = 7.0,
+	fox = 25.0, dog = 70.0, beast = 220.0, frog = 12.0, seal = 130.0, trunk = 420.0,
+}
+const WORDS := ["murmur", "glad", "roar", "effort", "oof", "pain", "call", "snarl", "fear", "growl"]
+## Чьим голосом говорит каждый вид из долины, по порядку `Life.kinds`.
+const KIN_VOICE := ["deer", "crane", "bison", "squirrel", "fox", "beast", "fowl", "seal"]
 ## Что со скорлупой: толкнулись изнутри, побежала трещина, развалилась.
 enum { KNOCK, CRACK, BURST }
 
@@ -36,7 +44,6 @@ var _clock := 0.0 # своё время: в записи ролика кадр �
 var _turn := 0
 var _turn_flat := 0
 var _beasts := {} # CreatureView -> что о нём помним
-var _kin := {} # вид и детёныш ли -> общий голос
 var _quiet := {} # вид звука -> миг, раньше которого он молчит
 var _rings := {}
 var _lap := AudioStreamPlayer3D.new()
@@ -178,10 +185,10 @@ func _all(what: String) -> Array:
 	if what not in _bank:
 		var list := []
 		for i in 8:
-			var p := "%s%s_%d.wav" % [PLACE, what, i]
-			if not ResourceLoader.exists(p):
-				break
-			list.append(load(p))
+			var p := "%s%s_%d" % [PLACE, what, i]
+			if ResourceLoader.exists(p + ".wav"): list.append(load(p + ".wav"))
+			elif ResourceLoader.exists(p + ".ogg"): list.append(load(p + ".ogg"))
+			else: break
 		if list.is_empty() and ResourceLoader.exists(PLACE + what + ".wav"):
 			list.append(load(PLACE + what + ".wav"))
 		_bank[what] = list
@@ -264,19 +271,12 @@ func _beast(view: CreatureView) -> Dictionary:
 	if view not in _beasts:
 		var b := {
 			kilos = 60.0, heavy = 0.4, legs = 4, air = false, high = 0.0, step = 0.0, tune = 0.2, bytes = PackedByteArray(), parts = -1,
-			voice = null, cries = [], was = -1, plume = false, fret = 0.0, was_fear = 0.0, drag = null, dragged = "", murmur = randf_range(4.0, 9.0), mouth = null,
+			tone = 1.0, cries = [], was = -1, plume = false, fret = 0.0, was_fear = 0.0, drag = null, dragged = "", murmur = randf_range(4.0, 9.0), mouth = null,
 		}
 		for i in CRIES:
 			b.cries.append([])
 		if view.has_meta("kin"):
-			# у диких голос один на весь вид: детёныш того же вида пищит своим
-			var kin: Vector2i = view.get_meta("kin")
-			if kin not in _kin:
-				_kin[kin] = {cries = b.cries, voice = Voice.new(), asked = false, plume = false}
-			b.kin = _kin[kin]
-			b.cries = _kin[kin].cries
-		elif ClassDB.class_exists("Voice"):
-			b.voice = ClassDB.instantiate("Voice")
+			b.kin = view.get_meta("kin")
 		_beasts[view] = b
 		view.stepped.connect(func(at: Vector3, _yaw: float, _r: float, kind: int, force: float, _way: Vector3) -> void: _step(view, at, kind, force))
 		# те же сигналы, по которым летят брызги и пыль: звук и картинка не расходятся
@@ -421,8 +421,8 @@ func _strain(view: CreatureView, how: int) -> void:
 	if how == 6:
 		# рта нет: из всего укуса остаётся короткий звук в нос
 		_cry(view, SNARL if randf() < 0.5 else EFFORT, 1.0)
-	elif randf() < (0.55 if how >= 3 else 0.42) and _may("strain%d" % view.get_instance_id(), 0.9):
-		_cry(view, SNARL if randf() < (0.65 if how >= 3 else 0.35) else EFFORT, randf_range(-3.0, 0.0))
+	elif randf() < (0.55 if Strikes.oral(how) else 0.42) and _may("strain%d" % view.get_instance_id(), 0.9):
+		_cry(view, SNARL if randf() < (0.65 if Strikes.oral(how) else 0.35) else EFFORT, randf_range(-3.0, 0.0))
 
 
 ## Рот сомкнулся: клюв клацнул, пасть захлопнулась, хобот шлёпнул. Чем зверь тяжелее, тем ниже.
@@ -464,11 +464,11 @@ func critter(what: int, at: Vector3, power: float) -> void:
 				get_tree().create_timer(i * 0.055 + 0.012 * i * i * randf()).timeout.connect(func() -> void:
 					_at(_pick("wing_feather"), at + Vector3(randf_range(-1.5, 1.5), 0.4 + i * 0.12, randf_range(-1.5, 1.5)), (-17.0 if small else -9.0) + randf_range(-3.0, 1.0) - i * 0.6, randf_range(2.3, 2.9) if small else randf_range(1.35, 1.75), 5.0, 2))
 		Critters.CRY:
-			_voice([0, 4, 5][randi() % 3], at, lerpf(-13.0, -7.0, power), randf_range(0.50, 0.62), 11.0)
+			_voice([0, 0, 4][randi() % 3], at, lerpf(-13.0, -7.0, power), randf_range(0.88, 1.06), 11.0)
 		Critters.CHIRP:
-			_voice([1, 2, 5][randi() % 3], at, -19.0, randf_range(1.6, 2.1), 4.0)
+			_voice([1, 2, 5][randi() % 3], at, -19.0, randf_range(0.95, 1.2), 4.0)
 		Critters.HERON:
-			_voice(3, at, -8.0, randf_range(0.62, 0.74), 9.0)
+			_voice(3, at, -8.0, randf_range(0.85, 0.98), 9.0)
 		Critters.SCUTTLE:
 			if _may("scuttle", 0.12):
 				for i in 3:
@@ -499,7 +499,7 @@ static func eat(view: CreatureView) -> void:
 	if me == null:
 		return
 	var head := view.global_transform * (view.body.nodes()[0] as Vector3)
-	me._at(me._pick("eat"), head, -2.0, lerpf(1.3, 0.75, me._beast(view).heavy) * randf_range(0.95, 1.05), 6.0)
+	me._at(me._pick("munch" if me._beast(view).get("who", "") in ["fox", "dog", "beast", "seal", "frog"] else "eat"), head, -2.0, lerpf(1.3, 0.75, me._beast(view).heavy) * randf_range(0.95, 1.05), 6.0)
 	view.body.say(0.35, 0.8)
 
 
@@ -534,7 +534,7 @@ static func shake(view: CreatureView) -> void:
 
 
 func swing(view: CreatureView, at: Vector3, power: float, how := 0) -> void:
-	_at(_pick("swing_big" if how in [1, 2, 5] or power > 0.6 else "swing"), at, lerpf(-9.0, 2.0, clampf(power, 0.0, 1.0)) - (4.0 if how >= 2 else 0.0), lerpf(1.35, 0.72, clampf(power, 0.0, 1.0)) * randf_range(0.93, 1.07))
+	_at(_pick("swing_big" if how in [1, 2, 5, 7] or power > 0.6 else "swing"), at, lerpf(-9.0, 2.0, clampf(power, 0.0, 1.0)) - (4.0 if Strikes.oral(how) else 0.0), lerpf(1.35, 0.72, clampf(power, 0.0, 1.0)) * randf_range(0.93, 1.07))
 
 
 ## Кому попало: зверь рядом с местом удара, но не тот, кто бил.
@@ -592,8 +592,8 @@ func _cry(view: CreatureView, what: int, db := 0.0) -> void:
 	played["cry%d" % what] = played.get("cry%d" % what, 0) + 1
 	var head := view.global_transform * (view.body.nodes()[0] as Vector3)
 	# рот открыт, пока зверь кричит: на рыке во всю ширь, на бормотании чуть-чуть
-	view.body.say([0.22, 0.5, 1.0, 0.35, 0.5, 0.85, 0.9, 0.7, 0.4, 0.25][clampi(what, 0, CRIES - 1)], list[i].get_length())
-	b.mouth = _at(list[i], head, db, randf_range(0.96, 1.04), 14.0 if what == ROAR else 10.0 if what == CALL else 8.0 if what == FEAR else 6.0)
+	view.body.say([0.22, 0.5, 1.0, 0.35, 0.5, 0.85, 0.9, 0.7, 0.4, 0.25][clampi(what, 0, CRIES - 1)], list[i].get_length() / b.tone)
+	b.mouth = _at(list[i], head, db, b.tone * randf_range(0.96, 1.04), 14.0 if what == ROAR else 10.0 if what == CALL else 8.0 if what == FEAR else 6.0)
 	if b.mouth:
 		b.mouth.set_meta("whose", view)
 		b.mouth.set_meta("what", what)
@@ -601,20 +601,6 @@ func _cry(view: CreatureView, what: int, db := 0.0) -> void:
 
 ## Тело изменилось: узнать вес и подобрать голос. Пока лепят, ждём.
 func _learn(view: CreatureView, b: Dictionary, dt: float) -> void:
-	if b.voice:
-		var d: Dictionary = b.voice.next()
-		if d:
-			var s := AudioStreamWAV.new()
-			s.format = AudioStreamWAV.FORMAT_16_BITS
-			s.mix_rate = 44100
-			s.data = d.pcm
-			var list: Array = b.cries[d.what]
-			if b.get("fresh", 0) > 0:
-				# первый из новых вытесняет все прежние того же вида
-				if not b.kept[d.what]:
-					b.kept[d.what] = true
-					list.clear()
-			list.append(s)
 	if b.tune <= 0.0:
 		return
 	if view == main.mine and main.hud.editor.busy():
@@ -638,37 +624,44 @@ func _learn(view: CreatureView, b: Dictionary, dt: float) -> void:
 		# сосед что-то прилепил: слышно и у тебя
 		_at(_pick("clay_stick"), view.global_position + Vector3.UP * 0.8, -4.0)
 	b.parts = many
-	if b.voice:
-		b.fresh = 1
-		b.kept = []
-		b.kept.resize(CRIES)
-		b.kept.fill(false)
-		b.plume = Voice.feathered(bytes)
-		b.voice.tune(bytes, b.kilos)
+	b.plume = Voice.feathered(bytes)
+	_give(b, _voice_of(Voice.mouth(bytes), b.kilos))
 
 
-## То же для дикого: вес известен по виду, а голос подбирается один раз на всех.
+## Кто травоядный, тот не рычит: голос идёт ото рта, а от веса, чей именно.
+static func _voice_of(mouth: int, kilos: float) -> String:
+	var fur := mouth >= 10
+	match mouth % 10:
+		0: return "fowl" if kilos < 55.0 else "crane"
+		1: return "trunk"
+		2: return "fox" if kilos < 35.0 else "dog" if kilos < 130.0 else "beast"
+		3: return "frog" if kilos < 70.0 else "seal"
+		4:
+			for w: Array in [[14.0, "squirrel", "squirrel"], [45.0, "goat", "goat"], [80.0, "sheep", "goat"], [210.0, "deer", "deer"], [420.0, "horse", "deer"]]:
+				if kilos < w[0]: return w[1] if fur else w[2]
+			return "bison" if fur else "cow"
+	return "frog"
+
+
+func _give(b: Dictionary, who: String) -> void:
+	b.who = who
+	b.tone = clampf(pow(VOICES[who] / maxf(b.kilos, 0.5), 0.24), 0.6, 1.7)
+	b.cries = []
+	for w: String in WORDS:
+		b.cries.append(_all("voice/%s_%s" % [who, w]))
+
+
+## То же для дикого: вид известен, голос у вида свой, а детёныш просто легче и пищит выше.
 func _learn_kin(view: CreatureView, b: Dictionary, dt: float) -> void:
-	var d: Dictionary = b.kin.voice.next()
-	if d:
-		var s := AudioStreamWAV.new()
-		s.format = AudioStreamWAV.FORMAT_16_BITS
-		s.mix_rate = 44100
-		s.data = d.pcm
-		b.cries[d.what].append(s)
-	b.plume = b.kin.plume
 	b.tune = maxf(b.tune - dt, 0.0)
 	if b.get("known", false) or b.tune > 0.0:
 		return
-	var bytes := view.body.bytes()
 	b.known = true
 	b.kilos = main.life.kilos(view)
 	b.heavy = _heavy(b.kilos)
 	b.legs = maxi(view.body.soles().size() / 7, 1)
-	if not b.kin.asked:
-		b.kin.asked = true
-		b.kin.plume = Voice.feathered(bytes)
-		b.kin.voice.tune(bytes, b.kilos)
+	b.plume = Voice.feathered(view.body.bytes())
+	_give(b, KIN_VOICE[b.kin.x])
 
 
 func _live(view: CreatureView, b: Dictionary, air: bool, pace: float, dt: float) -> void:
@@ -726,7 +719,8 @@ func _heard(slot: int, what: int) -> void:
 ## Увидел соседа рядом: здоровается. Снова поздоровается, только если они разошлись и встретились опять.
 func _meet_friends(dt: float) -> void:
 	if _reply > 0.0:
-		_reply -= dt
+		var b := _beast(main.mine)
+		if _reply > dt or not (b.mouth and b.mouth.playing): _reply -= dt # сперва договорит
 		if _reply <= 0.0 and main.walk.on:
 			call_out(CALL)
 	for slot: int in main.far:

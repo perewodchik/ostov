@@ -1,6 +1,6 @@
 //! Крылья: сложены вдоль боков на земле, раскрыты и машут в полёте. Мах идёт волной от плеча к кончику пальца,
 //! на подъёме крыло чуть складывается, вниз идёт раскрытым: так летает всё, у чего крыло из руки.
-use crate::{Drive, Walker, follow};
+use crate::{Cut, Drive, Walker, follow};
 use creature::form::smooth;
 use creature::glam::{Affine3A, Mat3, Quat, Vec3};
 use creature::plan::End;
@@ -87,10 +87,12 @@ impl Walker {
     }
 
     /// Кости крыла `i`. `trunk`: поворот туловища у плеча, `hip`: где плечо сейчас, `floor`: земля под ним, всё в осях зверя.
-    pub(crate) fn wing(&mut self, i: usize, l: &RestLimb, trunk: Quat, hip: Vec3, floor: f32) {
+    pub(crate) fn wing(&mut self, i: usize, l: &RestLimb, trunk: Quat, hip: Vec3, floor: f32, d: &Drive) {
         let base = LIMB + i * PER_LIMB;
         let (f, s) = (self.flight, l.side);
-        let fold = 1.0 - f.spread;
+        // крылом бьёт: раскрывает его, заносит назад и хлещет вперёд
+        let (hit, ahead_by, lift_by, cuts) = self.blow.flap(s);
+        let fold = (1.0 - f.spread) * (1.0 - hit);
         let amp = 0.05 + 0.54 * f.effort;
         let wave = |late: f32| (f.beat - late).sin() * f.much;
         // на подъёме локоть подбирается
@@ -106,7 +108,7 @@ impl Walker {
         let (drop, bend) = (mix(drop, [-0.42, -0.25, 0.62]), mix(bend, [1.12, -2.05, 2.45]));
         let short = [0.62, 0.72, 0.45].map(|k| 1.0 - k * fold * (1.0 - flat));
         let up = [
-            f.much * 0.12 + amp * wave(0.0) + idle + drop[0] * fold,
+            f.much * 0.12 + amp * wave(0.0) + idle + drop[0] * fold + lift_by * hit,
             0.55 * amp * wave(0.75) + drop[1] * fold,
             0.75 * amp * wave(1.45) + drop[2] * fold,
         ];
@@ -114,7 +116,7 @@ impl Walker {
         // туловище лежит с задранной грудью или нагнулось к траве, а сложенные перья держатся ровнее него
         let ahead = (trunk * Vec3::Z).with_y(0.0).normalize_or(Vec3::Z);
         let trunk = trunk.slerp(Quat::from_rotation_y(ahead.x.atan2(ahead.z)), fold * (1.0 - flat) * (0.40 + 0.55 * self.mien.down()));
-        let hug = Quat::from_rotation_y(s * 0.36 * fold * (1.0 - flat));
+        let hug = Quat::from_rotation_y(s * (0.36 * fold * (1.0 - flat) - ahead_by * hit));
         // кость, сжатая вдоль размаха
         let near = |k: usize, v: Vec3| v * Vec3::new(short[k], 1.0, 1.0);
         let set = |k: usize, at: Vec3, q: Quat, to: Vec3| {
@@ -163,5 +165,12 @@ impl Walker {
             b = pose(hi).0;
         }
         self.bones[base..base + PER_LIMB].copy_from_slice(&b);
+        // хлещет последняя треть крыла
+        let world = |p: Vec3| d.pos + Quat::from_rotation_y(d.yaw) * p;
+        let tip = world(b[3].transform_point3(l.ball.lerp(l.toe, 0.5)));
+        let was = std::mem::replace(&mut self.fists[i], if hit > 0.0 { tip } else { Vec3::NAN });
+        if cuts && was.is_finite() {
+            self.cuts.push(Cut { limb: Some(i), root: world(hip), from: was, to: tip, r: 0.07 + 0.10 * span(l), low: false });
+        }
     }
 }

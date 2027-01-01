@@ -1,7 +1,5 @@
 //! Складывает звуки в папку: `cargo run --release -p sound --example bake -- game/sounds`.
-//! Второе слово `voices` добавляет голоса нескольких тел, чтобы их послушать.
 use sound::kit::{RATE, Wave, loud, peak};
-use sound::voice::{CRIES, Mouth, Throat};
 use std::{fs, io::Write, path::Path};
 
 fn wav(path: &Path, sides: &[Wave]) {
@@ -35,24 +33,6 @@ fn main() {
     let dir = args.next().expect("куда складывать");
     let dir = Path::new(&dir);
     fs::create_dir_all(dir).unwrap();
-    if args.next().is_some() {
-        for (who, kilos, mouth, neck, kind) in [
-            ("mal", 4.0, 0.14, 0.05, Mouth::Muzzle), ("sred", 60.0, 0.32, 0.2, Mouth::Muzzle), ("velik", 900.0, 0.8, 0.6, Mouth::Muzzle),
-            ("hishnik", 150.0, 0.5, 0.25, Mouth::Fangs), ("shirokii", 70.0, 0.35, 0.1, Mouth::Wide), ("kluv", 40.0, 0.25, 0.4, Mouth::Beak), ("hobot", 400.0, 0.7, 0.2, Mouth::Trunk), ("bez_rta", 60.0, 0.0, 0.2, Mouth::None),
-        ] {
-            let t = Throat { kilos, mouth, neck, kind, seed: 5 };
-            let mut all = vec![];
-            for c in CRIES {
-                let w = t.cry(c, 0);
-                wav(&dir.join(format!("{who}_{c:?}.wav")), std::slice::from_ref(&w));
-                all.extend(w);
-                all.extend(vec![0.0; (RATE * 0.35) as usize]);
-            }
-            println!("{who}: нота {:.0} Гц, труба {:.2} м", t.note(), t.tube());
-            wav(&dir.join(format!("{who}.wav")), &[all]);
-        }
-        return;
-    }
     for s in sound::all() {
         let p = dir.join(format!("{}{}.wav", s.name, if s.ring { "_ring" } else { "" }));
         wav(&p, &s.sides);

@@ -1734,7 +1734,7 @@ impl Sculptor {
         })
     }
 
-    /// Чем бьёт сейчас: 0 рука, 1 обе руки сверху, 2 лоб, 3 клюв, 4 пасть, 5 хобот, 6 только фыркнул. Минус один: ничем.
+    /// Чем бьёт сейчас: 0 рука или лапа, 1 обе сверху, 2 хвост, 3 клюв, 4 пасть, 5 хобот, 6 только фыркнул, 7 крыло. Минус один: ничем.
     #[func]
     fn blow(&self) -> i64 {
         use motion::strike::Way;
@@ -1742,7 +1742,8 @@ impl Sculptor {
         match self.walker.blow.way {
             Way::Swipe | Way::Back => 0,
             Way::Slam => 1,
-            Way::Butt | Way::Toss => 2,
+            Way::Tail => 2,
+            Way::Wing => 7,
             Way::Peck => 3,
             Way::Snap => 4,
             Way::Whip => 5,

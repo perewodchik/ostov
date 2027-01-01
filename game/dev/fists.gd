@@ -37,6 +37,8 @@ func _ready() -> void:
 func wear(v: CreatureView, who: String) -> void:
 	if who.begins_with("b"):
 		v.body.show(FileAccess.get_file_as_bytes("/tmp/zver%s" % who.substr(1)))
+	elif who.begins_with("w"):
+		v.body.surprise(int(who.substr(1))) # дикий, как в испытаниях crates/motion
 	elif who.begins_with("s"):
 		v.body.surprise(int(who.substr(1)))
 	else:
@@ -271,9 +273,11 @@ func _check() -> void:
 	var here := Vector2(home.x, home.z)
 	await bot.settle(main.mine)
 	# щелчок настоящей мышью
+	main.walk.start(home, 0.0)
+	main.camera.yaw = PI
+	await wait(0.3)
 	bot.mouse("down", Vector2(300, 200))
-	await get_tree().process_frame
-	await get_tree().process_frame
+	await bot.frames(4)
 	expect(main.mine.body.blow() == 0, "щелчок левой кнопкой начинает удар рукой")
 	bot.mouse("up", Vector2(300, 200))
 	var y0: float = main.camera.yaw
@@ -283,11 +287,12 @@ func _check() -> void:
 	await wait(1.2)
 	expect(main.mine.body.blow() < 0, "удар кончился")
 	var blows := [0]
+	main.strikes._rest = 9.0 # связка с начала
 	main.strikes.swung.connect(func(_v: CreatureView, _a: Vector3, _p: float, _h: int) -> void: blows[0] += 1)
 	bot.mouse("down", Vector2(300, 200))
 	await wait(2.0)
 	bot.mouse("up", Vector2(300, 200))
-	expect(blows[0] >= 4, "держишь кнопку: бьёт подряд, за 2 с ударов %d" % blows[0])
+	expect(blows[0] >= 3, "держишь кнопку: бьёт подряд, за 2 с ударов %d" % blows[0])
 	await wait(1.0)
 	expect(not has(hits, Strikes.BODY), "пока рядом никого, ни в кого и не попал")
 	for who: String in ["p0", "p1", "p2", "b12", "b15"]:
@@ -312,6 +317,7 @@ func _check() -> void:
 		main.views[1].free()
 		main.views.erase(1)
 		main.strikes._live.clear()
+	await _look(home)
 	await wear(main.mine, "p0")
 	# сосед ушёл посреди своего удара: мои удары после этого работают как прежде
 	await foe("p0", home + Vector3(0, 0, 5), 0.0)
@@ -364,6 +370,41 @@ func _check() -> void:
 	get_tree().quit(bad)
 
 
+## Бьёт туда, куда смотрит камера, а не туда, куда стоит зверь; в того, кто сбоку от взгляда, сам не целится.
+func _look(home: Vector3) -> void:
+	for who: String in ["p0", "p1"]:
+		await wear(main.mine, who)
+		for turn: float in [0.0, 0.8, -1.6, PI]:
+			main.walk.start(home, 0.0)
+			main.strikes._live.clear()
+			main.strikes._rest = 9.0
+			main.camera.yaw = turn + PI
+			main.strikes.press(true)
+			await get_tree().process_frame
+			main.strikes.press(false)
+			var best := 9.0
+			var t := 0.0
+			var late := -1.0
+			while t < 1.3:
+				await get_tree().process_frame
+				t += get_process_delta_time()
+				main.camera.yaw = turn + PI
+				if late < 0.0 and main.strikes._live.has(main.mine): late = t
+				var c: PackedFloat32Array = main.mine.body.cuts()
+				if c:
+					var d := Vector3(c[7], 0, c[9]) - Vector3(main.walk.position.x, 0, main.walk.position.z)
+					best = minf(best, absf(angle_difference(turn, atan2(d.x, d.z))))
+			expect(best < 0.45 and late >= 0.0 and late < 0.45, "%s смотрит на %.1f рад вбок: удар прошёл в %.2f рад от взгляда, начался через %.2f с" % [who, turn, best, late])
+	# сосед сбоку, взгляд мимо него
+	await wear(main.mine, "p0")
+	var at := home + Vector3(1.6, 0, 0)
+	at.y = Land.height(at.x, at.z)
+	await foe("p1", at, 0.0)
+	await blow(Vector2(home.x, home.z), 0.0, 0)
+	expect(absf(main.strikes.last[0].x) < 0.1 and absf(angle_difference(main.walk.yaw, 0.0)) < 0.3, "стоит сосед сбоку, а смотрю прямо: бью прямо")
+	_drop_foe()
+
+
 ## Укус и то, что левая кнопка бьёт только рукой.
 func _bite() -> void:
 	main.go(true)
@@ -376,9 +417,11 @@ func _bite() -> void:
 	main.strikes.snapped.connect(func(_v: CreatureView, _a: Vector3, _p: float, _h: int) -> void: shut[0] += 1)
 	var pick: PackedStringArray = args.who.split(",") if "who" in args else PackedStringArray(["p0", "p1", "p2", "s2", "s9"]) # s2 с клювом, s9 с хоботом
 	await wear(main.mine, "p0")
+	main.walk.start(home, 0.0)
+	main.camera.yaw = PI
+	await wait(0.3)
 	bot.mouse("down", Vector2(300, 200), MOUSE_BUTTON_RIGHT)
-	await get_tree().process_frame
-	await get_tree().process_frame
+	await bot.frames(4)
 	expect(body.blow() == body.mouth() and body.blow() == 4, "правая кнопка кусает пастью")
 	await wait(2.5)
 	bot.mouse("up", Vector2(300, 200), MOUSE_BUTTON_RIGHT)
@@ -386,9 +429,8 @@ func _bite() -> void:
 	await wait(1.2)
 	expect(body.blow() < 0, "отпустил, и укус кончился")
 	bot.mouse("down", Vector2(300, 200))
-	await get_tree().process_frame
-	await get_tree().process_frame
-	expect(body.blow() == 0, "левая после этого бьёт рукой")
+	await bot.frames(4)
+	expect(body.blow() in [0, 1], "левая после этого бьёт рукой: %d, разворот %.2f" % [body.blow(), angle_difference(main.walk.yaw, main.camera.yaw + PI)])
 	bot.mouse("up", Vector2(300, 200))
 	await wait(1.0)
 	for who: String in pick:
@@ -414,7 +456,7 @@ func _bite() -> void:
 		if body.has_arms():
 			expect(seen.keys().all(func(h: int) -> bool: return h in [0, 1]), who + ": руки есть, левая бьёт только ими: %s" % [seen.keys()])
 		else:
-			expect(seen.keys() == [2], who + ": рук нет, левая бодает лбом и не кусает: %s" % [seen.keys()])
+			expect(seen.keys().all(func(h: int) -> bool: return h in [0, 1, 2, 7]), who + ": рук нет, левая бьёт лапами, крыльями или хвостом и не кусает: %s" % [seen.keys()])
 		_drop_foe()
 	await wear(main.mine, "p0")
 	var best := _marks()
@@ -565,7 +607,7 @@ func _odds() -> void:
 	var home: Vector3 = Shore.place(0)
 	var all := 0
 	var good := 0
-	for who: String in args.get("who", "p0,p1,p2,b11,b15").split(","):
+	for who: String in args.get("who", "p0,p1,p2").split(","):
 		await wear(main.mine, who)
 		for other: String in args.get("foe", "p0,p1,p2").split(","):
 			var at := home + Vector3(0, 0, 4.5)

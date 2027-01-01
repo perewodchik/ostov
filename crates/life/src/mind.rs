@@ -69,11 +69,14 @@ impl Wild {
                 continue;
             }
             let size = (p.f.kilos / b.kilos()).max(0.05).sqrt().clamp(0.3, 3.0);
+            // кто их не обижал, тот просто сосед: сторонятся вблизи, а не с другого конца луга
+            let feared = if b.grudge[s] > 0.2 { size } else { size.min(1.6) };
+            let wary = if b.grudge[s] > 0.2 { 1.0 } else { 0.62 };
             let coming = p.vel.dot((b.at - p.at) / d.max(0.1)).max(0.0);
             let treat = p.holds.is_some_and(|(dish, _)| likes(b.kind, dish) > 0.0);
             let nerve = 1.0 - k.brave * b.bold.min(1.1);
             // ближе этого стоять рядом с игроком страшно
-            let mut far = 2.3 + 3.0 * size * nerve + coming * 1.5 * size.sqrt() * (1.0 - 0.55 * k.brave);
+            let mut far = 1.9 + wary * (3.0 * feared * nerve + coming * 1.5 * feared.sqrt() * (1.0 - 0.55 * k.brave));
             far *= 1.0 - 0.62 * p.calm;
             far *= (1.0 - 0.85 * tr) * if treat { 0.5 } else { 1.0 } * (1.0 + 1.6 * b.grudge[s]) * (1.0 + 0.25 * p.f.sharp) * if p.f.flying { 1.35 } else { 1.0 };
             if asleep || b.lost > 0.0 {
@@ -182,7 +185,11 @@ impl Wild {
             b.task = Task::Free;
             b.asked = None;
             self.beasts[i] = b;
-            if self.herds[h].alarm < 11.0 {
+            // спугнул тот, кто никого не трогал: отскочит один, а стадо пасётся дальше
+            let harmless = (b.scarer as usize) < PLAYERS && b.grudge[b.scarer as usize] <= 0.2;
+            if harmless {
+                self.herds[h].alarm = self.herds[h].alarm.max(4.0);
+            } else if self.herds[h].alarm < 11.0 {
                 self.herds[h].alarm = 14.0;
                 self.cry(i, cry::FEAR, 3.0);
                 self.alarm(i);
@@ -366,7 +373,7 @@ impl Wild {
         if let Task::Meet(s) = b.task {
             let p = self.folk[s as usize];
             let d = p.at.distance(b.at);
-            if !p.here() || p.down > 0.0 || b.task_t <= 0.0 || d > 22.0 || p.vel.length() > 3.2 {
+            if !p.here() || p.down > 0.0 || b.task_t <= 0.0 || d > 27.0 || p.vel.length() > 4.0 {
                 b.task = Task::Free;
                 b.task_t = 0.0;
                 b.shy = self.rng.range(14.0, 30.0);
@@ -385,7 +392,7 @@ impl Wild {
                 b.go(to, b.pace(0) * 0.7, 0.3, Act::Curious);
             } else {
                 b.stand(Act::Curious, Some(p.at), s);
-                if b.sign_in <= 0.0 && b.asked.is_none() && b.fear < 0.3 {
+                if b.sign_in <= 0.0 && b.asked.is_none() && b.fear < 0.3 && !b.cub {
                     let sign = [Sign::Song, Sign::Bow, Sign::Hop][self.rng.below(3)];
                     b.asked = Some((sign, s, 5.0));
                     b.sign_in = self.rng.range(7.0, 9.5);
@@ -403,7 +410,7 @@ impl Wild {
         for s in 0..PLAYERS {
             let p = self.folk[s];
             let d = p.at.distance(b.at);
-            if !p.here() || p.down > 0.0 || p.calm < 0.7 || d > 17.0 || b.grudge[s] > 0.35 {
+            if !p.here() || p.down > 0.0 || p.calm < 0.5 || d > 22.0 || b.grudge[s] > 0.35 {
                 continue;
             }
             let treat = p.holds.is_some_and(|(dish, _)| likes(b.kind, dish) > 0.0);
@@ -411,7 +418,7 @@ impl Wild {
             if crowd >= if treat { 4 } else { 3 } || b.shy > if treat { 9.0 } else { 0.0 } {
                 continue;
             }
-            let wish = k.curious * (0.10 + 0.25 * b.tr(s)) + if treat { 0.35 } else { 0.0 };
+            let wish = k.curious * (0.20 + 0.30 * b.tr(s)) + if treat { 0.35 } else { 0.0 };
             if self.rng.odds(wish) {
                 b.task = Task::Meet(s as u8);
                 b.task_t = self.rng.range(20.0, 34.0);

@@ -1,7 +1,8 @@
 //! Удар: замах, выпад, возврат. Готовых движений нет, как и у походки: рука ведёт кисть по дуге
 //! вокруг своего плеча, а дуга строится под длину, место и сторону этой руки.
 //!
-//! Зверь без рук бодает головой. Укус отдельно: шея и голова выбрасывают вперёд рот.
+//! У кого рук нет, тот бьёт тем, что есть: передними лапами, крыльями, ногой в прыжке или хвостом с разворота.
+//! Головой удар не бывает никогда: рот и шея заняты только в укусе, он отдельно.
 use creature::form::smooth;
 use creature::glam::{Mat3, Quat, Vec2, Vec3};
 use creature::rig::{Chew, Rest, RestLimb};
@@ -16,10 +17,10 @@ pub enum Way {
     Back,
     /// Все руки сверху в землю.
     Slam,
-    /// Головой вперёд.
-    Butt,
-    /// Головой снизу вверх.
-    Toss,
+    /// Хвостом, обернувшись кругом.
+    Tail,
+    /// Крылом сзади вперёд, или обоими сразу.
+    Wing,
     /// Клюнул.
     Peck,
     /// Цапнул пастью.
@@ -35,11 +36,69 @@ impl Way {
     pub fn bites(self) -> bool {
         matches!(self, Way::Peck | Way::Snap | Way::Whip | Way::Huff)
     }
+}
 
-    /// Бьёт головой: лбом или ртом.
-    pub fn head(self) -> bool {
-        self.bites() || matches!(self, Way::Butt | Way::Toss)
+/// Чем зверь бьёт, когда не кусает.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tool {
+    #[default]
+    Arm,
+    /// Передние лапы: на третий удар встаёт на дыбы и бьёт обеими.
+    Paw,
+    Wing,
+    /// Ногой, подпрыгнув: так дерутся страус и казуар.
+    Kick,
+    Tail,
+}
+
+/// Чем бьёт этот зверь.
+pub fn tool(rest: &Rest) -> Tool {
+    let stand = rest.limbs.iter().filter(|l| l.stand).count();
+    if rest.limbs.iter().any(|l| l.arm()) {
+        Tool::Arm
+    } else if stand >= 4 {
+        Tool::Paw
+    } else if rest.limbs.iter().any(|l| l.wing() && span(l) > 0.25) {
+        Tool::Wing
+    } else if stand >= 2 {
+        Tool::Kick
+    } else {
+        Tool::Tail
     }
+}
+
+/// Бьёт ли этот зверь этой конечностью.
+pub fn fights(rest: &Rest, i: usize) -> bool {
+    let l = &rest.limbs[i];
+    match tool(rest) {
+        Tool::Arm => l.arm(),
+        Tool::Wing => l.wing(),
+        // самая передняя с каждой стороны
+        Tool::Paw | Tool::Kick => l.stand && !rest.limbs.iter().enumerate().any(|(k, o)| o.stand && o.side == l.side && (o.hip.z, i) > (l.hip.z, k)),
+        Tool::Tail => false,
+    }
+}
+
+fn span(l: &RestLimb) -> f32 {
+    long(l) + l.ankle.distance(l.ball) + l.ball.distance(l.toe)
+}
+
+fn height(rest: &Rest) -> f32 {
+    let legs = rest.limbs.iter().filter(|l| l.stand);
+    (legs.clone().map(|l| l.hip.y).sum::<f32>() / legs.count().max(1) as f32).max(0.15)
+}
+
+/// Докуда достаёт хвост от середины зверя и насколько он толст на конце. У бесхвостого это круп.
+pub fn tail(rest: &Rest) -> (f32, f32) {
+    let last = rest.nodes.len().saturating_sub(1);
+    let g = rest.girth.get(last).map_or(0.05, |g| g.x.max(g.y));
+    (rest.nodes.get(last).map_or(0.3, |n| n.with_y(0.0).length()), g.max(0.07))
+}
+
+/// Есть ли чем махнуть с разворота: хвост длиной хотя бы в полноги.
+fn tailed(rest: &Rest) -> bool {
+    let hip = (rest.hip as usize).min(rest.nodes.len().saturating_sub(1));
+    rest.nodes.get(hip).zip(rest.nodes.last()).is_some_and(|(a, b)| a.distance(*b) > 0.5 * height(rest))
 }
 
 /// Кисть относительно плеча: оси руки (y к кисти, z в сторону локтя) и вытянутость, доли длины.
@@ -184,6 +243,11 @@ impl Arm {
         self.swing.is_some()
     }
 
+    /// Бьёт или вот-вот начнёт.
+    pub fn waits(&self) -> bool {
+        self.busy() || self.next.is_some()
+    }
+
     fn start(&mut self, wait: f32, long: [f32; 3], keys: [Pose; 3]) {
         if wait > 0.0 { self.next = Some((wait, long, keys)) } else { self.begin(long, keys) }
     }
@@ -242,11 +306,13 @@ pub struct Help {
     pub whip: f32,
     /// Где рот на пути от замаха к цели, от 0 до 1.
     pub lash: f32,
+    /// Встаёт на дыбы вокруг задних ног, рад.
+    pub rear: f32,
 }
 
 impl Help {
-    pub fn all(&mut self) -> [&mut f32; 10] {
-        [&mut self.twist, &mut self.bow, &mut self.push, &mut self.neck, &mut self.nod, &mut self.drop, &mut self.guard, &mut self.hunt, &mut self.whip, &mut self.lash]
+    pub fn all(&mut self) -> [&mut f32; 11] {
+        [&mut self.twist, &mut self.bow, &mut self.push, &mut self.neck, &mut self.nod, &mut self.drop, &mut self.guard, &mut self.hunt, &mut self.whip, &mut self.lash, &mut self.rear]
     }
 }
 
@@ -254,6 +320,7 @@ impl Help {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Blow {
     pub way: Way,
+    pub tool: Tool,
     /// Какой стороной: у удара обеими руками ноль.
     pub side: f32,
     t: f32,
@@ -317,16 +384,21 @@ fn short(l: &RestLimb, y: f32) -> f32 {
 }
 
 /// Докуда вперёд от середины тела достаёт удар, если цель на высоте `y` (NAN: всё равно).
-/// Есть руки, значит, рукой: голова их не подменяет, для неё есть укус.
 pub fn reach(rest: &Rest, y: f32) -> f32 {
-    let arms = rest.limbs.iter().filter(|l| l.arm()).map(|l| {
-        let all = long(l) + l.ankle.distance(l.toe);
+    let tool = tool(rest);
+    if tool == Tool::Tail {
+        let (far, r) = tail(rest);
+        return 0.92 * far + r;
+    }
+    // прыгая с лапой вперёд, зверь подаётся и всем телом
+    let push = match tool { Tool::Kick => 0.45, Tool::Paw => 0.08, Tool::Wing => 0.15, _ => 0.0 } * height(rest);
+    (0..rest.limbs.len()).filter(|i| fights(rest, *i)).map(|i| {
+        let l = &rest.limbs[i];
+        let all = if tool == Tool::Wing { 0.85 * span(l) } else { long(l) + l.ankle.distance(l.toe) };
         let off = if y.is_nan() { 0.0 } else { ((y - l.hip.y) / all).clamp(-0.85, 0.85) };
         // чего не хватает по высоте, то наполовину доберёт присевшее тело
-        l.hip.z + all * (1.0 - off * off).sqrt() - 0.5 * short(l, y)
-    });
-    let far = arms.fold(f32::MIN, f32::max);
-    if far > f32::MIN { far } else if y.is_nan() || rest.nodes.is_empty() { rest.snout.0.z + 0.15 } else { stoop(rest, rest.snout.0, y).1 + 0.10 }
+        l.hip.z + all * (1.0 - off * off).sqrt() - 0.5 * short(l, y) + push
+    }).fold(0.2, f32::max)
 }
 
 /// То же для укуса.
@@ -338,24 +410,28 @@ pub fn bite_reach(rest: &Rest, y: f32) -> f32 {
     if y.is_nan() || rest.nodes.is_empty() { tip.z + push } else { stoop(rest, tip, y).1 + push - 0.5 * y_low(rest, tip, y) }
 }
 
-/// Какая рука бьёт в удар номер `n`.
-fn choose(rest: &Rest, n: u8, y: f32) -> (Way, f32) {
-    let has = |side: f32| rest.limbs.iter().any(|l| l.arm() && l.side == side);
-    match (has(1.0), has(-1.0)) {
-        // лоб идёт сверху вниз, поэтому высокого зверь поддевает мордой снизу
-        (false, false) => (if n % 3 == 2 && (y.is_nan() || stoop(rest, rest.snout.0, y).0 > -0.3) || y > rest.snout.0.y + 0.15 { Way::Toss } else { Way::Butt }, if n % 2 == 0 { 1.0 } else { -1.0 }),
-        (true, true) => match n % 3 {
-            0 => (Way::Swipe, -1.0),
-            1 => (Way::Swipe, 1.0),
-            _ => (Way::Slam, 0.0),
-        },
-        (right, _) => ([Way::Swipe, Way::Back, Way::Slam][n as usize % 3], if right { 1.0 } else { -1.0 }),
+/// Чем бьёт удар номер `n`: связка из трёх, третий самый тяжёлый.
+fn choose(rest: &Rest, n: u8) -> (Way, f32) {
+    let side = if n % 3 == 0 { -1.0 } else { 1.0 };
+    match tool(rest) {
+        Tool::Arm | Tool::Paw => {
+            let has = |side: f32| (0..rest.limbs.len()).any(|i| fights(rest, i) && rest.limbs[i].side == side);
+            match (has(1.0), has(-1.0)) {
+                (true, true) => if n % 3 == 2 { (Way::Slam, 0.0) } else { (Way::Swipe, side) },
+                (right, _) => ([Way::Swipe, Way::Back, Way::Slam][n as usize % 3], if right { 1.0 } else { -1.0 }),
+            }
+        }
+        Tool::Wing => (Way::Wing, if n % 3 == 2 { 0.0 } else { side }),
+        Tool::Kick if n % 3 == 2 && tailed(rest) => (Way::Tail, if n % 2 == 0 { 1.0 } else { -1.0 }),
+        // без хвоста третий удар обеими ногами разом
+        Tool::Kick => if n % 3 == 2 { (Way::Slam, 0.0) } else { (Way::Swipe, side) },
+        Tool::Tail => (Way::Tail, if n % 2 == 0 { 1.0 } else { -1.0 }),
     }
 }
 
 /// Три положения руки: замах, середина, конец. Углы от направления удара: вбок наружу и вверх.
 /// `skin`: далеко ли точка от своего тела.
-fn keys(way: Way, l: &RestLimb, hip: Vec3, aim: Vec2, low: f32, skin: &dyn Fn(Vec3) -> f32) -> [Pose; 3] {
+fn keys(way: Way, tool: Tool, l: &RestLimb, hip: Vec3, aim: Vec2, low: f32, skin: &dyn Fn(Vec3) -> f32) -> [Pose; 3] {
     let s = l.side;
     // через своё тело рука не бьёт: дальше этого на чужую сторону её доворачивает само тело
     let aim = Vec2::new((aim.x * s).max(-0.30) * s, aim.y);
@@ -393,6 +469,25 @@ fn keys(way: Way, l: &RestLimb, hip: Vec3, aim: Vec2, low: f32, skin: &dyn Fn(Ve
     // под таким углом вытянутая рука приходит на высоту цели; без цели бьёт чуть выше плеча
     let e = if aim.y.is_nan() { 0.10 } else { ((aim.y - hip.y) / (arm + l.ankle.distance(l.ball))).clamp(-0.85, 0.75).asin() };
     let deep = |el: f32| (el + e).max(low);
+    match (tool, way) {
+        // нога поджимается к брюху и выстреливает вперёд
+        (Tool::Kick, _) => {
+            let out = Vec3::new(0.15, 0.25, 0.60);
+            let e = e.min(0.20);
+            return [key(0.10, -0.95, 0.60, out), key(0.05, e - 0.12, 0.90, out), key(-0.05, e.max(low), 0.98, out)];
+        }
+        // на дыбах передние лапы поджаты, потом обрушиваются
+        (Tool::Paw, Way::Slam) => {
+            let out = Vec3::new(0.30, 0.0, 0.25);
+            return [key(0.10, 0.10, 0.66, out), key(0.08, (-0.25 + e * 0.4).max(low), 0.96, out), key(0.05, (-1.05 + e * 0.3).max(low), 0.97, out)];
+        }
+        (Tool::Paw, Way::Swipe) => {
+            let out = Vec3::new(0.45, 0.0, 0.10);
+            let e = e.min(0.45);
+            return [key(0.85, 0.30 + e * 0.3, 0.70, out), key(0.25, e, 0.97, out), key(-0.50, (e - 0.55).max(low), 0.84, out)];
+        }
+        _ => {}
+    }
     match way {
         Way::Back => {
             let out = Vec3::new(0.8, 0.15, -0.35);
@@ -413,35 +508,35 @@ impl Blow {
     /// Начинает удар и раздаёт взмахи рукам. `floor`: высота земли под руками, `hips`: где сейчас плечи,
     /// `skin`: далеко ли точка от своего тела. Всё в осях зверя.
     pub fn start(rest: &Rest, arms: &mut [Arm], n: u8, aim: Vec2, floor: f32, hips: &[Vec3], skin: &dyn Fn(Vec3) -> f32) -> Blow {
-        let (way, side) = choose(rest, n, aim.y);
-        let mine = |l: &RestLimb| l.arm() && !way.head() && (side == 0.0 || l.side == side || way == Way::Slam);
-        let most = rest.limbs.iter().filter(|l| mine(l)).map(long).fold(0.0, f32::max);
+        let ((way, side), tool) = (choose(rest, n), tool(rest));
+        let mine = |i: usize| matches!(way, Way::Swipe | Way::Back | Way::Slam) && fights(rest, i) && (side == 0.0 || rest.limbs[i].side == side);
+        let most = (0..rest.limbs.len()).filter(|i| mine(*i)).map(|i| long(&rest.limbs[i])).fold(0.0, f32::max);
         // длинная рука разгоняется дольше
-        let k = if most > 0.0 { (most / 0.55).sqrt().clamp(0.80, 1.7) } else { ((rest.kilos.max(20.0) / 150.0).powf(0.12) * (0.82 + 0.36 * neck_long(rest))).clamp(0.85, 1.8) };
-        let legs = rest.limbs.iter().filter(|l| l.stand);
-        let tall = legs.clone().map(|l| l.hip.y).sum::<f32>() / legs.count().max(1) as f32;
-        // голова тянется к тому, кого бьёт: к низкому вниз, к высокому вверх
+        let k = if most > 0.0 { (most / 0.55).sqrt().clamp(0.80, 1.7) } else { ((rest.kilos.max(20.0) / 150.0).powf(0.12) * (0.75 + 0.25 * if way == Way::Tail { tail(rest).0 } else { 1.0 })).clamp(0.80, 1.5) };
+        let tall = height(rest);
         let neck = (0.42 / neck_long(rest).max(0.05)).clamp(0.35, 1.0);
-        let reach = if aim.y.is_nan() { -0.42 / BEND * neck } else { stoop(rest, rest.snout.0, aim.y).0 };
         // короткую руку до низкого опускает тело: приседает и кланяется
-        let low = if most > 0.0 { rest.limbs.iter().filter(|l| mine(l) && aim.y < l.hip.y).map(|l| short(l, aim.y)).fold(f32::MAX, f32::min) } else { y_low(rest, rest.snout.0, aim.y) };
+        let low = (0..rest.limbs.len()).filter(|i| mine(*i) && aim.y < rest.limbs[*i].hip.y).map(|i| short(&rest.limbs[i], aim.y)).fold(f32::MAX, f32::min);
         let dig = if low < f32::MAX { (low / tall.max(0.2)).min(1.0) } else { 0.0 };
-        let k = if most > 0.0 { k * (1.0 + 0.45 * dig * neck_long(rest)) } else { k * (1.0 + (0.70 * reach.abs() + 0.35 * dig) * neck_long(rest)) };
+        let k = k * (1.0 + 0.45 * dig * neck_long(rest));
         let times = match way {
+            Way::Slam if tool == Tool::Paw => [0.28, 0.23, 0.30].map(|t| t * (tall / 0.85).sqrt().clamp(0.9, 1.4)),
+            Way::Tail => [0.13, 0.40, 0.14],
+            Way::Wing => [0.18, 0.18, 0.30],
+            _ if tool == Tool::Kick => [0.17, 0.15, 0.30],
             // высокому приседать дальше
             Way::Slam => [0.21, 0.20, 0.32].map(|t| t * (tall / 0.85).sqrt().clamp(1.0, 1.5)),
-            Way::Butt | Way::Toss => [0.17, 0.15, 0.30],
             _ => [0.16, 0.20, 0.30],
         }
         .map(|t| t * k);
         let mut rank = 0;
-        for (i, l) in rest.limbs.iter().enumerate().filter(|(_, l)| mine(l)) {
+        for (i, l) in rest.limbs.iter().enumerate().filter(|(i, _)| mine(*i)) {
             let reach = long(l) + l.ankle.distance(l.toe);
             let low = -((l.hip.y - floor) / reach.max(0.05)).clamp(-0.2, 1.0).asin();
-            arms[i].start(0.045 * k * (rank / if way == Way::Slam { 2 } else { 1 }) as f32, times, keys(way, l, hips[i], aim, low.max(-1.25), skin));
+            arms[i].start(0.045 * k * (rank / if way == Way::Slam { 2 } else { 1 }) as f32, times, keys(way, tool, l, hips[i], aim, low.max(-1.25), skin));
             rank += 1;
         }
-        Blow { way, side, t: 0.0, long: times, aim, on: true, stopped: None, neck, reach, dig, hold: 0.0 }
+        Blow { way, tool, side, t: 0.0, long: times, aim, on: true, stopped: None, neck, reach: 0.0, dig, hold: 0.0 }
     }
 
     /// Начинает укус. Руки при этом делают то, что делали. `floor`: высота земли под ногами в осях зверя.
@@ -469,7 +564,7 @@ impl Blow {
             _ => [0.17, 0.15, 0.27],
         }
         .map(|t| t * k);
-        Blow { way, side: if n % 2 == 0 { 1.0 } else { -1.0 }, t: 0.0, long: times, aim, on: true, stopped: None, neck, reach, dig, hold: 0.0 }
+        Blow { way, tool: Tool::default(), side: if n % 2 == 0 { 1.0 } else { -1.0 }, t: 0.0, long: times, aim, on: true, stopped: None, neck, reach, dig, hold: 0.0 }
     }
 
     /// Куда смотрит хобот на пути от замаха (вверх) к цели. `root`: откуда он растёт, `long`: длина, `floor`: земля.
@@ -506,7 +601,38 @@ impl Blow {
     /// Голова летит вперёд и может попасть.
     pub fn head_cuts(&self) -> bool {
         let x = (self.t - self.long[0]) / self.long[1].max(1e-3);
-        self.on && self.stopped.is_none() && self.way.head() && self.way != Way::Huff && (0.05..1.15).contains(&x)
+        self.on && self.stopped.is_none() && self.way.bites() && self.way != Way::Huff && (0.05..1.15).contains(&x)
+    }
+
+    /// Насколько зверь обернулся вокруг себя, рад: к концу удара ровно полный круг.
+    pub fn spin(&self) -> Option<f32> {
+        if !self.on || self.way != Way::Tail { return None }
+        let [a, b, _] = self.long;
+        Some(self.side * curve(self.t, &[(0.0, 0.0), (a, -0.35), (a + b, std::f32::consts::TAU)]))
+    }
+
+    /// Тот же поворот через `dt` секунд: земля нужна там, где зверь окажется.
+    pub fn spin_soon(&self, dt: f32) -> Option<f32> {
+        Blow { t: self.t + dt, ..*self }.spin()
+    }
+
+    /// Хвост, направленный под углом `at` от носа, сейчас проходит через цель: мимо неё он никого не задевает.
+    pub fn tail_cuts(&self, at: f32) -> bool {
+        self.on && self.way == Way::Tail && self.t > self.long[0] && {
+            let off = (at - self.aim.x).rem_euclid(std::f32::consts::TAU);
+            off.min(std::f32::consts::TAU - off) < 0.95
+        }
+    }
+
+    /// Крыло стороны `side`: насколько оно во власти удара, на какой угол ушло вперёд, на сколько поднято, и может ли попасть.
+    pub fn flap(&self, side: f32) -> (f32, f32, f32, bool) {
+        if !self.on || self.way != Way::Wing || self.side != 0.0 && self.side != side { return (0.0, 0.0, 0.0, false) }
+        let [a, b, c] = self.long;
+        let much = curve(self.t, &[(0.0, 0.0), (0.9 * a, 1.0), (a + b, 1.0), (a + b + c, 0.0)]);
+        let to = 1.30 - self.aim.x * side;
+        let way = curve(self.t, &[(0.0, 0.0), (a, -0.45), (a + b, to), (a + b + c, 0.3)]);
+        let up = curve(self.t, &[(0.0, 0.0), (a, 0.60), (a + b, -0.12), (a + b + c, 0.0)]);
+        (much, way, up, (a..a + 1.05 * b).contains(&self.t))
     }
 
     /// Рот на укусе: 1 распахнут, −1 сомкнут до отказа, 0 как обычно.
@@ -544,11 +670,18 @@ impl Blow {
         let low = 0.45 + 0.55 * n;
         let reach = self.reach;
         match self.way {
+            // подпрыгивает и откидывается назад: голова уходит из-под удара, вперёд летит нога
+            Way::Swipe if self.tool == Tool::Kick => Help { twist: s * go(0.10, -0.16), push: go(-0.12, 0.50), drop: go(0.10, -0.14), rear: go(0.06, 0.34), neck: n * go(0.10, 0.22), ..Default::default() },
+            // другая передняя лапа держит, грудь чуть вверх, шея назад
+            Way::Swipe | Way::Back if self.tool == Tool::Paw => Help { twist: s * go(0.16, -0.24), push: go(-0.08, 0.42), drop: 0.3 * go(0.0, self.dig), rear: go(0.14, 0.06), neck: n * go(0.25, 0.20), ..Default::default() },
+            Way::Slam if self.tool == Tool::Kick => Help { push: go(-0.14, 0.55), drop: go(0.14, -0.26), rear: go(0.08, 0.42), neck: n * go(0.10, 0.24), ..Default::default() },
+            Way::Slam if self.tool == Tool::Paw => Help { push: go(-0.06, 0.44), drop: go(-0.06, 0.05), rear: go(0.62, -0.03), neck: n * go(0.10, 0.16), ..Default::default() },
             Way::Swipe => Help { twist: s * go(0.46, -0.56), bow: low * go(0.10, -0.20) - go(0.0, 0.35 * self.dig), push: go(-0.09, 0.20), guard: s * go(0.35, 1.0), drop: go(0.02, 0.07 + 0.6 * self.dig), ..Default::default() },
             Way::Back => Help { twist: s * go(-0.40, 0.50), bow: low * go(0.04, -0.08) - go(0.0, 0.35 * self.dig), push: go(-0.05, 0.14), guard: s * go(0.5, 0.7), drop: go(0.0, 0.6 * self.dig), ..Default::default() },
             Way::Slam => Help { bow: low * go(0.32, -0.78), drop: go(-0.04, 0.37), push: go(-0.08, 0.20), neck: n * go(0.16, -0.16), ..Default::default() },
-            Way::Butt => Help { twist: s * go(0.10, -0.08), bow: go(0.10 * low, -0.14 * low - 0.45 * self.dig), push: go(-0.14, 0.28), neck: go(0.50 * n, BEND * reach), nod: go(0.20, 0.4 * reach - 0.45), drop: go(0.0, 0.06 + 0.40 * self.dig), ..Default::default() },
-            Way::Toss => Help { twist: -s * go(0.05, -0.05), bow: low * go(-0.12, 0.14), push: go(-0.10, 0.24), neck: go(reach.min(0.0) - 0.45 * n, BEND * reach + 0.25 * n), nod: go(-0.50, 0.45), drop: go(0.10, 0.0), ..Default::default() },
+            // оборачиваясь, приседает и чуть подпрыгивает, голова прижата
+            Way::Tail => Help { drop: go(0.07, -0.10), push: go(-0.04, 0.10), neck: n * go(0.10, 0.10), ..Default::default() },
+            Way::Wing => Help { twist: s * go(0.34, -0.40), bow: low * go(0.12, -0.16), push: go(-0.10, 0.18), neck: n * go(0.20, 0.10), drop: go(-0.02, 0.05), rear: go(0.10, 0.0), ..Default::default() },
             // шея собирается назад и вверх, потом выбрасывает рот в цель; голова смотрит туда же, куда летит
             Way::Peck | Way::Snap => {
                 let wide = if self.way == Way::Snap { 1.0 } else { 0.6 };

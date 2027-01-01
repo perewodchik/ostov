@@ -10,7 +10,6 @@ crate-type = ["cdylib"]
 [dependencies]
 creature = { path = "../creature" }
 motion = { path = "../motion" }
-sound = { path = "../sound" }
 wire = { path = "../wire" }
 life = { path = "../life" }
 world = { path = "../world" }

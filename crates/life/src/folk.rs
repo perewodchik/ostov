@@ -183,7 +183,8 @@ impl Wild {
     pub(crate) fn warm(&mut self, i: usize, s: usize, by: f32) {
         let b = &mut self.beasts[i];
         let was = b.trust[s];
-        b.trust[s] = (was + by).clamp(0.0, 15.0);
+        // малыш от матери не уйдёт: другом станет, когда вырастет
+        b.trust[s] = (was + by).clamp(0.0, if b.cub { 14.0 } else { 15.0 });
         let now = b.trust[s];
         if now as u8 != was as u8 {
             self.deeds.push(Deed::Trust { beast: b.id, slot: s as u8, now: now as u8, up: now > was });

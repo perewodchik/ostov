@@ -25,6 +25,8 @@ var critters := Critters.new()
 var diary := Diary.new()
 var birth := Birth.new()
 var first := FirstSteps.new()
+var tale := Tale.new()
+var games := Games.new()
 
 
 func _ready() -> void:
@@ -89,6 +91,12 @@ func _ready() -> void:
 	add_child(first)
 	birth.main = self
 	add_child(birth)
+	tale.main = self
+	add_child(tale)
+	walk.tale = tale
+	games.main = self
+	add_child(games)
+	walk.games = games
 	hud.walk_wanted.connect(go)
 	meter.still = not OS.get_cmdline_user_args().is_empty()
 	meter.picked.connect(func(level: int) -> void:
@@ -323,6 +331,7 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and mine:
 		net.leave("")
 		birth.write()
+		tale.write()
 		var f := FileAccess.open(SAVE, FileAccess.WRITE)
 		if f:
 			f.store_buffer(mine.body.bytes())
